@@ -4,7 +4,9 @@
 
 Extract the whole folder and launch **NkShawa-Ripple.exe**. Close the previous version before updating. Select a language, then sign in with Google or choose **Continue as guest**. Use the ring in the top-right corner to change language or replay the tour.
 
-Press **Ctrl + K** and enter a song, artist or station name. For radio, click **Radio** next to the search field to search the station directory. **Listen live** starts a supported news or talk station. Stop the broadcast with the square button. Music stations have directory information. The **radiobayraktar.ua ↗** button opens the official homepage in your default browser. It does not start playback automatically. Radio Browser receives station queries, and the selected provider receives a connection when you listen.
+Press **Ctrl + K**, type a song, artist or station name, then press Enter. **All** shows up to two matching station cards above music results. **Music** and **Radio** filter the results. A station card opens its directory entry. You can also open the directory directly with **Radio** next to the search field. **Listen live** starts a supported news or talk station. The square stops playback. The **radiobayraktar.ua ↗** button opens the official homepage in your default browser.
+
+General searches are sent to YouTube Music. For station matches, Radio Browser also receives submitted queries of at least two characters, up to 96 characters, except strings with /, a backslash, @ or the www. prefix. The filters act on the results. The app keeps up to 20 station searches in memory for two minutes. The refresh button bypasses that cache. Starting a broadcast connects to the station provider.
 
 ## З чого почати
 
@@ -16,13 +18,14 @@ Press **Ctrl + K** and enter a song, artist or station name. For radio, click **
 
 Натисни **/**, введи назву пісні або виконавця і натисни **Enter**. Меню **⋯** біля треку дає вибір між наступною позицією та кінцем черги. Для власної збірки вибери **Новий плейлист**, а потім **⋯ → Додати до плейлиста**. Такі плейлисти зберігаються на цьому ПК.
 
+<a id="radio"></a>
 ## Радіостанції
 
-1. Натисни **Ctrl + K** і введи **Громадське радіо** або **BBC Radio 4**. Натисни Enter. Для назв без слів «радіо», «radio» чи «FM» натисни **Радіо** поруч із полем пошуку.
+1. Натисни **Ctrl + K**, введи **Байрактар**, **Хіт FM** чи **BBC Radio 4** і натисни Enter. Додавати слово «радіо» не обов’язково. **Усе** показує до двох карток станцій над музикою. **Радіо** показує весь отриманий список, **Музика** — лише музичні результати. Натисни на картку станції, щоб побачити її в каталозі. Кнопка **Радіо** біля поля пошуку відкриває каталог одразу.
 2. Біля доступної розмовної чи новинної станції натисни кнопку прослуховування. Для інших станцій доступні дані каталогу. У рядку **Радіо Байрактар** натисни **radiobayraktar.ua ↗**, щоб перейти на сайт станції у браузері. Ефір запускається окремо на сайті. Вибір залежить від міток, які вказали учасники каталогу. Вони можуть помилятися.
 3. Зміни гучність на панелі ефіру. Кнопка з квадратом зупиняє ефір. Якщо станція недоступна, спробуй іншу.
 
-Запити радіопошуку надсилаються до [Radio Browser](https://api.radio-browser.info/). Для цього вхід у Google не потрібен. Під час прослуховування Windows підключається до сервера станції. Для деяких ефірів використовується незашифроване з’єднання HTTP.
+Звичайний пошук надсилає підтверджений запит до YouTube Music і, для підбору станцій, до [Radio Browser](https://api.radio-browser.info/). Фільтри змінюють лише відображення результатів. Для станцій береться до 96 символів. Запити коротші за два символи або з `/`, `\`, `@` чи початком `www.` у загальному пошуку пропускають радіокаталог. До 20 останніх результатів пошуку станцій залишаються в пам’яті для повторного використання впродовж двох хвилин. Кнопка оновлення запитує свіжі дані. Для цього вхід у Google не потрібен. Під час прослуховування Windows підключається до сервера станції. Для деяких ефірів використовується незашифроване з’єднання HTTP.
 
 <a id="account"></a>
 ## Вхід і лайки

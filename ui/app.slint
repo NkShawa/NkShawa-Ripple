@@ -256,11 +256,38 @@ component Option inherits Rectangle {
         t:=Click{clicked=>{root.hit();}}
     }
 }
+component StationMatch inherits Rectangle {
+    in property <RadioStation> entry;
+    callback open-directory();
+    border-radius:22px; border-width:1px; border-color:Skin.line;
+    background:tap.has-hover ? Skin.over : Skin.film;
+    animate background {duration:Skin.fast;}
+    transform-scale: tap.pressed ? 0.98 : 1;
+    animate transform-scale {duration:Skin.fast;}
+    Rectangle{x:12px;width:46px;height:46px;border-radius:16px;
+        background:@linear-gradient(130deg,#ffd8ad,#d6b8ff 77%,#a6e8ef);
+        Image{width:25px;height:25px;source:@image-url("../assets/broadcast.svg");colorize:#281d37;}
+    }
+    Label{x:71px;y:13px;height:23px;width:parent.width - 110px;font-size:16px;font-weight:690;text:root.entry.name;}
+    Hint{x:71px;y:38px;height:20px;width:parent.width - 110px;font-size:13px;
+        text:Words.station-description(Words.code,root.entry.description);}
+    Image{x:parent.width - 33px;width:17px;height:17px;source:@image-url("../assets/right.svg");colorize:Skin.ink;}
+    tap:=Click{accessible-role:button;accessible-label:root.entry.name;clicked=>{root.open-directory();}}
+}
+
 export component App inherits Window {
     title:"NkShawa · Ripple";icon:@image-url("../assets/icon.png");
     min-width:mini ? 356px : 960px;min-height:mini ? 510px : 650px;
     preferred-width:1460px; preferred-height:890px;
     default-font-family:"Segoe UI";background:Skin.base;
+    in-out property <bool> combined-search;
+    in-out property <int> search-scope;
+    in-out property <[RadioStation]> station-hits;
+    in-out property <bool> matching;
+    in-out property <bool> match-error;
+    private property <bool> radio-only:combined-search && (search-scope==2 ||
+        (search-scope==0 && !busy && songs.length==0 && station-hits.length>0));
+    private property <bool> radio-preview:combined-search && !radio-only && search-scope==0 && station-hits.length>0;
     in-out property <bool> radio-open;
     in-out property <bool> stations-busy;
     in-out property <bool> live-loading;
@@ -642,9 +669,9 @@ export component App inherits Window {
             background:field.has-focus ? Skin.over : root.light ? #ffffffaa : #ffffff22;
             Image{x:17px;width:19px;height:19px;source:@image-url("../assets/search.svg");colorize:Skin.ink;}
             if field.text=="": Hint {x:48px;width:parent.width - 78px;text:Words.t("Search songs, artists or stations");font-size:16px;}
-            field:=TextInput{x:48px;width:parent.width - 125px;height:parent.height;color:Skin.ink;font-size:16px;single-line:true;vertical-alignment:center;text <=> root.query;accepted=>{focus.focus();root.act("search",0);} key-pressed(event)=>{if event.text==Key.Escape {focus.focus();return accept;}return reject;}}
+            field:=TextInput{x:48px;width:parent.width - 125px;height:parent.height;color:Skin.ink;font-size:16px;single-line:true;vertical-alignment:center;text <=> root.query;accepted=>{focus.focus();root.act("find",0);} key-pressed(event)=>{if event.text==Key.Escape {focus.focus();return accept;}return reject;}}
             if root.query!="":Btn{x:parent.width - 76px;width:34px;height:34px;plain:true;size:16px;glyph:@image-url("../assets/cross.svg");hit=>{root.query="";field.focus();}}
-            Btn{x:parent.width - 40px;width:34px;height:34px;plain:true;glyph:root.query=="" ? @image-url("../assets/right.svg") : @image-url("../assets/arrow.svg");hint:Words.t("Search");hit=>{root.act("search",0);}}
+            Btn{x:parent.width - 40px;width:34px;height:34px;plain:true;glyph:root.query=="" ? @image-url("../assets/right.svg") : @image-url("../assets/arrow.svg");hint:Words.t("Search");hit=>{root.act("find",0);}}
         }
         if search.visible:Btn{x:search.x + search.width + 9px;width:119px;height:46px;glyph:@image-url("../assets/broadcast.svg");
             caption:Words.t("Radio");active:root.live-station.id!="";hit=>{focus.focus();root.station-query=root.query;root.act("stations",0);}}
@@ -1054,16 +1081,60 @@ export component App inherits Window {
             transform-scale-y:1 - sin(parent.drift*360deg)*0.047;
             Picture{item:{title:"",by:"",extra:"",duration:"",art:root.seed,has-art:root.seed.width>0,color-a:#926bcb,color-b:#f287aa,collection:true,badge:"",number:0,chosen:false};}
         }
-        Label {opacity:root.leaving ? Skin.ease(Skin.part(root.arrival,0.318,0.29)) : root.folding && root.fold-album ? Skin.ease(Skin.part(root.fold,0.34,0.4)) : clamp(1 - parent.drift,0,1);x:(root.page==5 ? 83px : 0px)+(root.back ? 58px : 0px);y:4px;height:57px;width:parent.width - self.x - (root.has-tracks ? 250px : 65px);text:root.personal || root.page==5 ? root.heading : Words.t(root.heading);font-weight:730;letter-spacing:-1.5px;font-size:clamp(root.width*0.028,30px,45px);}
-        if root.has-tracks:Btn{opacity:root.leaving ? Skin.ease(Skin.part(root.arrival,0.318,0.29)) : 1;x:parent.width - 230px;y:12px;width:174px;glyph:root.playable ? @image-url("../assets/play.svg") : @image-url("../assets/plus.svg");active:true;caption:root.playable ? Words.t("Play all") : Words.t("Queue all");hit=>{root.act("all",0);}}
+        Label {opacity:root.leaving ? Skin.ease(Skin.part(root.arrival,0.318,0.29)) : root.folding && root.fold-album ? Skin.ease(Skin.part(root.fold,0.34,0.4)) : clamp(1 - parent.drift,0,1);x:(root.page==5 ? 83px : 0px)+(root.back ? 58px : 0px);y:4px;height:57px;width:parent.width - self.x - (root.has-tracks && !root.radio-only ? 250px : 65px);text:root.personal || root.page==5 || root.combined-search ? root.heading : Words.t(root.heading);font-weight:730;letter-spacing:-1.5px;font-size:clamp(root.width*0.028,30px,45px);}
+        if root.has-tracks && !root.radio-only:Btn{opacity:root.leaving ? Skin.ease(Skin.part(root.arrival,0.318,0.29)) : 1;x:parent.width - 230px;y:12px;width:174px;glyph:root.playable ? @image-url("../assets/play.svg") : @image-url("../assets/plus.svg");active:true;caption:root.playable ? Words.t("Play all") : Words.t("Queue all");hit=>{root.act("all",0);}}
         Btn{x:parent.width - 44px;y:12px;glyph:root.personal ? @image-url("../assets/more.svg") : @image-url("../assets/refresh.svg");hint:root.personal ? Words.t("Edit playlist") : Words.t("Refresh");hit=>{if(root.personal){root.new-title=root.heading;root.deleting=false;root.renaming=true;root.making=true;}else{root.act("refresh",0);}}}
         if root.page==3:HorizontalLayout{
             y:81px;height:40px;spacing:6px;alignment:start;
             for b in [{k:"library",n:Words.t("All")},{k:"saved",n:Words.t("Favorites")},{k:"songs",n:Words.t("Songs")},{k:"likes",n:Words.t("Liked")},{k:"uploads",n:Words.t("Uploads")},{k:"history",n:Words.t("History")}]:Btn{caption:b.n;width:min(124px,(root.span - 32px)/6);height:38px;active:root.filter==b.k;hit=>{root.act(b.k,0);}}
         }
-        if root.songs.length==0:Label {text:root.busy ? Words.t("Loading…") : root.message!="" ? Words.t(root.message) : root.personal ? Words.t("Use the ⋯ menu next to a song to add it") : Words.t("Nothing here yet");horizontal-alignment:center;y:parent.height*0.43;height:40px;}
+        if root.combined-search:HorizontalLayout {
+            x:0px;y:74px;height:40px;spacing:8px;alignment:start;
+            Btn{width:90px;height:38px;caption:Words.t("All");active:root.search-scope==0;hit=>{root.search-scope=0;}}
+            Btn{width:160px;height:38px;size:17px;glyph:@image-url("../assets/note.svg");
+                caption:Words.t("Music") + (root.busy ? "  …" : "  ·  " + root.songs.length);
+                active:root.search-scope==1;hit=>{root.search-scope=1;}}
+            Btn{width:160px;height:38px;size:17px;glyph:@image-url("../assets/broadcast.svg");
+                caption:Words.t("Radio") + (root.matching ? "  …" : root.match-error ? "  !" : "  ·  " + root.station-hits.length);
+                active:root.search-scope==2;hit=>{root.search-scope=2;}}
+        }
+        if root.radio-preview:preview:=Rectangle{
+            x:0px;y:126px;width:parent.width;height:152px;
+            private property <int> count:min(2,root.station-hits.length);
+            Label{x:0px;y:0px;height:32px;width:parent.width - 130px;text:Words.t("Radio stations");font-size:19px;font-weight:700;}
+            if root.station-hits.length>preview.count:Btn{x:parent.width - 115px;y:0px;width:115px;height:32px;plain:true;
+                caption:Words.t("More");glyph:@image-url("../assets/right.svg");size:15px;hit=>{root.search-scope=2;}}
+            for i in preview.count:StationMatch{
+                x:i*(preview.width + 14px)/preview.count;y:39px;
+                width:(preview.width + 14px)/preview.count - 14px;height:71px;
+                entry:root.station-hits[i];open-directory=>{root.act("station-match",i);}
+            }
+            Label{x:0px;y:122px;height:30px;font-size:19px;font-weight:700;text:Words.t("Music");}
+        }
+        if root.radio-only:Rectangle{
+            x:0px;y:132px;width:parent.width;height:parent.height - self.y;
+            if root.matching || root.match-error || root.station-hits.length==0:Label{
+                y:parent.height*0.35;height:52px;width:parent.width - 30px;wrap:word-wrap;horizontal-alignment:center;
+                text:root.matching ? Words.t("Loading…") : root.match-error ? Words.t("Radio directory unavailable. Try again.") : Words.t("No stations found");
+            }
+            if root.match-error:Btn{y:parent.height*0.35 + 60px;width:167px;caption:Words.t("Try again");hit=>{root.act("retry-matches",0);}}
+            if root.station-hits.length>0:station-list:=SmoothScroll{
+                width:parent.width;height:parent.height;scroll-id:root.scroll-id;
+                content-height:max(self.height,root.station-hits.length*82px);
+                for entry[i] in root.station-hits:StationMatch{
+                    x:0px;y:i*82px;width:station-list.width;height:71px;
+                    entry:entry;open-directory=>{root.act("station-match",i);}
+                }
+            }
+        }
+        if !root.radio-only && root.songs.length==0:Label {
+            text:root.busy ? Words.t("Loading…") : root.message!="" ? Words.t(root.message) : root.personal ? Words.t("Use the ⋯ menu next to a song to add it") : root.combined-search ? Words.t("No results") : Words.t("Nothing here yet");
+            horizontal-alignment:center;y:grid.y + grid.height*0.35;height:40px;
+        }
         grid:=SmoothScroll{
-            x:0px;y:root.page==3 ? 139px : 83px;
+            visible:!root.radio-only;
+            x:0px;y:root.page==3 ? 139px : root.radio-preview ? 286px : root.combined-search ? 132px : 83px;
+            animate y {duration:root.combined-search ? Skin.fast : 0ms;easing:ease-out;}
             width:parent.width;height:parent.height - self.y;
             private property <bool> cards:root.page==1 || root.page==2 || (root.page==3 && (root.filter=="library" || root.filter=="saved"));
             private property <int> columns:cards ? max(3,floor(self.width/(root.dense ? 167px : 200px))) : 2;

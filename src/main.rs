@@ -148,6 +148,8 @@ struct View {
     name: String,
     seed: Image,
     scroll:f32,
+    combined: bool,
+    scope: i32,
     snapshot:Option<Vec<Item>>,
     origin:Option<(f32,f32,f32,String)>,
     cover_anchor:Option<(f32,f32,f32)>,
@@ -609,6 +611,7 @@ impl Player {
                 self.stack.remove(0);
             }
             let mut prev=self.page.clone();prev.scroll=w.get_scroll_y();
+            if prev.combined { prev.scope = w.get_search_scope(); }
             if !self.list.is_empty() && matches!(prev.page,1..=5) && !matches!(prev.kind.as_str(),"mylist"|"saved"|"recent"|"likes") && !matches!(prev.id.as_str(),"LM"|"VLLM") {prev.snapshot=Some(self.list.clone())}
             self.stack.push(prev)
         }
@@ -630,6 +633,7 @@ impl Player {
             w.set_filter(v.kind.as_str().into())
         }
         self.page = v.clone();
+        self.start_matches(w, &v, refresh);
         w.set_flying(Image::default());
         w.set_playable(false);
         w.set_has_tracks(false);
@@ -1050,9 +1054,16 @@ impl Player {
             "station-site" => broadcast::open_station_site(w, i),
             "tune" => self.tune_station(w,i),
             "stop-radio" => self.broadcast.stop(w),
-            "search" if broadcast::station_query(w.get_query().as_str()) => {
-                w.set_station_query(w.get_query());
-                self.act(w,"stations",0);
+            "station-match" => {
+                if let Some(row) = w.get_station_hits().row_data(i) {
+                    w.set_station_query(row.name);
+                    self.act(w, "stations", 0);
+                }
+            }
+            "retry-matches" if self.page.combined => {
+                let mut view = self.page.clone();
+                view.scope = w.get_search_scope();
+                self.start_matches(w, &view, true);
             }
             "local-toggle" => {
                 let on=!self.cfg.local_enabled;
@@ -1278,7 +1289,11 @@ impl Player {
                 let i=self.page.id.parse::<usize>().unwrap_or(usize::MAX);
                 if i<self.cfg.playlists.len(){self.cfg.playlists.remove(i);self.update_lists(w);self.save();w.set_making(false);self.nav(w,1);self.note(w,"Плейлист видалено")}
             }},
-            "refresh" => self.change(w, self.page.clone(), false, true),
+            "refresh" => {
+                let mut view = self.page.clone();
+                if view.combined { view.scope = w.get_search_scope(); }
+                self.change(w, view, false, true)
+            }
             "settings" => {
                 w.set_settings_open(!w.get_settings_open());
                 if w.get_settings_open(){w.set_picking(-1);w.set_gallery(-1);w.set_details(false);}
@@ -1300,7 +1315,7 @@ impl Player {
                     )
                 }
             }
-            "artist" | "search" => {
+            "artist" | "search" | "find" => {
                 let (mode, id, name) = if k == "artist" {
                     let t = self.current();
                     let id = self.linked(&t).unwrap_or_default().artist_id;
@@ -1320,6 +1335,7 @@ impl Player {
                             page: 4,
                             tab: w.get_tab(),
                             kind: mode.into(),
+                            combined: k == "find",
                             id,
                             name,
                             ..Default::default()
@@ -1488,6 +1504,10 @@ impl Player {
         } else {
             op
         };
+        if k == "station_matches" {
+            self.finish_matches(w, seq, err, &v);
+            return;
+        }
         if matches!(k.as_str(),"stations"|"tune"|"on-air"){
             self.broadcast_response(w,&k,seq,err,&v);return;
         }
@@ -1909,7 +1929,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         },
     );
     #[cfg(feature = "lab")]
-    let _test = if std::env::var_os("NS_WELCOME_CHECK").is_some(){welcome_check(&w)}else if std::env::var_os("NS_ONLINE_CHECK").is_some(){online_check(&w,state.clone())}else if std::env::var_os("NS_PROFILE").is_some(){profile(&w,state.clone())}else{lab(&w,state.clone())};
+    let _test = if std::env::var_os("NS_SEARCH_CHECK").is_some(){search_check(&w)}else if std::env::var_os("NS_WELCOME_CHECK").is_some(){welcome_check(&w)}else if std::env::var_os("NS_ONLINE_CHECK").is_some(){online_check(&w,state.clone())}else if std::env::var_os("NS_PROFILE").is_some(){profile(&w,state.clone())}else{lab(&w,state.clone())};
     w.run()?;
     let mut p = state.borrow_mut();
     p.stop(&w);
@@ -2377,6 +2397,78 @@ fn online_check(w:&App,state:Rc<RefCell<Player>>)->slint::Timer{
         }
         stage+=1;since=Instant::now();
     });timer
+}
+
+#[cfg(feature="lab")]
+fn search_check(w: &App) -> slint::Timer {
+    let timer = slint::Timer::default();
+    let weak = w.as_weak();
+    w.window().set_size(LogicalSize::new(1220., 760.));
+    w.invoke_select_language("uk".into());
+    let mut stage = 0;
+    timer.start(slint::TimerMode::Repeated, Duration::from_millis(1150), move || {
+        let Some(w) = weak.upgrade() else { return };
+        if let Ok(buf) = w.window().take_snapshot() {
+            let _ = image::save_buffer(bridge::home().join(format!("setup-{stage}.png")),
+                buf.as_bytes(),buf.width(),buf.height(),image::ColorType::Rgba8);
+        }
+        match stage {
+            0 => {
+                w.set_query("outdated".into());
+                w.invoke_act("find".into(), 0);
+                w.set_query("Байрактар".into());
+                w.invoke_act("find".into(), 0);
+            }
+            1 => {
+                assert!(w.get_combined_search() && !w.get_radio_open());
+                assert_eq!(w.get_station_hits().row_count(), 1);
+                assert!(w.get_songs().row_count() > 0);
+                w.set_search_scope(2);
+            }
+            2 => {
+                w.set_search_scope(1);
+                w.window().set_size(LogicalSize::new(965.,660.));
+            }
+            3 => {
+                w.set_query("Radio".into());
+                w.invoke_act("find".into(), 0);
+            }
+            4 => {
+                assert_eq!(w.get_search_scope(), 0);
+                assert!(w.get_station_hits().row_count() > 2);
+                w.set_search_scope(2);
+            }
+            5 => {
+                w.invoke_act("station-match".into(), 0);
+            }
+            6 => {
+                assert!(w.get_radio_open());
+                w.set_radio_open(false);
+                w.set_query("NoStation".into());
+                w.invoke_act("find".into(), 0);
+            }
+            7 => {
+                assert_eq!(w.get_station_hits().row_count(), 0);
+                assert!(w.get_songs().row_count() > 0);
+                w.set_query("Radio only".into());
+                w.invoke_act("find".into(), 0);
+            }
+            8 => {
+                assert_eq!(w.get_songs().row_count(), 0);
+                assert!(w.get_station_hits().row_count() > 0);
+                w.set_query("Unavailable".into());
+                w.invoke_act("find".into(), 0);
+            }
+            _ => {
+                assert!(w.get_match_error() && !w.get_matching());
+                assert!(w.get_songs().row_count() > 0);
+                eprintln!("Search check passed");
+                let _ = slint::quit_event_loop();
+            }
+        }
+        stage += 1;
+    });
+    timer
 }
 
 #[cfg(feature="lab")]

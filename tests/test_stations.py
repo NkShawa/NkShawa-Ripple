@@ -26,6 +26,59 @@ class DirectoryTest(unittest.TestCase):
         self.events = []
         self.g["emit"] = lambda **event: self.events.append(event)
 
+    def test_search_matches_are_separate_and_only_return_metadata(self):
+        g = self.g
+        g["match_query"] = 5
+        sentinel = {"kept": "existing"}
+        g["station_cache"] = sentinel
+        calls = []
+        def directory(q):
+            calls.append(q)
+            return g["parse_stations"]([row("An FM example", 3), row("FM", 2), row("FM One", 1)])
+        with patch.dict(g, search_stations=directory):
+            g["station_matches"](dict(seq=5, query=" FM "))
+            g["station_matches"](dict(seq=5, query="fm"))
+            g["station_matches"](dict(seq=5, query="fm", refresh=True))
+        self.assertEqual(calls, ["FM", "fm"])
+        self.assertIs(g["station_cache"], sentinel)
+        result = self.events[-1]["rows"]
+        self.assertEqual([item["name"] for item in result], ["FM", "FM One", "An FM example"])
+        self.assertEqual(set(result[0]), {"name", "country", "description"})
+
+    def test_main_search_handles_name_and_prefix(self):
+        g = self.g
+        g["match_query"] = 2
+        calls = []
+        def directory(q):
+            calls.append(q)
+            if q == "Байрактар":
+                return g["parse_stations"]([row("Радіо Байрактар", 3, "various")])
+            return [], {}
+        with patch.dict(g, search_stations=directory):
+            g["station_matches"](dict(seq=2, query=" radio    Байрактар ", radio_hint=True))
+        self.assertEqual(calls, ["radio Байрактар", "Байрактар"])
+        self.assertEqual(self.events[0]["rows"][0]["name"], "Радіо Байрактар")
+
+    def test_match_errors_and_late_replies_are_isolated(self):
+        g = self.g
+        g["match_query"] = 6
+        def late(q):
+            g["match_query"] = 7
+            return [], {}
+        with patch.dict(g, search_stations=late):
+            g["station_matches"](dict(seq=6, query="late"))
+            g["station_matches"](dict(seq=4, query="stale"))
+        self.assertFalse(self.events)
+        g["match_query"] = 7
+        with patch.dict(g, search_stations=lambda q: self.fail("unexpected request")):
+            g["station_matches"](dict(seq=7, query=" "))
+        self.assertEqual(self.events[-1], dict(op="station_matches", seq=7, rows=[]))
+        def offline(q):
+            raise RuntimeError("offline")
+        with patch.dict(g, search_stations=offline):
+            g["station_matches"](dict(seq=7, query="test"))
+        self.assertEqual(self.events[-1], dict(op="error", task="station_matches", seq=7))
+
     def test_directory_entries_and_labels(self):
         rows, links = self.g["parse_stations"]([
             row("News", 1, url="http://station.example/first"),

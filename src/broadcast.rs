@@ -16,6 +16,8 @@ enum Control {
 #[derive(Default)]
 pub(super) struct Broadcast {
     search: u64,
+    match_id: u64,
+    matching: Option<Instant>,
     session: u64,
     waiting: Option<Instant>,
     tuning: Option<Instant>,
@@ -38,6 +40,14 @@ impl Broadcast {
         w.set_live_loading(false);
     }
     pub(super) fn tick(&mut self, w: &App) {
+        if self
+            .matching
+            .is_some_and(|at| at.elapsed() > Duration::from_secs(25))
+        {
+            self.matching = None;
+            w.set_matching(false);
+            w.set_match_error(true);
+        }
         if self
             .waiting
             .is_some_and(|t| t.elapsed() > Duration::from_secs(26))
@@ -63,7 +73,12 @@ impl Broadcast {
     }
 }
 
-pub(super) fn station_query(q: &str) -> bool {
+// Pasted links, e-mail addresses and local paths do not belong in directory searches.
+fn directory_candidate(q: &str) -> bool {
+    q.chars().count() >= 2 && !q.contains(['@', '\\', '/']) && !q.starts_with("www.")
+}
+
+fn station_query(q: &str) -> bool {
     q.to_lowercase()
         .split(|c: char| !c.is_alphanumeric())
         .any(|word| {
@@ -145,6 +160,64 @@ pub(super) fn description(value: &str, locale: &str) -> String {
 }
 
 impl Player {
+    // Main search receives directory metadata independently of the player and the radio dialog.
+    pub(super) fn start_matches(&mut self, w: &App, view: &View, refresh: bool) {
+        self.broadcast.match_id = self.broadcast.match_id.wrapping_add(1);
+        self.broadcast.matching = None;
+        w.set_combined_search(view.combined);
+        w.set_search_scope(view.scope);
+        w.set_station_hits(Default::default());
+        w.set_matching(false);
+        w.set_match_error(false);
+        if !view.combined {
+            return;
+        }
+        w.set_query(view.id.as_str().into());
+        let query = view.id.split_whitespace().collect::<Vec<_>>().join(" ");
+        if !directory_candidate(&query) {
+            return;
+        }
+        if self.net.is_none() {
+            w.set_match_error(true);
+            return;
+        }
+        self.broadcast.matching = Some(Instant::now());
+        w.set_matching(true);
+        self.send(
+            w,
+            json!({
+                "op":"station_matches", "seq": self.broadcast.match_id,
+                "query":query.chars().take(96).collect::<String>(),
+                "radio_hint":station_query(&query), "refresh":refresh
+            }),
+        );
+    }
+
+    pub(super) fn finish_matches(&mut self, w: &App, seq: u64, error: bool, response: &Value) {
+        if self.broadcast.match_id != seq || self.broadcast.matching.take().is_none() {
+            return;
+        }
+        w.set_matching(false);
+        w.set_match_error(error);
+        if error {
+            return;
+        }
+        let hits: Vec<_> = response["rows"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|r| !strval(r, "name").trim().is_empty())
+            .take(65)
+            .map(|r| RadioStation {
+                name: strval(r, "name").into(),
+                country: strval(r, "country").into(),
+                description: strval(r, "description").into(),
+                ..Default::default()
+            })
+            .collect();
+        w.set_station_hits(ModelRc::new(VecModel::from(hits)));
+    }
+
     pub(super) fn search_stations(&mut self, w: &App) {
         if w.get_mini() {
             self.act(w, "mini", 0);
@@ -339,6 +412,22 @@ mod tests {
             description("Ukraine  ·  Ukrainian  ·  MP3  ·  320 kbps", "uk"),
             "Україна  ·  українська  ·  MP3  ·  320 кбіт/с"
         );
+    }
+
+    #[test]
+    fn directory_query_scope() {
+        for input in ["Байрактар", "Radiohead", "Хіт FM", "BBC Radio 4"] {
+            assert!(directory_candidate(input));
+        }
+        for input in [
+            "a",
+            "",
+            "name@example.org",
+            "https://example.org/id",
+            r"C:\Music",
+        ] {
+            assert!(!directory_candidate(input));
+        }
     }
 
     #[test]

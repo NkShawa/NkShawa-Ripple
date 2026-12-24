@@ -1,6 +1,6 @@
 [package]
 name = "nkshawa-native"
-version = "8.1.1"
+version = "8.1.2"
 edition = "2021"
 description = "NkShawa"
 authors = ["NkShawa"]

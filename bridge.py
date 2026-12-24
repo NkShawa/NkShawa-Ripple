@@ -957,6 +957,9 @@ station_pool = ThreadPoolExecutor(2)
 station_lock = threading.Lock()
 station_cache = {}
 station_query = 0
+# Search suggestions are metadata only, with their own sequence and small in-memory cache.
+match_query = 0
+match_cache = {}
 SPEECH = {'news', 'talk', 'talk radio', 'news talk', 'news and talk', 'news radio', 'newstalk',
           'spoken word', 'political talk', 'sports talk', 'sports news', 'weather', 'traffic',
           'information', 'noticias', 'actualités', 'nachrichten', 'новини', 'розмовне', 'wiadomości'}
@@ -1049,6 +1052,45 @@ def search_stations(query):
         except (requests.RequestException, ValueError):
             continue
     raise RuntimeError('station directory unavailable')
+
+
+def station_matches(req):
+    """A slow directory cannot block the separate music search or replace an open radio dialog."""
+    seq = req['seq']
+    q = ' '.join(req.get('query', '').split())[:96]
+    key = q.casefold()
+    with station_lock:
+        if seq != match_query:
+            return
+        saved = match_cache.get(key)
+    try:
+        if len(q) < 2:
+            rows = []
+        elif saved and time.monotonic() - saved[0] < 120 and not req.get('refresh'):
+            rows = saved[1]
+        else:
+            data, _ = search_stations(q)
+            if not data and req.get('radio_hint'):
+                # A directory may omit the conventional "radio" prefix or use a different script.
+                term = re.sub(r'^(?:радіо|радио|радыё|radio|rádio|radyo|радіостанція)\s+|'
+                              r'\s+(?:радіо|радио|radio|fm)$', '', q, flags=re.I).strip()
+                if len(term) > 1 and term != q:
+                    data, _ = search_stations(term)
+            rows = [{f: item.get(f, '') for f in ('name', 'country', 'description')} for item in data[:65]]
+            def rank(item):
+                name = item['name'].casefold()
+                return (name != key, not name.startswith(key), not name.endswith(' ' + key))
+            rows.sort(key=rank)
+        with station_lock:
+            if seq != match_query:
+                return
+            if len(q) >= 2 and (not saved or rows is not saved[1]):
+                match_cache[key] = (time.monotonic(), rows)
+                if len(match_cache) > 20:
+                    del match_cache[min(match_cache, key=lambda k: match_cache[k][0])]
+        emit(op='station_matches', seq=seq, rows=rows)
+    except Exception:
+        emit(op='error', task='station_matches', seq=seq)
 
 
 def stations_command(r):
@@ -1162,7 +1204,11 @@ if __name__ == '__main__':
     for line in sys.stdin:
         try:
             req = json.loads(line)
-            if req['op'] in ('stations', 'tune'):
+            if req['op'] == 'station_matches':
+                with station_lock:
+                    match_query = req['seq']
+                station_pool.submit(station_matches, req)
+            elif req['op'] in ('stations', 'tune'):
                 if req['op'] == 'stations':
                     with station_lock:
                         station_query = req['seq']
