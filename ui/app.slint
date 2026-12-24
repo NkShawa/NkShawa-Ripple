@@ -1,0 +1,1596 @@
+export struct RowMotion { offset:float, velocity:float, pace:float }
+export struct Shelf { title:string, first:int, count:int }
+export struct Row {
+    title: string, by: string, extra: string, duration: string, art: image, has-art: bool,
+    color-a: color, color-b: color, collection: bool, badge: string, number: int, chosen: bool
+}
+global Skin {
+    // Position and velocity both settle at the ends. The last 30% dissipates a small overshoot.
+    pure public function settle(t:float)->float {
+        return 1 - (1 - t)*(1 - t)*(1 - t)*(1 + 3*t - 8.7*t*t);
+    }
+    pure public function ease(t:float)->float {return t*t*(3 - 2*t);}
+    pure public function part(t:float,delay:float,span:float)->float {return clamp((t - delay)/span,0,1);}
+    in-out property <bool> light;
+    in-out property <bool> motion: true;
+    in-out property <bool> glass: true;
+    out property <color> ink: light ? #241e2d : #fffefa;
+    out property <color> sub: light ? #564454 : #e3dfe7;
+    out property <color> line: light ? #ffffffbb : #ffffff37;
+    out property <color> film: light ? #fffaf585 : #ffffff15;
+    out property <color> over: light ? #ffffffde : #ffffff2e;
+    out property <color> base: light ? #f9f2eb : #14131c;
+    out property <color> accent: light ? #934123 : #ffc192;
+    out property <duration> fast: motion ? 175ms : 0ms;
+    out property <duration> flow: motion ? 530ms : 0ms;
+}
+component Label inherits Text {
+    color:Skin.ink; font-size:16px; font-weight:550;
+    overflow:elide;vertical-alignment:center;
+}
+component Hint inherits Label { font-size:14px; color:Skin.sub; font-weight:450; }
+component Glint inherits Rectangle {
+    in property <length> radius:self.height/2;
+    in property <float> light:0.5;
+    border-radius:radius;
+    border-width:1px;
+    border-color:@linear-gradient(146deg,#ffffff9e,#ffffff14 35%,#eddcff24 68%,#ffffff67);
+    background:@linear-gradient(162deg,#ffffff1e,transparent 44%,#92c6ff08 80%,#d1b6ff17);
+    clip:true;
+    Rectangle{x:(parent.width - self.width)*root.light;y:0px;width:parent.width*0.55;height:2px;
+        background:@linear-gradient(90deg,transparent,#ffffffbc,transparent);}
+}
+// A moving reflection uses the same progress as its surface. No idle timer.
+component Reflection inherits Rectangle {
+    in property <float> phase;
+    in property <length> radius:self.height/2;
+    border-radius:radius;clip:true;
+    opacity:clamp(sin(phase*180deg),0,1);
+    border-width:1.3px;
+    border-color:@linear-gradient(132deg,#b6fff8cc,#ffffff16 40%,#edc3ff70 72%,#fff4cfc4);
+    Rectangle{
+        width:parent.width*0.78;height:parent.height;
+        x:-self.width + (parent.width + self.width)*root.phase;
+        background:@linear-gradient(100deg,transparent 21%,#a3edff05 37%,#fff9ed45 49%,#d2baff1c 58%,transparent 75%);
+    }
+}
+component Glass inherits Rectangle {
+    border-width:1px;border-color:Skin.line;border-radius:self.height / 2;
+    background:Skin.film;
+    if Skin.glass:Glint{radius:parent.border-radius;opacity:0.55;}
+}
+component SmoothScroll inherits Flickable {
+    in property <int> scroll-id;
+    in property <length> restore;
+    // One Flickable is reused across library, search and album grids.
+    changed scroll-id=>{
+        running=false;speed=0px;
+        self.content-y=-clamp(restore,0px,max(0px,self.content-height - self.height));
+    }
+    out property <float> momentum:running ? clamp(-derivative(t)/235px,-1,1) : 0;
+    private property <length> target;
+    private property <length> start;
+    private property <length> speed;
+    private property <duration> wheel-at: -1s;
+    private property <bool> running;
+    private property <float> t:running && Skin.motion ? clamp((animation-tick() - wheel-at)/165ms,0,1) : 1;
+    // Start with the previous segment's velocity. End at the target with zero velocity.
+    pure function position(u:float)->length {
+        return target + ((start - target)*(1 + 4*u) + speed*u)*(1 - u)*(1 - u)*(1 - u)*(1 - u);
+    }
+    pure function derivative(u:float)->length {
+        return (20*u*(target - start) + speed*(1 - 5*u))*(1 - u)*(1 - u)*(1 - u);
+    }
+    changed t=>{
+        if running && t>0 {
+            self.content-y=clamp(position(t),min(0px,self.height - self.content-height),0px);
+            if t>=1 {running=false;}
+        }
+    }
+    changed content-height=>{
+        if self.content-y<min(0px,self.height - self.content-height) {
+            running=false;self.content-y=min(0px,self.height - self.content-height);
+        }
+    }
+    TouchArea {
+        x:0;y:0;width:root.width;height:root.content-height;
+        scroll-event(e)=>{
+            if e.delta-y==0px || abs(e.delta-x)>abs(e.delta-y) || root.content-height<=root.height || !Skin.motion{return reject;}
+            if root.running {
+                root.content-y=clamp(root.position(root.t),root.height - root.content-height,0px);
+                root.speed=root.derivative(root.t);
+            } else {root.speed=0px;}
+            root.start=root.content-y;
+            root.target=clamp((root.running && ((root.target - root.start)/1px)*e.delta-y>0px ? root.target : root.start) + e.delta-y,root.height - root.content-height,0px);
+            root.speed=clamp(root.speed,min(0px,4*(root.target - root.start)),max(0px,4*(root.target - root.start)));
+            root.wheel-at=animation-tick();
+            root.running=root.start!=root.target;
+            return accept;
+        }
+        pointer-event(ev)=>{if ev.kind==PointerEventKind.down{root.running=false;}}
+    }
+}
+component Click inherits TouchArea { mouse-cursor:pointer; }
+component Btn inherits Rectangle {
+    out property <bool> over:tap.has-hover;
+    private property <float> force:!Skin.motion || disabled ? 0 : tap.pressed ? -1 : tap.has-hover ? 1 : 0;
+    animate force{duration:tap.pressed ? 75ms : 385ms;easing:cubic-bezier(0.18,1.46,0.35,1);}
+    transform-scale-x:1 + force*(self.width>80px ? 0.024 : 0.057);
+    transform-scale-y:1 + force*0.065;
+    if Skin.glass && !root.disabled && (root.over || tap.pressed):Glint{
+        light:clamp(tap.mouse-x/max(1px,parent.width),0,1);
+    }
+    in property <image> glyph;
+    in property <string> caption;
+    in property <length> size:20px;
+    in property <bool> active;
+    in property <bool> plain;
+    in property <bool> disabled;
+    in property <bool> strong;
+    in property <bool> colored;
+    in property <string> hint:caption;
+    callback hit();
+    accessible-role:button; accessible-label:hint; accessible-action-default => { if (!disabled) { root.hit(); } }
+    width:44px;height:44px;
+    background:active ? (tap.has-hover ? #ffe1c8 : #fffdf9) : tap.has-hover ? Skin.over : plain ? transparent : Skin.film;
+    border-radius:self.height/2; border-width:plain || active ? 0px : 1px;border-color:Skin.line;
+    opacity:disabled ? 0.35 : 1;
+    animate background {duration:Skin.fast;}
+    private property <color> fg:active ? #191622 : colored ? Skin.accent : Skin.ink;
+    private property <bool> graphic: glyph.width > 0;
+    HorizontalLayout {
+        alignment:center; spacing:8px;
+        if root.graphic: Image {width:root.size;height:root.height;source:root.glyph;image-fit:contain;colorize:root.fg;}
+        if root.caption!="": Text {text:root.caption;vertical-alignment:center;color:root.fg;font-size:15px;font-weight:root.strong ? 680 : 560;}
+    }
+    tap:=Click {enabled:!root.disabled;clicked=>{root.hit();}}
+}
+component RatingButton inherits Btn {
+    in property <bool> cloud;
+    in property <bool> pending;
+    in property <bool> checked;
+    active:checked;
+    disabled:pending;
+    hint:cloud ? (pending ? "Оновлення лайка…" : checked ? "Зняти лайк у YouTube Music" : "Поставити лайк у YouTube Music") : "Обране NkShawa";
+    glyph:pending ? @image-url("../assets/ring.svg") : !cloud ? @image-url("../assets/heart.svg") : checked ? @image-url("../assets/thumb-on.svg") : @image-url("../assets/thumb.svg");
+    if pending:Image{
+        source:@image-url("../assets/ring.svg");width:22px;height:22px;
+        transform-rotation:Skin.motion ? 360deg*animation-tick()/920ms : 0deg;
+    }
+    if checked && Skin.glass:Glint{radius:parent.height/2;light:0.33;}
+}
+component Picture inherits Rectangle {
+    in property <Row> item;
+    border-radius:self.width*0.22;clip:true;
+    background:@linear-gradient(136deg,item.color-a,item.color-b);
+    in property <float> zoom:1;
+    if item.has-art: Image {transform-scale:root.zoom;source:root.item.art;width:parent.width;height:parent.height;image-fit:cover;}
+    if !item.has-art: Image {width:parent.width*0.43;height:parent.height*0.43;source:@image-url("../assets/note.svg");colorize:#ffffffbc;}
+}
+component Range inherits Rectangle {
+    in property <float> value;
+    callback update(float);
+    height:35px;
+    private property <float> fraction: max(0,min(1,t.pressed || t.has-hover ? t.mouse-x / self.width : root.value));
+    Rectangle {
+        y:(parent.height - self.height)/2; height:t.has-hover ? 9px : 5px;
+        animate height {duration:Skin.fast;}
+        background:Skin.light ? #59425136 : #ffffff38;border-radius:12px;
+        Rectangle {x:0;width:parent.width*max(0,min(1,t.pressed ? root.fraction : root.value));border-radius:10px;background:Skin.ink;}
+        Rectangle {width: t.has-hover ? 16px : 12px; height:self.width; x:(parent.width - self.width)*max(0,min(1,t.pressed ? root.fraction : root.value));y:(parent.height - self.height)/2;background:Skin.ink;border-radius:10px;}
+    }
+    t:=Click {pointer-event(ev)=>{if(ev.kind==PointerEventKind.up){root.update(max(0,min(1,self.mouse-x/self.width)));}}}
+}
+component Track inherits Rectangle {
+    in property <Row> item;
+    in property <bool> editing;
+    in property <bool> queue;
+    in property <bool> front;
+    in property <bool> hide-art;
+    in property <bool> dense;
+    callback pick();callback op(string);
+    private property <bool> bright:front || item.chosen;
+    private property <float> push:Skin.motion && clicker.pressed ? 1 : 0;
+    animate push{duration:clicker.pressed ? 80ms : 300ms;easing:cubic-bezier(0.2,1.15,0.28,1);}
+
+    if Skin.glass && clicker.has-hover:Glint{light:clamp(clicker.mouse-x/max(1px,parent.width),0,1);opacity:0.68;}
+    background:bright ? #fffdf9 : clicker.has-hover ? Skin.over : Skin.film;
+    border-radius:self.height/2; border-color:Skin.line;border-width:1px;
+    animate background {duration:Skin.fast;}
+    Picture {transform-scale:1 - root.push*0.12;visible:!root.hide-art;item:root.item;x:7px;y:7px;width:parent.height - 14px;height:self.width;border-radius:self.width*0.43;}
+    Rectangle {
+        background:transparent;
+        x:parent.height + 9px;width:max(50px,parent.width - self.x - (root.editing ? 148px : 107px));height:parent.height;
+        Label{x:0;width:parent.width;height:parent.height*0.53;y:2px;vertical-alignment:bottom;text:root.item.title;color:root.bright ? #201b27 : Skin.ink;font-size:root.dense ? 16px : 18px;font-weight:640;}
+        Hint{x:0;width:parent.width;y:parent.height*0.53 + 4px;height:parent.height*0.40;vertical-alignment:TextVerticalAlignment.top;text:(root.item.badge=="link" ? "Каталог  ·  " : "") + root.item.by;color:root.bright ? #625a66 : Skin.sub;font-size:root.dense ? 13px : 14px;}
+    }
+    clicker:=Click {clicked=>{root.pick();}}
+    if !editing: Hint {x:parent.width - 103px;width:49px;height:parent.height;text:root.item.duration;horizontal-alignment:right;color:root.bright ? #585060 : Skin.sub;}
+    if !editing: Btn {x:parent.width - 49px;y:(parent.height - self.height)/2;height:38px;width:38px;plain:true;active:root.bright;glyph:root.queue ? @image-url("../assets/play.svg") : root.item.collection ? @image-url("../assets/right.svg") : @image-url("../assets/more.svg");size:17px;hint:root.queue ? "Слухати" : root.item.collection ? "Відкрити" : "У чергу";hit=>{if(root.queue){root.pick();}else{if(root.item.collection){root.pick();}else{root.op("actions");}}}}
+    if editing: HorizontalLayout {
+        x:parent.width - 137px;width:123px;height:parent.height;alignment:center;spacing:1px;
+        for ic[i] in [@image-url("../assets/up.svg"),@image-url("../assets/down.svg"),@image-url("../assets/cross.svg")]: Btn{width:40px;height:parent.height;glyph:ic;plain:true;active:root.bright;hint:i==0 ? "Вище" : i==1 ? "Нижче" : "Прибрати";hit=>{root.op(i==0 ? "up" : i==1 ? "down" : "remove");}}
+    }
+}
+component Option inherits Rectangle {
+    in property <string> label;
+    in property <string> note;
+    in property <bool> checked;
+    in property <bool> action;
+    callback hit();
+    height:62px;border-radius:24px;
+    in property <float> reveal:1;
+    // Keep a stable slot in the column. Paint only when the ripple reaches this row.
+    Rectangle{
+        visible:root.reveal>0;
+        border-radius:24px;border-width:1px;border-color:Skin.line;
+        transform-origin:{x:self.width,y:self.height/2};
+        transform-scale-x:1 - 0.18*(1 - reveal)*(1 - reveal);
+        transform-scale-y:1 - 0.6*(1 - reveal)*(1 - reveal) + sin(180deg*reveal)*0.085;
+        opacity:reveal;
+        if Skin.glass:Glint{radius:24px;light:1 - root.reveal*0.5;opacity:0.55;}
+        background:t.has-hover ? Skin.over : Skin.film;
+        Label {x:20px;width:parent.width - 100px;text:root.label;y:root.note=="" ? 0px : 7px;height:root.note=="" ? parent.height : 25px;}
+        if note!="":Hint{x:20px;width:parent.width - 100px;y:32px;height:23px;font-size:13px;text:root.note;}
+        if action:Image {width:18px;height:18px;x:parent.width - 43px;y:22px;source:@image-url("../assets/right.svg");colorize:Skin.ink;}
+        if !action: Rectangle {
+            x:parent.width - 69px;y:17px;width:48px;height:28px;border-radius:18px;
+            background:root.checked ? #9273ed : #89849280;
+            animate background{duration:Skin.fast;}
+            Rectangle{
+                private property <float> slide:root.checked ? 1 : 0;
+                animate slide{duration:Skin.motion ? 325ms : 0ms;easing:cubic-bezier(0.28,1.24,0.34,1);}
+                private property <float> stretch:sin(clamp(slide,0,1)*180deg);
+                height:21px - stretch*2px;width:21px + stretch*8px;border-radius:11px;background:#fff;
+                x:4px + 19px*slide - stretch*4px;y:(parent.height - self.height)/2;
+            }
+        }
+        t:=Click{clicked=>{root.hit();}}
+    }
+}
+export component App inherits Window {
+    title:"NkShawa · Ripple";icon:@image-url("../assets/icon.png");
+    min-width:mini ? 356px : 960px;min-height:mini ? 510px : 650px;
+    preferred-width:1460px; preferred-height:890px;
+    default-font-family:"Segoe UI";background:Skin.base;
+    in-out property <bool> has-tracks;
+    in-out property <bool> playable;
+    in-out property <bool> light <=> Skin.light;
+    in-out property <bool> motion <=> Skin.motion;
+    in-out property <bool> glass <=> Skin.glass;
+    in-out property <bool> dense;
+    in-out property <bool> side;
+    in-out property <bool> wide;
+    in-out property <bool> queue-visible:true;
+    in-out property <bool> mini;
+    in-out property <bool> editing;
+    in-out property <bool> details;
+    in-out property <bool> shuffle;
+    in-out property <bool> repeat;
+    in-out property <bool> rpc;
+    in-out property <bool> rpc-private:true;
+    in-out property <bool> rpc-local;
+    in-out property <bool> rpc-art:true;
+    in-out property <bool> phone-on;
+    in-out property <bool> logged-in;
+    in-out property <bool> reconnect;
+    in-out property <bool> account-ready;
+    in-out property <bool> account-pane;
+
+    in-out property <bool> login-pane;
+    in-out property <bool> auto-mix:true;
+    in-out property <bool> local-enabled:false;
+    private property <bool> local-song:local-enabled && origin=="На пристрої";
+    in-out property <bool> crossfade;
+    in-out property <string> rpc-id;
+    in-out property <string> rpc-status;
+    in-out property <string> phone;
+    in-out property <string> login-status;
+    in-out property <string> account-name;
+    in-out property <string> query;
+    in-out property <string> heading;
+    in-out property <string> message;
+    in-out property <string> lyrics;
+    in-out property <string> status;
+    in-out property <string> origin;
+    in-out property <string> time-now:"0:00";
+    in-out property <string> time-end:"–:––";
+    in-out property <string> filter:"library";
+    in-out property <float> progress;
+    in-out property <float> volume:0.65;
+    in-out property <bool> playing;
+    in-out property <bool> buffering;
+    in-out property <bool> busy;
+    in-out property <bool> liked;
+    in-out property <bool> cloud-track;
+    in-out property <bool> rating-busy;
+    in-out property <bool> menu-cloud;
+    in-out property <bool> menu-liked;
+    in-out property <bool> menu-busy;
+    in-out property <bool> back;
+    in-out property <image> ambient;
+    in-out property <Row> song;
+    in-out property <[Row]> songs;
+    in-out property <[Row]> queue;
+    in-out property <int> page;
+    in-out property <int> tab;
+    in-out property <bool> large-type;
+    in-out property <bool> mono;
+    in-out property <bool> notify;
+    in-out property <bool> breaks;
+    in-out property <bool> oled;
+    in-out property <bool> peach;
+    in-out property <bool> square;
+    in-out property <int> minutes;
+    in-out property <image> enlarged;
+    in-out property <int> gallery:-1;
+    in-out property <int> enlarged-index:-1;
+    in-out property <int> pointed:-1;
+    private property <length> zoom-x;
+    private property <length> zoom-y;
+    private property <length> zoom-size;
+    private property <int> zoom-source:-1;
+    function zoom-at(i:int,px:length,py:length,size:length){
+        zoom-x=px;zoom-y=py;zoom-size=size;zoom-source=i;
+        root.gallery=i;focus.focus();
+    }
+    function zoom(i:int){root.zoom-at(i,root.width/2 - 35px,root.height/2 - 35px,70px);}
+    in-out property <length> start-size:156px;
+    in-out property <float> target-x;
+    in-out property <float> target-y;
+    in-out property <image> seed;
+    in-out property <float> sequence:1;
+    in-out property <bool> leaving;
+    // A reverse flight is independent of the destination view. The destination
+    // can reappear behind the travelling cover without a blank frame.
+    private property <bool> folding;
+    private property <duration> fold-at:-1s;
+    private property <duration> fold-span:1ms;
+    private property <bool> fold-album;
+    private property <bool> fold-dock;
+    private property <image> fold-image;
+    private property <length> fold-x;
+    private property <length> fold-y;
+    private property <length> fold-side;
+    private property <length> origin-x;
+    private property <length> origin-y;
+    private property <length> origin-side;
+    private property <float> fold-start;
+    out property <float> fold:folding && Skin.motion ? clamp((animation-tick() - fold-at)/fold-span,0,1) : 1;
+    changed fold=>{if fold>=1 {folding=false;}}
+    public function stop-fold(){folding=false;}
+    out property <int> fold-slot:-1;
+    pure function returning(i:int)->bool{
+        return folding && !fold-dock && fold-image.width>0 && i==fold-slot && fold<0.93;
+    }
+    public function fold-back(album:bool,phase:float,index:int){
+        fold-slot=index;
+        fold-image=album ? root.seed : root.flying;
+        fold-album=album;fold-dock=!album && root.landing-in-dock;
+        fold-x=root.target-x*1px;fold-y=root.target-y*1px;fold-side=root.start-size;
+        origin-x=album ? root.left + 58px : root.ax;
+        origin-y=album ? root.top + 2px : root.top + (root.room - root.art-size)/2;
+        origin-side=album ? 66px : root.art-size;
+        fold-start=clamp(phase/(album ? 0.318 : 0.43662),0,1);
+        fold-span=max(1ms,fold-start*(album ? 305ms : 342ms));
+        fold-at=animation-tick();folding=Skin.motion && fold-start>0;
+    }
+    private property <float> restore-amount:folding ? Skin.ease(min(1,fold*1.36)) : 1;
+    // Keep the outgoing model by reference for the first part of a flight.
+    // Instantiate only visible neighbours. No full-window screenshot on clicks.
+    private property <[Row]> departing;
+    out property <int> picked;
+    private property <int> first-visible;
+    private property <int> visible-count;
+    private property <int> across;
+    private property <length> pitch;
+    private property <length> stride-before;
+    private property <length> cell-before;
+    private property <length> edge-x;
+    private property <length> edge-y;
+    private property <length> view-w;
+    private property <length> view-h;
+    private property <length> offset-x;
+    private property <length> offset-y;
+    private property <bool> as-rows;
+    out property <int> lift-id:-1;
+    public function lift-grid(index:int,cols:int,cell:length,stride:length,gap:length,scroll:length,top:length,rows:bool){
+        if !Skin.motion {return;}
+        departing=songs;lift-id=scroll-id + 1;
+        picked=index;across=cols;pitch=cell;stride-before=stride;cell-before=cell - gap;
+        edge-x=root.left;edge-y=root.top + top;view-w=root.span;view-h=root.room - top;
+        first-visible=max(0,floor(-scroll/stride))*cols;
+        visible-count=max(0,min(songs.length - first-visible,cols*(ceil(view-h/stride) + 1)));
+        offset-x=0px;offset-y=scroll + floor(first-visible/cols)*stride;
+        as-rows=rows;
+    }
+    function lift-strip(index:int,first:int,count:int,side:length,delta:length,top:length){
+        if !Skin.motion {return;}
+        departing=songs;lift-id=scroll-id + 1;
+        picked=index;pitch=side + 24px;cell-before=side;stride-before=side + 76px;
+        edge-x=root.left;edge-y=top;view-w=root.span;view-h=stride-before;
+        let skip=max(0,floor(-delta/pitch));
+        first-visible=first + skip;visible-count=max(0,min(count - skip,ceil(view-w/pitch) + 1));
+        across=max(visible-count,1);offset-x=delta + skip*pitch;offset-y=0px;
+        as-rows=false;
+    }
+    private property <float> disperse:Skin.ease(min(1,arrival/(page==5 ? 0.258 : 0.34)));
+    changed disperse=>{if disperse>=1 {departing=[];}}
+
+    in-out property <float> morph:1;
+    in-out property <int> current:-1;
+    callback act(string,int);
+    callback login(string,string);
+    callback login-browser();
+    callback login-cookie(string);
+    callback login-cancel();
+    callback seek(float);
+    callback gain(float);
+    callback open(int,float,float);
+    in-out property <[Shelf]> shelves;
+    in-out property <[string]> mixes;
+    in-out property <string> new-title;
+    in-out property <int> picking:-1;
+    in-out property <bool> making;
+    in-out property <bool> renaming;
+    in-out property <bool> deleting;
+    in-out property <bool> choosing;
+    in-out property <bool> favorite;
+    in-out property <bool> personal;
+    in-out property <bool> can-return;
+    in-out property <float> restore-y;
+    in-out property <int> scroll-id;
+    in-out property <float> scroll-y;
+    in-out property <int> shelf-index:-1;
+    in-out property <float> shelf-offset;
+    changed picking=>{root.choosing=false;if picking>=0 && picking<songs.length {focus-item=songs[picking];}}
+    changed mini=>{root.settings-open=false;root.gallery=-1;root.picking=-1;root.making=false;}
+
+    in-out property <[string]> pins;
+    in-out property <bool> collapsed;
+    private property <bool> browse:page>=1 && page<=5 && !mini;
+    private property <length> sidebar:!browse ? 0px : 90px + (1 - folded)*(clamp(self.width*0.212,220px,240px) - 90px);
+    private property <length> margin:clamp((self.width - sidebar)*0.041,30px,65px);
+    private property <length> pad:clamp(self.width * 0.047,22px,100px);
+    private property <length> span:browse ? min(1520px,self.width - sidebar - margin - 32px) : min(self.width - pad * 2,1510px);
+    private property <length> left:browse ? max(sidebar + margin, (self.width + sidebar - span)/2) : (self.width - span)/2;
+    private property <length> top:browse ? 95px : 100px;
+    private property <length> bottom:mini ? 150px : browse ? 106px : 111px;
+    private property <length> room:self.height - top - bottom;
+    private property <length> art-size:min(room - 35px,span * (wide ? 0.35 : 0.418),610px);
+    private property <length> gap:clamp( self.width*0.054,28px,100px);
+    private property <length> ax:queue-visible ? (side ? self.width - left - art-size : left) : (self.width - art-size)/2;
+    private property <length> qx:side ? left : left + art-size + gap;
+    private property <length> qw:span - art-size - gap;
+    private property <float> visibility-q:queue-visible ? 1 : 0;
+    animate visibility-q{duration:Skin.flow;easing:cubic-bezier(0.16,0.76,0.17,1);}
+    private property <float> bubble:details && !mini ? 1 : 0;
+    private property <float> folded:collapsed ? 1 : 0;
+    animate folded {duration:Skin.motion ? 385ms : 0ms;easing:cubic-bezier(0.23,0.9,0.25,1);}
+    private property <float> tab-y:tab==0 ? 3 : clamp(tab - 1,0,2);
+    animate tab-y{duration:Skin.motion ? 440ms : 0ms;easing:cubic-bezier(0.23,1.08,0.24,1);}
+    private property <float> spread:abs(tab-y - round(tab-y));
+    private property <float> action-open:picking>=0 ? 1 : 0;
+    private property <float> title-open:making ? 1 : 0;
+    private property <float> login-open:login-pane ? 1 : 0;
+    private property <float> gallery-open:gallery>=0 ? 1 : 0;
+    private property <Row> focus-item;
+    private property <Row> gallery-item;
+    changed gallery=>{if gallery>=0 && gallery<songs.length {
+        if gallery!=zoom-source {zoom-source=-1;}
+        gallery-item=songs[gallery];
+    }}
+    animate action-open,title-open,login-open,gallery-open{duration:Skin.motion ? 340ms : 0ms;easing:cubic-bezier(0.21,0.84,0.27,1);}
+    animate bubble {duration:Skin.flow;easing:cubic-bezier(0.22,0.91,0.21,1);}
+    animate ax,qx,art-size,qw {duration:Skin.flow;easing:cubic-bezier(0.23,1.11,0.29,1);}
+    changed page => {root.rail-offset=0px;root.gallery=-1;root.pointed=-1; root.picking=-1;root.making=false; root.details=false; root.login-pane=false; }
+    function go(n:int){root.act("nav",n);}
+    function toggle-details(){root.details=!root.details;}
+    function play(){root.act("play",0);}
+    if root.old-bg.width>0 && root.fly<1:Image{source:root.old-bg;width:parent.width;height:parent.height;image-fit:cover;opacity:(Skin.light ? 0.34 : 0.83)*(1 - root.fly);}
+    Image {source:root.ambient;width:parent.width;height:parent.height;image-fit:cover;transform-scale:1 + root.swell*0.085;opacity:(Skin.light ? 0.34 : 0.83)*(root.old-bg.width>0 ? root.fly : 1);}
+    Rectangle{background:Skin.light ? @linear-gradient(131deg,#ff914faf,#ffdcc25a 42%,#fffbf6ab 90%) : @linear-gradient(151deg,#22142674,#10151a94 68%,#0e0e18d9);}
+    Rectangle{background:Skin.light ? @linear-gradient(0deg,#f6eee8b8,transparent 72%) : @linear-gradient(0deg,#100e19dc,transparent 77%);}
+    if root.browse:Rectangle{
+        background:root.light ? @linear-gradient(150deg,#dfd7f99c,#fffaf0ae 90%) : @linear-gradient(145deg,#41265780,#130e2470 54%,#110e1bd9);
+    }
+    if root.peach:Rectangle{background:@linear-gradient(137deg,#fa763b43,#eb4f921f 60%,transparent);}
+    if root.tint-opacity>0:Rectangle{background:root.tint;opacity:root.tint-opacity/600;}
+    if root.oled:Rectangle{background:#000;}
+    if root.browse:Rectangle {
+        x:14px;y:15px;width:root.sidebar - 8px;height:root.height - root.bottom - 18px;border-radius:32px;border-width:1px;border-color:Skin.line;
+        background:root.light ? #ffffff70 : #100c20ab;clip:true;
+
+        if root.page!=4:Rectangle{
+            x:9px + root.spread*5px;y:72px + root.tab-y*48px - root.spread*12px;
+            height:48px + root.spread*24px;width:parent.width - 2*self.x;border-radius:self.height/2;
+            background:root.peach ? #ffcca7 : root.tint;
+            if Skin.glass:Glint{light:root.tab-y/3;}
+        }
+        for b[i] in [{n:"Головна",ic:@image-url("../assets/home.svg"),k:1},{n:"Навігація",ic:@image-url("../assets/explore.svg"),k:2},{n:"Бібліотека",ic:@image-url("../assets/library.svg"),k:3},{n:"Плеєр",ic:@image-url("../assets/studio.svg"),k:0}]: Rectangle {
+            x:9px;y:72px + i*48px;width:parent.width - 18px;height:48px;border-radius:24px;
+            background:h.has-hover ? Skin.film : transparent;
+            animate background{duration:Skin.fast;}
+            Image{x:17px;width:22px;height:22px;source:b.ic;colorize:abs(root.tab-y - i)<0.54 && root.page!=4 ? #211434 : Skin.ink;}
+            if root.folded<0.97:Label{opacity:clamp(1 - root.folded*2.2,0,1);x:59px;width:max(1px,parent.width - 61px);text:b.n;color:abs(root.tab-y - i)<0.54 && root.page!=4 ? #211434 : Skin.ink;font-size:16px;font-weight:root.tab==b.k ? 700 : 510;}
+            h:=Click{clicked=>{root.go(b.k);}}
+        }
+        Rectangle{x:16px;y:287px;height:1px;width:parent.width - 32px;background:root.light ? #dedde1 : #303030;}
+        if root.folded<0.58:Rectangle {
+            opacity:clamp(1 - root.folded*2,0,1);x:13px;y:308px;width:parent.width - 26px;height:parent.height - self.y;
+            Btn{x:6px;y:0;width:parent.width - 12px;height:38px;glyph:@image-url("../assets/plus.svg");caption:"Новий плейлист";background:root.light ? #eeeaf4 : #251e34;hit=>{root.new-title="";root.renaming=false;root.deleting=false;root.making=true;}}
+            pins-list:=SmoothScroll{
+                y:55px;height:parent.height - 55px;content-height:max(self.height,(root.pins.length + root.mixes.length + 4)*58px);
+                for n[i] in root.pins.length + root.mixes.length + 4:Rectangle {
+                    y:i*58px;width:pins-list.width;height:56px;border-radius:8px;background:ph.has-hover ? Skin.film : transparent;
+                    Label{x:10px;width:parent.width - 20px;y:6px;height:23px;font-size:14px;font-weight:620;text:i==0 ? "Обране" : i==1 ? "Історія" : i==2 ? "Музика, яка сподобалася" : i==3 ? "Виконавці" : i - 4 < root.mixes.length ? root.mixes[i - 4] : root.pins[i - 4 - root.mixes.length];}
+                    Hint{x:10px;width:parent.width - 20px;y:30px;height:20px;font-size:12px;text:i==0 ? "У NkShawa" : i==1 ? "YouTube Music" : i<=3 ? "YouTube Music" : i - 4 < root.mixes.length ? "Мій плейлист" : "Плейлист";}
+                    ph:=Click{clicked=>{root.start-size=42px;root.target-x=self.absolute-position.x/1px;root.target-y=self.absolute-position.y/1px;if(i<4){root.act(i==0 ? "saved" : i==1 ? "history" : i==2 ? "likes" : "artists",0);}else if(i - 4 < root.mixes.length){root.act("mylist",i - 4);}else{root.act("pin",i - 4 - root.mixes.length);}}}
+                }
+            }
+        }
+    }
+    focus:=FocusScope{
+        width:1px;height:1px;
+        key-pressed(event)=>{
+            if root.gallery>=0{
+                if event.text==Key.Escape {root.gallery=-1;}
+                if event.text==Key.LeftArrow {root.gallery=max(0,root.gallery - 1);}
+                if event.text==Key.RightArrow {root.gallery=min(root.songs.length - 1,root.gallery + 1);}
+                return accept;
+            }
+            if event.modifiers.alt && event.text=="m"{root.act("mini",0);return accept;}
+            if event.modifiers.alt && event.text==Key.Return && root.pointed>=0{root.zoom(root.pointed);return accept;}
+            if (event.text=="/" || (event.modifiers.control && event.text=="k")) && !root.mini {root.focus-search();return accept;}
+            if event.text==Key.Escape{if(root.account-pane){root.account-pane=false;}else if(root.login-pane){root.login-pane=false;root.login-cancel();}else if(root.making){root.making=false;}else if(root.picking>=0){root.picking=-1;}else if(root.settings-open){root.act("back",0);}else if(root.details){root.details=false;}else if(root.page!=1){root.act("back",0);}return accept;}
+            if event.text==" "{root.play();return accept;}
+            return reject;
+        }
+    }
+    forward-focus:focus;
+    // The settings sheet is not a page. Keep the live scene and all scroll anchors in place.
+    in-out property <bool> settings-open;
+    // Hermite segment in normalised time. Retarget the visible position and
+    // tangent together, including when the ring is tapped during a reversal.
+    private property <float> from-sheet;
+    private property <float> to-sheet;
+    private property <float> tangent;
+    private property <duration> panel-start:-1s;
+    private property <duration> panel-time:1ms;
+    private property <bool> panel-moving;
+    private property <float> panel-t:panel-moving && Skin.motion ? clamp((animation-tick() - panel-start)/panel-time,0,1) : 1;
+    private property <float> panel-speed:(1 - panel-t)*(6*panel-t*(to-sheet - from-sheet) + tangent*(1 - 3*panel-t));
+    out property <float> sheet:clamp(from-sheet + (to-sheet - from-sheet)*Skin.ease(panel-t) + tangent*panel-t*(1 - panel-t)*(1 - panel-t),0,1);
+    changed panel-t=>{if panel-t>=1 {panel-moving=false;}}
+    changed settings-open=>{
+        root.account-pane=false;
+        let v=panel-speed*1ms/panel-time;
+        let here=sheet;
+        let dest=settings-open ? 1 : 0;
+        let span=(settings-open ? 510ms : 370ms)*(0.42 + 0.58*abs(dest - here));
+        let impulse=v*(span/1ms);
+        tangent=clamp(impulse,-5*here,5*(1 - here));
+        panel-time=span;
+        from-sheet=here;to-sheet=dest;panel-start=animation-tick();
+        panel-moving=Skin.motion && !root.mini && (abs(dest - here)>0.001 || abs(impulse)>0.001);
+    }
+    in-out property <int> search-pulse;
+    function focus-search(){root.settings-open=false;root.search-pulse+=1;}
+    if !mini:Rectangle{
+        x:0;y:root.browse ? 11px : 0px;width:root.width;height:66px;
+
+
+        Btn{x:root.browse ? 26px : 15px;width:42px;height:42px;plain:true;glyph:root.browse ? @image-url("../assets/menu.svg") : @image-url("../assets/left.svg");hint:"Меню";hit=>{if(root.browse){root.collapsed=!root.collapsed;}else{if(root.page==0 && !root.can-return){root.go(1);}else{root.act("back",0);}}}}
+        if !root.browse || !root.collapsed:Rectangle{
+            x:72px;width:155px;height:44px;
+            Image{x:0;width:36px;height:36px;source:@image-url("../assets/icon.png");}
+            Label{x:43px;width:111px;font-size:21px;font-weight:730;text:"NkShawa";}
+            Click{clicked=>{root.go(1);}}
+        }
+        if root.cue!="" && root.page==0:Glass{x:250px;width:min(670px,parent.width - 500px);height:48px;
+            Label{x:12px;width:parent.width - 24px;text:root.cue;horizontal-alignment:center;}
+            Click{clicked=>{root.desk=2;root.studio("studio",0,0);}}
+        }
+        search:=Glass {
+            visible:(root.page!=0 || root.cue=="") && !(root.page==8 && root.message!="");
+            property <int> pulse:root.search-pulse;
+            changed pulse=>{field.focus();field.select-all();}
+            x:root.browse ? root.left : 250px;width:min(480px,parent.width - self.x - 228px);height:46px;border-radius:25px;border-color:root.light ? #c9c5d6 : #ffffff38;
+            background:field.has-focus ? Skin.over : root.light ? #ffffffaa : #ffffff22;
+            Image{x:17px;width:19px;height:19px;source:@image-url("../assets/search.svg");colorize:Skin.ink;}
+            if field.text=="": Hint {x:48px;width:parent.width - 78px;text:"Шукати пісні, альбоми й виконавців";font-size:16px;}
+            field:=TextInput{x:48px;width:parent.width - 125px;height:parent.height;color:Skin.ink;font-size:16px;single-line:true;vertical-alignment:center;text <=> root.query;accepted=>{focus.focus();root.act("search",0);} key-pressed(event)=>{if event.text==Key.Escape {focus.focus();return accept;}return reject;}}
+            if root.query!="":Btn{x:parent.width - 76px;width:34px;height:34px;plain:true;size:16px;glyph:@image-url("../assets/cross.svg");hit=>{root.query="";field.focus();}}
+            Btn{x:parent.width - 40px;width:34px;height:34px;plain:true;glyph:root.query=="" ? @image-url("../assets/right.svg") : @image-url("../assets/arrow.svg");hint:"Знайти";hit=>{root.act("search",0);}}
+        }
+        if root.browse && root.account-name!="" && root.width>1230px:Hint{x:parent.width - 410px;width:180px;horizontal-alignment:right;text:root.account-name;}
+        Btn{x:parent.width - 216px;plain:true;glyph:@image-url("../assets/studio.svg");hint:"Студія";active:root.page==8;hit=>{root.studio("studio",0,0);}}
+        Btn{x:parent.width - 166px;plain:true;glyph:@image-url("../assets/queue.svg");hint:"Черга";hit=>{root.act("queue",0);}}
+        Btn{x:parent.width - 115px;plain:true;glyph:root.light ? @image-url("../assets/moon.svg") : @image-url("../assets/sun.svg");hint:"Тема";hit=>{root.act("theme",0);}}
+        Rectangle{x:parent.width - 63px;width:44px;height:44px;border-radius:22px;
+            background:orbit.has-hover ? Skin.over : transparent;
+            Image{width:orbit.has-hover ? 38px : 32px;height:self.width;source:@image-url("../assets/ring.svg");
+                transform-rotation:root.sheet>0 ? root.sheet*330deg : orbit.has-hover ? 65deg : 0deg;
+                transform-scale:orbit.pressed && Skin.motion ? 0.78 : 1;
+                animate transform-rotation{duration:root.sheet>0 ? 0ms : Skin.fast;}
+                animate transform-scale{duration:Skin.flow;easing:cubic-bezier(0.22,1.16,0.33,1);}
+                animate width{duration:Skin.fast;}}
+            orbit:=Click{accessible-role:button;accessible-label:"Налаштування";accessible-action-default=>{root.act("settings",0);}clicked=>{root.act("settings",0);}}
+        }
+    }
+
+
+
+    in-out property <image> flying;
+    in-out property <bool> landing-in-dock;
+    private property <length> dock-inset:13px;
+    private property <length> dock-art:60px;
+    private property <float> travel:root.flying.width>0 ? min(1,root.arrival*1.42) : 1;
+    private property <float> dist:1 - Skin.ease(min(1,travel/0.62));
+    private property <float> landed:Skin.ease(Skin.part(travel,0.41,0.21));
+    in-out property <image> carved;
+
+    in-out property <float> shift;
+    in-out property <[RowMotion]> impulses;
+    in-out property <bool> rewinding;
+    in-out property <Row> outgoing;
+    in-out property <int> track-id;
+    private property <duration> track-at:-2s;
+    changed track-id=>{track-at=animation-tick();}
+    private property <float> track-phase:Skin.motion && root.morph<1 && track-id!=0 ? clamp((animation-tick() - track-at)/390ms,0,1) : 1;
+    private property <float> exchange:Skin.motion ? min(transfer,track-phase) : 1;
+    private property <float> caption-in:Skin.ease(Skin.part(exchange,0.32,0.36));
+    private property <float> caption-out:1 - Skin.ease(Skin.part(exchange,0,0.32));
+    private property <float> text-slide:Skin.settle(Skin.part(exchange,0.14,0.86));
+    private property <float> energy:root.meters && root.playing && Skin.motion ? root.level : 0;
+    animate energy{duration:Skin.motion ? 105ms : 0ms;easing:ease-out;}
+    private property <duration> shifted;
+    public function begin-shift(row:float){
+        shifted=animation-tick();
+        source-row=clamp(row*root.row-height + rail-offset,0px,max(0px,min(root.room - 14px,root.art-size + 24px) - 100px - root.row-height));
+    }
+    private property <length> rail-offset;
+    private property <length> source-row;
+    out property <float> transfer:shift>0 && Skin.motion ? clamp((animation-tick() - shifted)/548ms,0,1) : 1;
+    private property <float> glide-track:Skin.settle(transfer);
+    // The flying image docks before the high-resolution surface fades in.
+    private property <float> transit:rewinding ? 1 - Skin.part(transfer,0,0.75) : transfer;
+    private property <float> dock-progress:Skin.ease(min(1,transit/0.63));
+    private property <float> dock-arc:sin(dock-progress*180deg);
+    private property <float> rebound:max(0,glide-track - 1);
+    private property <float> pulse:transfer<1 ? sin(Skin.ease(transfer)*180deg) : 0;
+    private property <float> page-wave:arrival<1 ? sin(arrival*180deg) : 0;
+    private property <float> swell:max(pulse,page-wave);
+    function expand-player(px:length,py:length,size:length){
+        root.target-x=px/1px;root.target-y=py/1px;root.start-size=size;
+        root.act("expand",0);
+    }
+    in-out property <int> cover-id;
+    private property <duration> cover-tick;
+    changed cover-id=>{cover-tick=animation-tick();}
+    private property <float> cover-left:morph<1 && Skin.motion && carved.width>0 ? clamp(1 - (animation-tick() - cover-tick)/440ms,0,1) : 0;
+    in-out property <int> shift-row;
+    in-out property <image> old-bg;
+    in-out property <image> history-art;
+    private property <float> artwork-ready:carved.width==0 ? root.morph : 1 - cover-left*cover-left*cover-left;
+    private property <float> fly: !Skin.motion ? 1 : min(artwork-ready,rewinding ? Skin.ease(Skin.part(transfer,0,0.32)) : Skin.ease(Skin.part(transfer,0.56,0.105)));
+    function launch(i:int,count:int)->float{
+        if root.arrival>=1 {return 1;}
+        return clamp((root.arrival - 0.318 - (1 - min(1,floor(i/2)/max(1,count - 1)))*min(0.344,max(0,count - 1)*0.07) - Math.mod(i,2)*0.014)/0.324,0,1);
+    }
+    private property <float> arrival:Skin.motion ? root.sequence : 1;
+    property <length> row-height:dense ? 63px : 78px;
+    in-out property <int> queue-start;
+    in-out property <int> list-start;
+    if root.lift-id==root.scroll-id && root.disperse<1 && !root.mini && !root.leaving && root.departing.length>0:Rectangle{
+        x:root.edge-x;y:root.edge-y;width:root.view-w;height:root.view-h;
+        opacity:1 - root.disperse;clip:true;
+        transform-origin:{x:root.target-x*1px - self.x + root.start-size/2,y:root.target-y*1px - self.y + root.start-size/2};
+        transform-scale:1 - 0.092*root.disperse;
+        for slot[i] in root.visible-count:neighbour:=Rectangle{
+            private property <int> id:root.first-visible + i;
+            visible:id!=root.picked;
+            private property <Row> item:root.departing[id];
+            x:root.offset-x + Math.mod(i,root.across)*root.pitch;
+            y:root.offset-y + floor(i/root.across)*root.stride-before;
+            width:root.cell-before;height:root.stride-before - 10px;
+            if !root.as-rows:Rectangle{
+                Picture{x:0;y:0;width:parent.width;height:self.width;item:neighbour.item;
+                    border-radius:root.square ? 6px : min(self.width*0.25,root.rounding*1px);}
+                Label{x:0;y:parent.width + 8px;width:parent.width - 32px;height:25px;text:neighbour.item.title;font-size:18px;font-weight:650;}
+                Hint{x:0;y:parent.width + 33px;width:parent.width;height:22px;text:neighbour.item.by;}
+            }
+            if root.as-rows:Track{item:parent.item;dense:root.dense;}
+        }
+        TouchArea{}
+    }
+    if root.page==0 || root.mini: Rectangle {
+        // The flying thumbnail owns the artwork until it reaches the player.
+        // Skip the high-resolution cover, text and blur passes while occluded.
+        visible:root.mini || root.landed>0;
+        x:root.mini ? (root.width - self.width)/2 : root.ax;
+        width:root.mini ? min(root.height - 171px,root.width - 36px) : root.art-size;
+        y:root.mini ? 11px : root.top + (root.room - self.height)/2;
+        height:self.width;
+
+        hero:=Rectangle {
+            width:parent.width;
+            height:self.width;
+            x:0;
+            opacity:root.landed;
+            transform-scale-x:1 - (root.transfer<1 ? root.dock-arc : 0)*0.026 + sin(root.travel*360deg)*0.016 + root.rebound*0.49;
+            transform-scale-y:1 + root.dock-arc*0.012 - root.rebound*0.29;
+            if root.history-art.width>0 && root.fly<1:Image{source:root.history-art;width:parent.width;height:parent.height;image-fit:fill;}
+            if root.carved.width==0 && (root.history-art.width==0 || root.fly>=1):Rectangle {
+                border-radius:self.width*0.138;clip:true;background:@linear-gradient(153deg, root.song.color-a,root.song.color-b);
+                Image{source:@image-url("../assets/note.svg");width:parent.width*0.42;height:self.width;colorize:#ffffff44;}
+            }
+            if root.carved.width>0: Image {source:root.carved;width:parent.width;height:parent.height;image-fit:fill;opacity:root.history-art.width>0 || root.transfer<1 ? root.fly : 1;}
+
+            Click{clicked=>{root.play();}}
+            if root.caption-out>0 && root.outgoing.title!="":Rectangle {
+                x:parent.width*0.077;width:parent.width*0.715;y:parent.height*0.1 - 20px*(1 - root.caption-out);height:parent.height*0.38;opacity:(1 - root.bubble)*root.caption-out;
+
+                Label{x:0;width:parent.width;y:0;text:root.outgoing.title;vertical-alignment:TextVerticalAlignment.top;wrap:word-wrap;font-weight:710;letter-spacing:-1px;color:white;font-size:clamp(hero.width*0.073,23px,47px);height:min(self.preferred-height,hero.height*0.26);}
+                Text{x:0;width:parent.width;y:min(prev-metric.preferred-height,hero.height*0.26) + 5px;text:root.outgoing.by;color:#fffdf8;font-size:clamp(hero.width*0.034,14px,21px);vertical-alignment:TextVerticalAlignment.top;overflow:elide;}
+                prev-metric:=Text{visible:false;font-size:clamp(hero.width*0.073,23px,47px);font-weight:710;letter-spacing:-1px;text:root.outgoing.title;wrap:word-wrap;width:parent.width;}
+            }
+            Rectangle {
+                x:parent.width*0.077;width:parent.width*0.715;y:parent.height*0.1 + 27px*(1 - root.text-slide);height:parent.height*0.38;opacity:(1 - root.bubble)*root.caption-in;
+
+                Label{x:0;width:parent.width;y:0;text:root.song.title;vertical-alignment:TextVerticalAlignment.top;wrap:word-wrap;font-weight:710;letter-spacing:-1px;color:white;font-size:clamp(hero.width*0.073,23px,47px);height:min(self.preferred-height,hero.height*0.26);}
+                Text{x:0;width:parent.width;y:min(title-metric.preferred-height,hero.height*0.26) + 5px;text:root.song.by;color:#fffdf8;font-size:clamp(hero.width*0.034,14px,21px);vertical-alignment:TextVerticalAlignment.top;overflow:elide;}
+                title-metric:=Text{visible:false;font-size:clamp(hero.width*0.073,23px,47px);font-weight:710;letter-spacing:-1px;text:root.song.title;wrap:word-wrap;width:parent.width;}
+            }
+            if root.meters && root.playing && root.level>0 && !root.details:Rectangle{
+                width:parent.width*0.54;height:32px;x:parent.width*0.079;y:parent.height*0.665;
+                for bar[i] in 23:Rectangle{
+                    width:parent.width/34;height:3px + min(1,root.level*(1.1 + 0.65*sin(i*31deg)))*26px;
+                    x:i*parent.width/23;border-radius:4px;background:#fffdf8e0;
+                    animate height{duration:Skin.motion ? 66ms : 0ms;easing:ease-out;}
+                }
+            }
+            art-action:=Rectangle{
+                x:parent.width*0.074;y:parent.height - self.height - parent.height*0.074;
+                width:min(178px,parent.width*0.60);height:clamp(parent.height*0.105,41px,60px);
+                border-radius:self.height/2;border-width:1px;border-color:#ffffff62;
+                backdrop-blur:Skin.glass ? 13px : 0px;
+                background:hit.has-hover ? #050609b8 : #17131e75;
+                HorizontalLayout {alignment:center;spacing:10px;
+                    Image {width:19px;height:parent.height;image-fit:contain;source:root.buffering ? @image-url("../assets/ring.svg") : root.local-enabled && root.song.badge=="link" ? @image-url("../assets/folder.svg") : root.playing ? @image-url("../assets/pause.svg") : @image-url("../assets/play.svg");}
+                    Text {text:root.buffering ? "Відкриваю" : root.playing ? "Пауза" : root.local-enabled && root.song.badge=="link" ? "Обрати файл" : "Слухати";color:white;font-size:hero.width<315px ? 13px : 16px;font-weight:630;vertical-alignment:center;}
+                }
+                hit:=Click{clicked=>{root.play();}}
+            }
+            RatingButton {width:art-action.height;height:self.width;x:art-action.x + art-action.width + 10px;y:art-action.y;cloud:root.cloud-track;pending:root.rating-busy;checked:root.liked;background:root.liked ? #fff : #15132184;colored:true;hit=>{root.act("like",0);}}
+            if root.bubble<0.99:Rectangle{
+                x:parent.width - self.width - 14px;y:parent.height*0.46 - self.height/2;
+                width:83px;height:44px;opacity:max(0,1 - 2.9*root.bubble);
+                Rectangle{x:0px;width:83px;border-radius:22px;background:hover.has-hover ? #1a1624d0 : #16141c94;
+                    border-width:1px;border-color:#ffffff26;backdrop-blur:Skin.glass ? 8px : 0px;
+                    Text{text:"Деталі";horizontal-alignment:center;vertical-alignment:center;color:white;font-weight:610;font-size:14px;}}
+
+                hover:=Click{enabled:!root.details;clicked=>{root.toggle-details();}}
+            }
+            if root.bubble>0: Rectangle {
+                width:83px + (hero.width*0.895 - 83px)*root.bubble;
+                height:44px + (hero.height*0.583 - 44px)*root.bubble*root.bubble;
+                transform-origin:{x:self.width,y:self.height/2};
+                transform-scale-x:1 + 0.068*sin(root.bubble*180deg);
+                transform-scale-y:1 - 0.13*sin(root.bubble*360deg);
+                x:hero.width - self.width - 14px - (hero.width*0.052 - 14px)*root.bubble;
+                y:hero.height*0.46 - self.height*0.50;
+                border-radius:min(self.height*0.48,42px);clip:true;
+                backdrop-blur:Skin.glass ? root.blur-amount*1px : 0px;
+                opacity:min(1,root.bubble*5);
+                background:@linear-gradient(140deg,#2e293e9f,#0c0d19d0);border-color:#ffffff52;border-width:1.3px;
+                if Skin.glass:Glint{radius:parent.border-radius;light:1 - root.bubble;}
+                if Skin.glass && root.bubble<1:Reflection{phase:root.bubble;radius:parent.border-radius;}
+                Click{clicked=>{root.toggle-details();}}
+                Rectangle{
+                    width:hero.width*0.78;height:hero.height*0.51;
+                    opacity:clamp((root.bubble - 0.42)*1.73,0,1);transform-scale:0.70 + root.bubble*0.30;
+                    Text{x:0;width:parent.width - (!root.local-enabled || root.origin=="На пристрої" ? 46px : 90px);text:root.origin + "    ·    " + root.time-end;vertical-alignment:center;color:#ffdcc3;font-size:14px;height:parent.height*0.18;y:0px;overflow:elide;}
+                    Text{x:0;width:parent.width;y:parent.height*0.2;height:parent.height*0.22;text:root.song.title;color:white;vertical-alignment:center;font-weight:700;font-size:clamp(hero.width*0.06,22px,38px);overflow:elide;}
+                    Text{x:0;width:parent.width;y:parent.height*0.43;height:parent.height*0.265;text:root.song.by + (root.song.extra=="" ? "" : "\n"+root.song.extra);vertical-alignment:center;color:#ebe5ea;font-size:clamp(hero.width*0.033,14px,19px);overflow:elide;}
+                    if root.local-enabled && root.origin!="На пристрої":Btn{x:parent.width - 85px;y:0;width:38px;height:38px;glyph:@image-url("../assets/folder.svg");active:true;hint:"Змінити аудіофайл";hit=>{root.act("bind",0);}}
+                    Btn{x:parent.width - 40px;y:0;width:38px;height:38px;glyph:@image-url("../assets/cross.svg");active:true;hit=>{root.toggle-details();}}
+                    HorizontalLayout {y:parent.height*0.72;height:min(50px,hero.height*0.12);spacing:8px;
+                        Btn {width:parent.width - 2*parent.height - 16px;height:parent.height;active:true;glyph:@image-url("../assets/search.svg");caption:hero.width<365px ? "Пошук" : "Виконавець";hit=>{root.act("artist",0);}}
+                        Btn {width:self.height;height:parent.height;active:true;glyph:@image-url("../assets/lyrics.svg");hint:"Текст";hit=>{root.act("lyrics",0);}}
+                        Btn {width:self.height;height:parent.height;active:true;glyph:@image-url("../assets/queue.svg");hint:"Радіо";hit=>{root.act("mix",0);}}
+                    }
+                }
+            }
+        }
+    }
+    if root.page==0 && root.visibility-q>0.001 && !root.mini: Rectangle{
+        visible:root.arrival>(root.leaving ? 0.205 : 0.09);
+        x:root.qx + (1 - root.visibility-q)*(root.side ? 35px : -35px);width:root.qw;
+        opacity:root.visibility-q*Skin.ease(Skin.part(root.arrival,root.leaving ? 0.205 : 0.09,root.leaving ? 0.34 : 0.41));
+        transform-scale:0.92 + 0.08*root.visibility-q;
+        y:root.top + (root.room - self.height)/2;height:min(root.room - 14px,root.art-size + 24px);
+        Label{x:0;y:1px;height:55px;width:parent.width - 200px;font-size:clamp(root.width*0.028,27px,44px);letter-spacing:-1.35px;font-weight:710;text:"Далі в черзі";}
+        Btn{x:parent.width - 199px;y:6px;glyph:@image-url("../assets/shuffle.svg");hint:"Перемішати";active:root.shuffle;hit=>{root.act("shuffle",0);}}
+        Btn{x:parent.width - 148px;y:6px;glyph:@image-url("../assets/refresh.svg");hint:"Радіо";hit=>{root.act("mix",0);}}
+        Btn{x:parent.width - 96px;y:6px;width:96px;caption:root.editing ? "Готово" : "Змінити";active:root.editing;hit=>{root.editing=!root.editing;}}
+        Hint{x:1px;y:56px;height:27px;width:parent.width;text:root.editing ? "Змінюй порядок стрілками або прибирай пісні" : root.queue.length + " у списку   ·   " + root.origin;}
+        if root.queue.length==0 && !root.busy:Btn{x:0px;y:115px;width:205px;glyph:@image-url("../assets/plus.svg");caption:"Додати пісні";hit=>{root.go(1);}}
+        rail:=SmoothScroll {
+            x:0px;y:100px;width:parent.width;height:max(150px,parent.height - 100px);
+            content-height:max(self.height,root.queue.length * root.row-height + 18px);
+            content-y:-root.queue-start * root.row-height;
+            changed content-y=>{root.rail-offset=self.content-y;}
+            private property <int> pool:min(root.queue.length,ceil(self.height/root.row-height)+4);
+            private property <int> first:clamp(floor(-self.content-y/root.row-height) - 2,0,max(0,root.queue.length - pool));
+            for slot in rail.pool:qslot:=Rectangle{
+                private property <int> idx:rail.first + Math.mod(slot + rail.pool - Math.mod(rail.first,max(1,rail.pool)),max(1,rail.pool));
+                // Offset is in rows, velocity in rows per transition. Keep both when retargeting.
+                private property <RowMotion> impulse:qslot.idx<root.impulses.length ? root.impulses[qslot.idx] : {offset:0,velocity:0,pace:1};
+                private property <float> u:root.transfer>=1 ? 1 : min(1,root.transfer*impulse.pace);
+                private property <float> rest:1 - u;
+                private property <float> follow:u>=1 ? 0 : impulse.offset*(1 - Skin.settle(u)) + impulse.velocity*u*rest*rest*rest*rest;
+                y:(qslot.idx + follow)*root.row-height;width:rail.width;height:root.row-height;
+                private property <length> rel:self.y + rail.content-y;
+                private property <float> entry:root.rewinding && qslot.idx==0 ? Skin.ease(Skin.part(root.transfer,0.34,0.4)) : 1;
+                private property <float> stage:clamp((root.arrival - (root.flying.width>0 ? 0.22 : 0))*2.25 - min(7,qslot.idx)*0.083,0,1);
+                visible:stage>0 && rel>=-root.row-height && rel<rail.height + 1px;
+                Track {
+                    x:(root.side ? 1 : -1)*((1 - parent.stage)*(1 - parent.stage)*106px + (qslot.idx>=root.shift-row ? sin(parent.follow*180deg)*6px : 0px));
+                    transform-origin:{x:root.side ? self.width : 0px,y:self.height/2};
+                    transform-scale-x:0.67 + 0.33*parent.stage + sin(parent.stage*180deg)*0.065 - (qslot.idx>=root.shift-row ? sin(parent.follow*180deg)*0.02 : 0);
+                    y:0px - (1 - parent.stage)*15px;
+                    height:root.row-height - 10px;
+                    width:parent.width;
+                    opacity:parent.entry*parent.stage;item:root.queue[qslot.idx];editing:root.editing;queue:true;front:qslot.idx==0;dense:root.dense;
+                    pick=>{root.act("pick",qslot.idx);}op(s)=>{root.act(s,qslot.idx);}
+                }
+            }
+        }
+    }
+    if root.page==0 && !root.mini && root.transfer<0.76 && root.queue-visible:Rectangle{
+        private property <float> p:root.dock-progress;
+        private property <length> thumb:root.row-height - 24px;
+        private property <length> panel-h:min(root.room - 14px,root.art-size + 24px);
+        private property <float> grow:Skin.ease(Skin.part(root.transit,0.075,0.555));
+        width:thumb + (root.art-size - thumb)*grow;height:self.width;
+        x:(root.qx + 7px + thumb/2)*(1 - p) + (root.ax + root.art-size/2)*p - self.width/2;
+        y:root.top + root.room/2 + (107px + root.source-row + thumb/2 - panel-h/2)*(1 - p) - self.height/2 - root.dock-arc*min(54px,root.art-size*0.105);
+        transform-scale-x:1 + root.dock-arc*0.046 + root.rebound*0.49;
+        transform-scale-y:1 - root.dock-arc*0.034 - root.rebound*0.29;
+        opacity:root.rewinding ? Skin.ease(Skin.part(root.transfer,0.01,0.14))*(1 - Skin.ease(Skin.part(root.transfer,0.53,0.21))) : 1 - Skin.ease(Skin.part(root.transfer,0.62,0.135));
+        border-radius:self.width*(0.43 - 0.292*p);
+        transform-rotation:(root.side ? 1deg : -1deg)*root.dock-arc*3;
+        Picture{item:root.rewinding ? root.outgoing : root.song;border-radius:parent.border-radius;}
+        if Skin.glass:Reflection{radius:parent.border-radius;phase:root.dock-progress;}
+    }
+    if root.page==0 && root.travel<1 && !root.mini:Rectangle{
+        width:root.art-size*(1 - root.dist) + (root.landing-in-dock ? root.dock-art : root.start-size)*root.dist;
+        height:self.width;clip:true;border-radius:0.145*self.width;
+        private property <length> landing-x:root.landing-in-dock ? dock.x + root.dock-inset : root.target-x*1px;
+        private property <length> landing-y:root.landing-in-dock ? dock.y + (dock.height - root.dock-art)/2 : root.target-y*1px;
+        x:root.ax*(1 - root.dist) + landing-x*root.dist;
+        y:(root.top + (root.room - root.art-size)/2)*(1 - root.dist) + landing-y*root.dist - sin(root.dist*180deg)*38px;
+        opacity:1 - Skin.ease(Skin.part(root.travel,0.47,0.20));
+        transform-scale-x:1 + 0.044*sin(root.dist*180deg);
+        transform-scale-y:1 - 0.036*sin(root.dist*180deg);
+        Image{width:parent.width;height:parent.height;source:root.flying;image-fit:cover;}
+        if Skin.glass:Reflection{radius:parent.border-radius;phase:root.travel;}
+    }
+    if root.page==1 && !root.mini:Rectangle {
+        opacity:root.restore-amount;
+        x:root.left;y:root.top + 18px*(1 - root.restore-amount);width:root.span;height:root.room;
+        feed:=SmoothScroll{
+            x:0;y:0;width:parent.width;height:parent.height;
+            private property <length> band:root.song.title=="NkShawa" ? 0px : clamp(self.height*0.365,206px,266px);
+            private property <int> columns:max(4,round((self.width + 24px)/204px));
+            private property <length> tile:(self.width + 24px)/columns - 24px;
+            private property <length> stride:tile + 156px;
+            content-height:max(self.height,band + 62px + self.stride*root.shelves.length);
+            scroll-id:root.scroll-id;restore:root.restore-y*1px;
+            content-y:-min(root.restore-y*1px,self.content-height - self.height);
+            changed content-y=>{root.scroll-y=-self.content-y/1px;}
+            if feed.band>0px:Rectangle{
+                x:0;y:0;width:feed.width;height:feed.band;
+                hero-box:=Rectangle{
+                    x:0;y:0;height:parent.height - 5px;width:feed.width>=840px && root.queue.length>0 ? parent.width*0.626 : parent.width;
+                    border-radius:36px;clip:true;border-color:#ffffff4a;border-width:1px;
+                    background:root.light ? @linear-gradient(123deg,#fffefaee,#ede5ff8a) : @linear-gradient(113deg,#ffffff21,#ffffff08);
+                    Image{source:root.ambient;width:parent.width;height:parent.height;image-fit:cover;opacity:root.light ? 0.20 : 0.32;}
+                    Rectangle{background:root.light ? @linear-gradient(90deg,#fffaf8ad,transparent) : @linear-gradient(90deg,#161128b5,#19132724);}
+                    art-card:=Rectangle{
+                        width:parent.height - 26px;height:self.width;x:parent.width - self.width - 13px;y:13px;
+                        if root.exchange<1 && root.outgoing.title!="":Picture{
+                            item:root.outgoing;border-radius:root.square ? 6px : parent.width*0.15;
+                            x:-parent.width*0.21*root.exchange;opacity:1 - Skin.ease(min(1,root.exchange*1.8));
+                        }
+                        Picture{item:root.song;border-radius:root.square ? 6px : parent.width*0.15;
+                            x:(1 - root.text-slide)*self.width*0.22;y:0px;width:parent.width;height:self.width;
+                            opacity:Skin.ease(min(1,root.exchange*1.8));transform-scale:0.85 + 0.15*root.text-slide;
+                        }
+
+                        Click{clicked=>{root.expand-player(self.absolute-position.x,self.absolute-position.y,self.width);}}
+                    }
+                    Rectangle{x:clamp(parent.width*0.055,22px,37px);y:0;width:art-card.x - self.x - 12px;height:parent.height;
+                        Image{x:0;y:parent.height*0.105;width:19px;height:19px;source:@image-url("../assets/studio.svg");colorize:root.light ? #754ba5 : #e0ceff;}
+                        Text{x:26px;y:parent.height*0.105;height:20px;width:parent.width - 26px;text:root.playing ? "ЗАРАЗ ГРАЄ" : "ПРОДОВЖИТИ";color:root.light ? #633c85 : #ebdaff;letter-spacing:1.55px;font-size:12px;font-weight:700;vertical-alignment:center;}
+                        Label{opacity:root.caption-in;x:0;y:parent.height*0.225 + 15px*(1 - root.text-slide);height:parent.height*0.253;width:parent.width;font-size:clamp(hero-box.height*0.174,30px,46px);font-weight:740;letter-spacing:-1.1px;text:root.song.title;}
+                        Hint{opacity:root.caption-in;x:1px;y:parent.height*0.48 + 12px*(1 - root.text-slide);height:24px;width:parent.width;font-size:16px;text:root.song.by;}
+                        Click{clicked=>{root.expand-player(art-card.absolute-position.x,art-card.absolute-position.y,art-card.width);}}
+                        Btn{x:0px;y:parent.height - 68px;width:140px;height:46px;active:true;glyph:root.playing ? @image-url("../assets/pause.svg") : @image-url("../assets/play.svg");caption:root.playing ? "Пауза" : "Слухати";hit=>{root.play();}}
+                        RatingButton{x:150px;y:parent.height - 68px;width:46px;height:46px;cloud:root.cloud-track;pending:root.rating-busy;checked:root.liked;hit=>{root.act("like",0);}}
+                        Btn{x:206px;y:parent.height - 68px;width:46px;height:46px;glyph:@image-url("../assets/arrow.svg");hint:"Плеєр";hit=>{root.expand-player(art-card.absolute-position.x,art-card.absolute-position.y,art-card.width);}}
+                    }
+                }
+                if feed.width>=840px && root.queue.length>0:Rectangle{
+                    x:hero-box.width + 25px;width:parent.width - self.x;y:0;height:hero-box.height;
+                    Label{x:5px;y:0px;height:43px;font-size:22px;font-weight:680;text:"Далі в черзі";}
+                    Btn{x:parent.width - 44px;y:1px;plain:true;glyph:@image-url("../assets/arrow.svg");hint:"Уся черга";hit=>{root.queue-visible=true;root.go(0);}}
+                    for z[q] in min(3,root.queue.length):Rectangle{
+                        x:0;y:49px + q*((parent.height - 45px)/3);height:(parent.height - 45px)/3 - 5px;width:parent.width;
+                        border-radius:self.height/2;background:qhit.has-hover ? Skin.over : Skin.film;
+                        animate background{duration:Skin.fast;}
+                        Picture{x:5px;width:parent.height - 10px;height:self.width;border-radius:self.width/2;item:root.queue[q];}
+                        Label{x:parent.height + 6px;width:parent.width - self.x - 54px;y:parent.height*0.12;height:parent.height*0.38;text:root.queue[q].title;font-weight:650;font-size:15px;}
+                        Hint{x:parent.height + 6px;width:parent.width - self.x - 54px;y:parent.height*0.52;height:parent.height*0.37;text:root.queue[q].by;font-size:13px;}
+                        Hint{x:parent.width - 49px;width:43px;text:root.queue[q].duration;font-size:12px;}
+                        qhit:=Click{clicked=>{root.act("pick",q);}}
+                    }
+                }
+            }
+        if moods.content-width>moods.width:Btn{x:feed.width - 37px;y:feed.band + 16px;width:36px;height:36px;plain:true;glyph:moods.content-x < -1px ? @image-url("../assets/left.svg") : @image-url("../assets/right.svg");hit=>{moods.content-x=moods.content-x < -1px ? 0px : min(0px,moods.width - moods.content-width);}}
+        moods:=Flickable{
+            animate content-x{duration:Skin.motion ? 240ms : 0ms;easing:ease-out;}
+            x:0;y:feed.band + 12px;height:48px;width:feed.width - 45px;content-width:max(self.width,choices.preferred-width + 16px);content-height:self.height;
+            choices:=HorizontalLayout{
+                x:0;y:4px;height:36px;spacing:12px;alignment:start;
+                for m in ["Енергія","Щоденні поїздки","Відпочинок","Гарний настрій","Тренування","Сумний","Вечірка","Романтика","Зосередження","Сон"]:Rectangle{
+                    width:ml.preferred-width + 25px;height:36px;border-radius:18px;border-color:Skin.line;border-width:1px;
+                    background:mh.has-hover ? Skin.over : root.light ? #ffffffbe : #ffffff19;
+                    animate background{duration:Skin.fast;}
+                    ml:=Text{text:m;font-size:14px;color:Skin.ink;font-weight:550;}
+                    mh:=Click{clicked=>{root.query=m;root.act("search",0);}}
+                }
+            }
+        }
+        if root.shelves.length==0:Rectangle{
+            y:feed.band + 91px;height:100px;
+            Label{y:4px;height:38px;text:root.busy ? "Завантаження…" : root.message!="" ? root.message : "Немає рекомендацій";}
+            if !root.busy:Btn{y:49px;width:145px;glyph:@image-url("../assets/refresh.svg");caption:"Оновити";hit=>{root.act("refresh",0);}}
+        }
+            for shelf[j] in root.shelves:Rectangle{
+                x:0px;y:feed.band + 64px + j*feed.stride;width:feed.width;height:feed.stride - 12px;
+                visible:self.y + feed.content-y > -feed.stride && self.y + feed.content-y < feed.height;
+                Label{x:1px;y:10px;height:40px;width:parent.width - 198px;font-size:29px;font-weight:690;letter-spacing:-0.85px;text:shelf.title;}
+                Btn{x:parent.width - 188px;y:17px;width:84px;height:36px;caption:"Більше";hit=>{root.shelf-index=j;root.shelf-offset=-strip.content-x/1px;root.act("more",j);}}
+                Btn{x:parent.width - 87px;y:17px;width:36px;height:36px;disabled:strip.content-x>=-1px;glyph:@image-url("../assets/left.svg");hint:"Назад";hit=>{strip.content-x=min(0px,strip.content-x + feed.width + 24px);}}
+                Btn{x:parent.width - 36px;y:17px;width:36px;height:36px;disabled:strip.content-width + strip.content-x<=strip.width + 1px;glyph:@image-url("../assets/right.svg");hint:"Далі";hit=>{strip.content-x=max(strip.width - strip.content-width,strip.content-x - feed.width - 24px);}}
+                strip:=Flickable{
+                    x:0px;y:63px;width:parent.width;height:feed.tile + 81px;
+                    content-height:self.height;content-width:max(self.width,shelf.count*(feed.tile + 24px) - 24px);
+                    content-x:j==root.shelf-index ? -min(root.shelf-offset*1px,self.content-width - self.width) : 0px;
+                    animate content-x {duration:Skin.motion ? 290ms : 0ms;easing:cubic-bezier(0.22,0.75,0.2,1);}
+                    for idx[i] in shelf.count:tile-card:=Rectangle{
+                        private property <Row> r:root.songs[shelf.first + i];
+                        private property <float> phase:clamp(root.arrival*1.75 - min(i,7)*0.073 - min(j,3)*0.068,0,1);
+                        private property <float> roll:1 - Skin.settle(phase);
+                        transform-origin:{x:self.width/2,y:feed.tile*0.8};
+                        transform-scale:1 - roll*0.19 + sin(phase*180deg)*0.028;
+                        private property <float> tilt:!Skin.motion ? 0 : tap.pressed ? -1 : tap.has-hover ? 1 : 0;
+                        animate tilt{duration:tap.pressed ? 80ms : 320ms;easing:cubic-bezier(0.22,1.21,0.38,1);}
+                        x:i*(feed.tile + 24px) - roll*min(i,4)*21px;y:roll*49px;width:feed.tile;height:feed.tile + 76px;opacity:phase;
+                        visible:self.x + strip.content-x > -self.width && self.x + strip.content-x < strip.width;
+                        Picture{visible:!root.returning(shelf.first + i);x:0;y:0;width:parent.width;height:self.width;item:parent.r;zoom:1 + max(0,parent.tilt)*0.055;border-radius:root.square ? 6px : min(self.width*0.25,root.rounding*1px);
+                            transform-scale:1 + min(0,parent.tilt)*0.076;
+                            transform-rotation:parent.tilt*1.9deg*clamp((tap.mouse-x/self.width - 0.5)*2,-1,1);
+                            if Skin.glass && tile-card.phase<1:Reflection{radius:parent.border-radius;phase:tile-card.phase;}
+                            if Skin.glass && tap.has-hover:Glint{radius:parent.border-radius;light:clamp(tap.mouse-x/self.width,0,1);}
+                        }
+                        Label{x:0;y:parent.width + 11px;width:parent.width - 32px;height:22px;font-size:15px;font-weight:650;text:parent.r.title;}
+                        Hint{x:0;y:parent.width + 35px;width:parent.width;height:42px;font-size:14px;wrap:word-wrap;vertical-alignment:TextVerticalAlignment.top;color:root.light ? #544f5e : #b0adb5;text:parent.r.by;}
+                        tap:=Click{changed has-hover=>{if(self.has-hover){root.pointed=shelf.first + i;}}pointer-event(e)=>{if(e.button==PointerEventButton.right && e.kind==PointerEventKind.down){root.zoom-at(shelf.first + i,self.absolute-position.x,self.absolute-position.y,self.width);}}clicked=>{root.shelf-index=j;root.shelf-offset=-strip.content-x/1px;root.lift-strip(shelf.first + i,shelf.first,shelf.count,feed.tile,strip.content-x,strip.absolute-position.y);root.start-size=feed.tile;root.open(shelf.first + i,self.absolute-position.x/1px,self.absolute-position.y/1px);}}
+                        if !r.collection:Btn{x:parent.width - 31px;y:parent.width + 6px;width:31px;height:31px;plain:true;glyph:@image-url("../assets/more.svg");hint:"Дії з піснею";hit=>{root.act("actions",shelf.first + i);}}
+                    }
+                }
+            }
+        }
+    }
+    if !root.mini && (root.page>=2 && root.page<=5):Rectangle{
+        opacity:root.restore-amount;
+        x:root.left;y:root.top + 18px*(1 - root.restore-amount);width:root.span;height:root.room;
+        if root.back:Btn{x:0;y:12px;glyph:@image-url("../assets/left.svg");hint:"Назад";hit=>{root.act("back",0);}}
+        private property <float> lift:1 - clamp(root.arrival/0.318,0,1);
+        private property <float> drift:1 - (root.leaving ? Skin.ease(1 - lift) : Skin.settle(1 - lift));
+        if root.page==5:Rectangle{
+            width:66px + (root.start-size - 66px)*parent.drift;height:self.width;
+            x:58px + (root.target-x*1px - root.left - 58px)*parent.drift;
+            y:2px + (root.target-y*1px - root.top - 2px)*parent.drift - sin(parent.drift*180deg)*26px;
+            transform-scale-x:1 + sin(parent.drift*360deg)*0.054;
+            transform-scale-y:1 - sin(parent.drift*360deg)*0.047;
+            Picture{item:{title:"",by:"",extra:"",duration:"",art:root.seed,has-art:root.seed.width>0,color-a:#926bcb,color-b:#f287aa,collection:true,badge:"",number:0,chosen:false};}
+        }
+        Label {opacity:root.leaving ? Skin.ease(Skin.part(root.arrival,0.318,0.29)) : root.folding && root.fold-album ? Skin.ease(Skin.part(root.fold,0.34,0.4)) : clamp(1 - parent.drift,0,1);x:(root.page==5 ? 83px : 0px)+(root.back ? 58px : 0px);y:4px;height:57px;width:parent.width - self.x - (root.has-tracks ? 250px : 65px);text:root.heading;font-weight:730;letter-spacing:-1.5px;font-size:clamp(root.width*0.028,30px,45px);}
+        if root.has-tracks:Btn{opacity:root.leaving ? Skin.ease(Skin.part(root.arrival,0.318,0.29)) : 1;x:parent.width - 230px;y:12px;width:174px;glyph:root.playable ? @image-url("../assets/play.svg") : @image-url("../assets/plus.svg");active:true;caption:root.playable ? "Слухати все" : "Усе в чергу";hit=>{root.act("all",0);}}
+        Btn{x:parent.width - 44px;y:12px;glyph:root.personal ? @image-url("../assets/more.svg") : @image-url("../assets/refresh.svg");hint:root.personal ? "Змінити плейлист" : "Оновити";hit=>{if(root.personal){root.new-title=root.heading;root.deleting=false;root.renaming=true;root.making=true;}else{root.act("refresh",0);}}}
+        if root.page==3:HorizontalLayout{
+            y:81px;height:40px;spacing:6px;alignment:start;
+            for b in [{k:"library",n:"Усе"},{k:"saved",n:"Обране"},{k:"songs",n:"Пісні"},{k:"likes",n:"Сподобалося"},{k:"uploads",n:"У хмарі"},{k:"history",n:"Історія"}]:Btn{caption:b.n;width:min(124px,(root.span - 32px)/6);height:38px;active:root.filter==b.k;hit=>{root.act(b.k,0);}}
+        }
+        if root.songs.length==0:Label {text:root.busy ? "Завантаження…" : root.message!="" ? root.message : root.personal ? "Додавай пісні через меню ⋯ біля назви" : "Тут поки порожньо";horizontal-alignment:center;y:parent.height*0.43;height:40px;}
+        grid:=SmoothScroll{
+            x:0px;y:root.page==3 ? 139px : 83px;
+            width:parent.width;height:parent.height - self.y;
+            private property <bool> cards:root.page==1 || root.page==2 || (root.page==3 && (root.filter=="library" || root.filter=="saved"));
+            private property <int> columns:cards ? max(3,floor(self.width/(root.dense ? 167px : 200px))) : 2;
+            private property <length> gap:cards ? 22px : 25px;
+            private property <length> cell:(self.width + gap)/columns;
+            private property <int> launches:min(ceil(self.height/self.stride),ceil(root.songs.length/2));
+            private property <length> stride:cards ? cell + 56px : root.row-height;
+            content-height:max(self.height,ceil(root.songs.length/columns)*stride + 16px);
+            scroll-id:root.scroll-id;restore:root.restore-y*1px;
+            content-y:-min(root.restore-y*1px,self.content-height - self.height);changed content-y=>{root.scroll-y=-self.content-y/1px;}
+            private property <int> pool:min(root.songs.length,(ceil(self.height/self.stride)+3)*self.columns);
+            private property <int> first:clamp((floor(-self.content-y/self.stride) - 1)*columns,0,max(0,root.songs.length - pool));
+            for slot in grid.pool:gslot:=Rectangle{
+                private property <int> idx:grid.first + Math.mod(slot + grid.pool - Math.mod(grid.first,max(1,grid.pool)),max(1,grid.pool));
+                width:grid.cards ? grid.cell - grid.gap : self.height + (grid.cell - grid.gap - self.height)*open-row;
+                height:grid.stride - 10px;
+                clip:!grid.cards && fan<1;
+                border-radius:grid.cards ? 0px : self.height/2;
+                private property <int> row-index:floor(gslot.idx / grid.columns);
+                private property <length> rel:row-index*grid.stride + grid.content-y;
+                private property <float> step:root.arrival>=1 ? 1 : root.page==5 && grid.content-y==0px ? root.launch(gslot.idx,grid.launches) : clamp((root.arrival - min(gslot.idx,9)*0.025)*1.32,0,1);
+                private property <float> curve:1 - (1 - step)*(1 - step)*(1 - step);
+                // Only the leading edge peels away. The middle of the viewport
+                // stays fixed to the scroll position, including during fast flings.
+                private property <float> edge:Skin.ease(clamp((grid.momentum>=0 ? rel + self.height - grid.height : -rel) / max(1px,self.height),0,1));
+                private property <float> peel:grid.momentum==0 ? 0 : edge*abs(grid.momentum);
+                x:Math.mod(gslot.idx,grid.columns)*grid.cell;
+                private property <float> fan:root.page==5 && grid.content-y==0px ? clamp((step - 0.63)/0.37,0,1) : curve;
+                private property <float> open-row:min(1,Skin.settle(fan));
+                transform-origin:{x:29px,y:self.height/2};
+                transform-scale-x:fan>=1 ? 1 - peel*0.044 : (grid.cards ? 0.79 + open-row*0.21 : 1) + sin(fan*180deg)*0.035;
+                transform-scale-y:fan>=1 ? 1 - peel*0.135 : 0.68 + open-row*0.32 + sin(fan*180deg)*0.16;
+
+                y:row-index*grid.stride + (1 - fan)*(grid.cards ? 48px : 8px);
+                visible:fan>0 && rel>=-self.height && rel<grid.height;
+                opacity:fan;
+                if grid.cards:Rectangle {
+                    width:parent.width;height:parent.height;x:0;
+                    Picture {visible:!root.returning(gslot.idx);item:root.songs[gslot.idx];x:0;y:0;zoom:Skin.motion && cover-hit.has-hover ? 1.055 : 1;animate zoom{duration:Skin.flow;easing:ease-out;}
+                    transform-scale:Skin.motion && cover-hit.pressed ? 0.956 : 1;animate transform-scale{duration:Skin.fast;}
+                    width:parent.width;height:self.width;border-radius:root.square ? 6px : min(self.width*0.25,root.rounding*1px);}
+                    Label{x:0;width:parent.width - 32px;y:parent.width + 8px;height:25px;text:root.songs[gslot.idx].title;font-size:18px;font-weight:650;}
+                    Hint{x:0;width:parent.width;y:parent.width + 33px;height:22px;text:(root.songs[gslot.idx].badge=="link" ? "Каталог  ·  " : "") + root.songs[gslot.idx].by;}
+                    cover-hit:=Click {changed has-hover=>{if(self.has-hover){root.pointed=gslot.idx;}}pointer-event(e)=>{if(e.button==PointerEventButton.right && e.kind==PointerEventKind.down){root.zoom-at(gslot.idx,self.absolute-position.x,self.absolute-position.y,self.width);}}clicked=>{root.lift-grid(gslot.idx,grid.columns,grid.cell,grid.stride,grid.gap,grid.content-y,grid.y,false);root.start-size=self.width;root.open(gslot.idx,self.absolute-position.x / 1px,self.absolute-position.y / 1px);}}
+                    if !root.songs[gslot.idx].collection:Btn{x:parent.width - 31px;y:parent.width + 6px;width:31px;height:31px;plain:true;glyph:@image-url("../assets/more.svg");hint:"Дії з піснею";hit=>{root.act("actions",gslot.idx);}}
+                }
+                if !grid.cards:Track{hide-art:root.returning(gslot.idx) || (root.page==5 && parent.step<1 && grid.content-y==0px && gslot.idx<2*ceil(grid.height/grid.stride));item:root.songs[gslot.idx];dense:root.dense;x:0;width:grid.cell - grid.gap;height:parent.height;pick=>{root.lift-grid(gslot.idx,grid.columns,grid.cell,grid.stride,grid.gap,grid.content-y,grid.y,true);root.start-size=self.height - 14px;root.open(gslot.idx,self.absolute-position.x/1px + 7,self.absolute-position.y/1px + 7);}op(s)=>{root.act(s,gslot.idx);}}
+                if !grid.cards && Skin.glass && gslot.fan<1 && gslot.fan>0:Reflection{phase:gslot.fan;radius:gslot.height/2;}
+            }
+        }
+        if root.page==5 && root.arrival<1 && root.arrival>0.318 && grid.content-y==0px:Rectangle{
+            x:0;y:0;
+            if Skin.glass:Rectangle{
+                private property <float> release:clamp((root.arrival - 0.318)*1.68,0,1);
+                width:66px + 57px*release;height:self.width;x:91px - self.width/2;y:35px - self.height/2;
+                border-radius:self.width/2;border-color:#ffe6cc;border-width:2px;opacity:0.72*(1 - release);
+            }
+            for slot[k] in min(root.songs.length,2*ceil(grid.height/grid.stride)):Rectangle{
+                private property <float> t:root.launch(k,grid.launches);
+                private property <float> flow:Skin.ease(t);
+                private property <float> lane:Math.mod(k,2);
+                private property <float> arc:sin(flow*180deg);
+                private property <length> side:grid.stride - 24px;
+                width:side*(0.46 + 0.54*Skin.settle(t) + arc*0.16);height:self.width;
+                transform-scale-x:1 + arc*(lane*0.17 - 0.06);
+                transform-scale-y:1 + arc*(0.1 - lane*0.15);
+                x:91px + (lane*grid.cell + 7px + side/2 - 91px)*flow + (lane*88px - 44px)*arc - self.width/2;
+                y:35px + (grid.y + floor(k/2)*grid.stride + 7px + side/2 - 35px)*flow - self.height/2;
+                visible:t>0 && t<1;
+                opacity:min(1,t*4.2);
+                Picture{item:root.songs[k];border-radius:self.width*(0.5 - 0.07*parent.flow);}
+                if Skin.glass:Reflection{radius:parent.width*0.46;phase:parent.t;}
+            }
+        }
+    }
+
+
+    if !mini && page==7:Rectangle {
+        transform-origin:{x:self.width*0.84,y:self.height};
+        transform-scale:0.79 + 0.21*Skin.settle(root.arrival);opacity:Skin.ease(min(1,root.arrival*2));
+        width:min(root.span,1010px);height:root.room;y:root.top;
+        Rectangle{x:-18px;y:-10px;width:parent.width + 36px;height:parent.height;border-radius:34px;background:Skin.film;border-width:1px;border-color:Skin.line;}
+        Picture{x:0px;y:2px;width:68px;height:68px;item:root.song;}
+        Label{x:89px;width:parent.width - 303px;y:0px;height:44px;font-size:28px;font-weight:710;text:root.song.title;}
+        Hint{x:89px;width:parent.width - 135px;y:45px;height:22px;text:root.song.by;}
+        Btn{x:parent.width - 50px;y:10px;glyph:@image-url("../assets/cross.svg");hit=>{root.go(0);}}
+        Btn{x:parent.width - 205px;y:10px;width:147px;caption:"Редагувати";hit=>{root.desk=2;root.studio("studio",0,0);}}
+        Flickable{y:93px;height:parent.height - 96px;content-height:max(self.height,lyric.preferred-height + 42px);
+            lyric:=Text{x:0px;y:0px;width:parent.width - 44px;wrap:word-wrap;font-size:root.large-type ? 39px : 27px;color:Skin.ink;font-weight:600;text:root.lyrics;vertical-alignment:TextVerticalAlignment.top;}
+        }
+    }
+    callback show-hud();
+    callback studio(string,int,float);
+    in-out property <float> level;
+    in-out property <bool> meters;
+    in-out property <color> tint:#dac8ff;
+    in-out property <int> rounding:28;
+    in-out property <int> blur-amount:18;
+    in-out property <int> tint-opacity:0;
+    in-out property <int> desk;
+    in-out property <int> file-count;
+    in-out property <int> fade-seconds:4;
+    in-out property <int> days:7;
+    in-out property <int> word-no;
+    in-out property <int> line-no;
+    in-out property <string> draft;
+    in-out property <string> edit-title;
+    in-out property <string> cue;
+    in-out property <bool> dirty-text;
+    in-out property <bool> analyzing;
+    in-out property <bool> splitting;
+    in-out property <bool> undoable;
+    in-out property <string> stats;
+    in-out property <string> stem-note:"Hybrid Demucs   ·   Експорт інструменталу у WAV";
+    in-out property <string> dj-note:"YouTube Music  ·  Вибери джерело радіо";
+    in-out property <[float]> controls;
+    in-out property <[Row]> dj-rows;
+    if root.page==8 && !root.mini:desk-panel:=Rectangle{
+        private property <float> show-panel:Skin.settle(root.arrival);
+        transform-origin:{x:self.width*0.87,y:0px};
+        transform-scale:0.82 + 0.18*show-panel;
+        width:min(1240px,root.span);height:root.room;
+        y:root.top - (1 - show-panel)*38px;opacity:min(1,show-panel);
+        private property <length> aside:clamp(self.width*0.31,260px,360px);
+        Label{x:0;y:0;width:parent.aside;height:58px;text:"Студія";font-size:38px;font-weight:740;letter-spacing:-1px;}
+        tabs:=Rectangle{x:parent.aside + 22px;y:3px;width:parent.width - self.x;height:51px;border-radius:26px;background:Skin.film;border-width:1px;border-color:Skin.line;
+            private property <float> lead:root.desk;
+            private property <float> trail:root.desk;
+            animate lead{duration:Skin.motion ? 350ms : 0ms;easing:cubic-bezier(0.17,0.86,0.21,1.055);}
+            animate trail{duration:Skin.motion ? 470ms : 0ms;easing:cubic-bezier(0.31,0.78,0.32,1.035);}
+            Rectangle{
+                private property <length> step:(parent.width - 10px)/4;
+                private property <float> span:min(0.46,abs(tabs.lead - tabs.trail)*0.59);
+                x:5px + (0.5*(tabs.lead + tabs.trail) - 0.5*span)*step;
+                width:step*(1 + span);height:41px - 9px*span;border-radius:21px;background:root.peach ? #ffcfad : root.tint;
+                if Skin.glass:Glint{light:clamp(tabs.lead/3,0,1);}
+            }
+            for title[k] in ["AI DJ","Звук","Караоке","Огляд"]:Rectangle{
+                x:5px + k*self.width;width:(tabs.width - 10px)/4;height:parent.height;
+                Label{text:title;font-weight:660;horizontal-alignment:center;color:abs((tabs.lead + tabs.trail)*0.5 - k)<0.55 ? #201934 : Skin.ink;}
+                Click{clicked=>{root.desk=k;}}
+            }
+        }
+        Rectangle{x:0;y:73px;width:parent.aside;height:parent.height - 77px;
+            border-radius:34px;background:Skin.film;clip:true;border-color:Skin.line;border-width:1px;
+            Image{width:parent.width;height:parent.height;source:root.ambient;image-fit:cover;opacity:0.5;}
+            Rectangle{background:@linear-gradient(165deg,#26153750,#100c20ec);}
+            Picture{item:root.song;y:18px;width:min(parent.width - 38px,parent.height - 191px);height:self.width;border-radius:self.width*0.15;}
+            Label{x:20px;y:parent.height - 164px;width:parent.width - 40px;height:32px;text:root.song.title;color:white;font-size:22px;font-weight:700;}
+            Hint{x:20px;y:parent.height - 128px;width:parent.width - 40px;height:23px;text:root.song.by;color:#f0eaff;}
+            Hint{x:20px;y:parent.height - 97px;width:parent.width - 40px;height:22px;text:root.local-song ? root.file-count+" файлів у бібліотеці" : "YouTube Music";color:#d4c4ed;}
+            Btn{x:17px;y:parent.height - 61px;width:parent.width - 84px;height:43px;active:true;caption:"Бібліотека";hit=>{root.act("library",0);}}
+            Btn{x:parent.width - 61px;y:parent.height - 61px;glyph:@image-url("../assets/arrow.svg");active:true;hint:"Тека студії";hit=>{root.studio("dir",0,0);}}
+        }
+        for name[j] in ["AI DJ","Обробка аудіо","Редактор LRC","Моя статистика"]:Rectangle{
+            visible:j==root.desk || reveal>0.001;
+            private property <float> reveal:j==root.desk ? 1 : 0;
+            animate reveal{duration:Skin.motion ? 385ms : 0ms;easing:cubic-bezier(0.16,0.87,0.29,1);}
+            x:desk-panel.aside + 22px + (1 - reveal)*(j<root.desk ? -34px : 34px);y:73px + (1 - reveal)*12px;
+            transform-scale:0.97 + 0.03*reveal;opacity:reveal*reveal;width:desk-panel.width - desk-panel.aside - 22px;height:desk-panel.height - 77px;
+            background:Skin.film;border-color:Skin.line;border-width:1px;border-radius:32px;
+            Label{x:24px;y:12px;width:parent.width - 48px;height:41px;text:j==1 && !root.local-enabled ? "Відтворення" : name;font-size:25px;font-weight:700;}
+            if j==0:Rectangle{x:20px;y:58px;width:parent.width - 40px;height:parent.height - 74px;
+                Hint{x:3px;y:0;height:23px;width:parent.width;text:root.dj-note;}
+                HorizontalLayout{x:0;y:32px;width:parent.width;height:41px;spacing:7px;
+                    for m[i] in ["Спокій","Енергія","Хвиля"]:Btn{width:(parent.width - 21px)/4;height:40px;caption:root.local-song ? m : i==0 ? (root.song.title=="NkShawa" ? "Для тебе" : "За треком") : i==1 ? "З лайків" : "З історії";disabled:root.analyzing;hit=>{root.studio("dj",i,0);}}
+                    Btn{width:(parent.width - 21px)/4;height:40px;caption:"Скасувати";disabled:!root.analyzing;hit=>{root.studio("cancel",0,0);}}
+                }
+                if root.dj-rows.length==0:Rectangle{x:0;y:81px;width:parent.width;height:parent.height - 140px;
+                    Image{source:@image-url("../assets/studio.svg");width:49px;height:49px;y:parent.height/2 - 52px;colorize:root.light ? #7554b1 : #d5c3ff;}
+                    Hint{y:parent.height/2 + 6px;height:54px;text:root.local-song ? (root.analyzing ? "Визначаю ритм та енергію…" : "Вибери настрій для добірки") : (root.analyzing ? "Шукаю схожі пісні…" : "Склади радіо за рекомендаціями YouTube Music");horizontal-alignment:center;wrap:word-wrap;}
+                }
+                Flickable{x:0;y:82px;width:parent.width;height:parent.height - 141px;content-height:max(self.height,root.dj-rows.length*58px);
+                    for song[i] in root.dj-rows:Rectangle{x:0;y:i*58px;width:parent.width;height:53px;background:Skin.film;border-radius:21px;
+                        Label{x:15px;y:3px;height:25px;width:parent.width - 250px;text:song.title;}
+                        Hint{x:15px;y:26px;height:22px;width:parent.width - 250px;text:song.by;}
+                        Hint{x:parent.width - 224px;width:139px;text:song.duration;font-size:13px;}
+                        Btn{x:parent.width - 83px;width:37px;plain:true;caption:"↑";hit=>{root.studio("up",i,0);}}
+                        Btn{x:parent.width - 44px;width:37px;plain:true;caption:"↓";hit=>{root.studio("down",i,0);}}
+                    }
+                }
+                HorizontalLayout{y:parent.height - 46px;height:45px;spacing:8px;
+                    for a[k] in ["У чергу","Плейлист","Відновити"]:Btn{width:(parent.width - 16px)/3;caption:a;active:k==0;disabled:k==2 ? !root.undoable : root.dj-rows.length==0;hit=>{root.studio(k==0 ? "apply" : k==1 ? "save-mix" : "undo",0,0);}}
+                }
+            }
+            if j==1 && !root.local-enabled:VerticalLayout{x:22px;y:76px;width:parent.width - 44px;spacing:10px;
+                Option{label:"Радіо YouTube Music";note:"Добирати схожі пісні після завершення черги";checked:root.auto-mix;hit=>{root.act("automix",0);}}
+                Option{label:"Повторювати пісню";checked:root.repeat;hit=>{root.act("repeat",0);}}
+                Option{label:"Індикатор рівня";checked:root.meters;hit=>{root.act("meters",0);}}
+            }
+            if j==1 && root.local-enabled:fx-pane:=SmoothScroll{x:21px;y:58px;width:parent.width - 42px;height:parent.height - 76px;content-height:max(self.height,1208px);
+                Hint{x:3px;y:0;height:23px;width:parent.width;text:"Для власних файлів   ·   Нижче — Demucs та еквалайзер ↓";}
+                HorizontalLayout{y:33px;height:41px;spacing:6px;
+                    for p[i] in ["Скинути","Бас","Голос","Простір","Караоке"]:Btn{width:(fx-pane.width - 24px)/5;height:39px;caption:p;hit=>{root.studio("preset",i,0);}}
+                }
+                for p[i] in ["Низькі","Середні","Високі","Стереобаза","Відлуння","Smart Volume","Прибрати центр","Компресія"]:Rectangle{
+                    x:0;y:83px + i*44px;height:43px;width:fx-pane.width;
+                    Label{x:4px;width:164px;text:p;font-size:15px;}
+                    Range{x:166px;width:parent.width - 240px;visible:i!=5;value:root.controls[i];update(v)=>{root.studio("fx",i,v);}}
+                    if i!=5:Hint{x:parent.width - 70px;width:64px;horizontal-alignment:right;text:round(root.controls[i]*(i<4 ? 200 : 100))+"%";}
+                    if i==5:Btn{x:parent.width - 98px;width:96px;height:36px;active:root.controls[i]>0;caption:root.controls[i]>0 ? "Увімк." : "Вимк.";hit=>{root.studio("fx",5,1 - root.controls[5]);}}
+                }
+                Btn{x:0;y:444px;height:39px;width:145px;caption:"Кросфейд";active:root.crossfade;hit=>{root.act("fade",0);}}
+                Range{x:166px;y:445px;width:parent.width - 240px;value:(root.fade-seconds - 1)/11;update(v)=>{root.studio("length",0,v);}}
+                Hint{x:parent.width - 62px;y:444px;height:39px;width:60px;text:root.fade-seconds+" с";horizontal-alignment:right;}
+                Label{x:4px;y:505px;height:29px;text:"AI Vocal Remover";font-size:20px;font-weight:650;}
+                Hint{x:4px;y:540px;height:48px;width:parent.width - 8px;text:root.stem-note;wrap:word-wrap;}
+                Btn{x:0;y:596px;width:232px;active:true;caption:"Створити інструментал";disabled:root.splitting;hit=>{root.studio("split",0,0);}}
+                Btn{x:242px;y:596px;width:151px;caption:"Тека студії";hit=>{root.studio("dir",0,0);}}
+                Label{x:4px;y:663px;height:34px;text:"Еквалайзер   ·   10 смуг";font-size:20px;font-weight:650;}
+                for freq[i] in ["31","63","125","250","500","1k","2k","4k","8k","16k"]:Rectangle{
+                    x:i*(fx-pane.width/10);width:fx-pane.width/10;y:710px;height:194px;
+                    Hint{y:0;height:22px;text:round((root.controls[8+i] - 0.5)*24)+" дБ";horizontal-alignment:center;font-size:12px;}
+                    Rectangle{width:6px;height:130px;y:28px;border-radius:3px;background:Skin.line;}
+                    Rectangle{width:22px;height:22px;y:17px + (1 - (slide.pressed ? clamp(1 - slide.mouse-y/130px,0,1) : root.controls[8+i]))*130px;border-radius:11px;background:Skin.ink;}
+                    slide:=Click{y:28px;height:130px;pointer-event(e)=>{if e.kind==PointerEventKind.up {root.studio("fx",8+i,clamp(1 - self.mouse-y/self.height,0,1));}}}
+                    Hint{y:169px;height:23px;text:freq;horizontal-alignment:center;}
+                }
+                for effect[i] in ["Обертання 8D","Теплота","Реверберація"]:Rectangle{
+                    x:0;width:fx-pane.width;y:930px+i*48px;height:44px;
+                    Label{x:4px;width:160px;text:effect;}
+                    Range{x:166px;width:parent.width - 240px;value:root.controls[18+i];update(v)=>{root.studio("fx",18+i,v);}}
+                    Hint{x:parent.width - 70px;width:65px;horizontal-alignment:right;text:round(root.controls[18+i]*100)+"%";}
+                }
+                Btn{x:0;y:1092px;width:208px;caption:"Зберегти пресет";active:true;hit=>{root.studio("save-preset",0,0);}}
+                Btn{x:220px;y:1092px;width:203px;caption:"Мій пресет";hit=>{root.studio("load-preset",0,0);}}
+                Hint{x:0;y:1150px;height:31px;text:"Власні параметри зберігаються у файлі preset.json";}
+            }
+            if j==2:Btn{x:parent.width - 162px;y:12px;width:141px;height:38px;caption:"Поверх вікон";hit=>{root.show-hud();}}
+            if j==2:Rectangle{x:21px;y:57px;width:parent.width - 42px;height:parent.height - 73px;
+                Hint{x:0;y:0;height:24px;width:parent.width;text:(root.dirty-text ? "•  " : "") + root.edit-title+"   ·   Рядок "+(root.line-no + 1);}
+                Rectangle{x:0;y:35px;width:parent.width;height:parent.height - 149px;background:root.light ? #ffffff98 : #130f2199;border-radius:22px;
+                    if root.draft=="":Hint{x:16px;y:12px;height:60px;width:parent.width - 32px;wrap:word-wrap;text:"Встав свій текст. На початку кожного рядка натискай «Час рядка».";}
+                    Flickable{x:14px;y:12px;width:parent.width - 28px;height:parent.height - 24px;content-height:max(self.height,edit.preferred-height + 16px);
+                        edit:=TextInput{x:0;y:0;width:parent.width;height:max(self.preferred-height,parent.height);font-size:17px;color:Skin.ink;wrap:word-wrap;vertical-alignment:TextVerticalAlignment.top;text <=> root.draft;edited=>{root.dirty-text=true;}}
+                    }
+                }
+                HorizontalLayout{y:parent.height - 102px;height:42px;spacing:6px;alignment:start;
+                    Btn{width:41px;height:41px;caption:"−";hit=>{root.word-no=0;root.line-no=max(0,root.line-no - 1);}}
+                    Btn{width:41px;height:41px;caption:"+";hit=>{root.word-no=0;root.line-no+=1;}}
+                    Btn{width:111px;height:41px;caption:"Час рядка";active:true;hit=>{root.studio("stamp",0,0);}}
+                    Btn{width:105px;height:41px;caption:"Слово "+(root.word-no + 1);hit=>{root.studio("word",0,0);}}
+                    Btn{width:134px;height:41px;caption:"Поточний трек";hit=>{root.studio("load",0,0);}}
+                }
+                HorizontalLayout{y:parent.height - 46px;height:44px;spacing:7px;
+                    for a[k] in ["Зберегти LRC","Картка SVG","Відкрити теку"]:Btn{width:(parent.width - 14px)/3;caption:a;active:k==0;hit=>{root.studio(k==0 ? "save" : k==1 ? "card" : "dir",0,0);}}
+                }
+            }
+            if j==3:Rectangle{x:22px;y:66px;width:parent.width - 44px;height:parent.height - 80px;
+                HorizontalLayout{height:42px;y:0;spacing:7px;
+                    for d in [7,30,365]:Btn{caption:d+" дн.";width:(parent.width - 14px)/3;active:root.days==d;hit=>{root.studio("stats",d,0);}}
+                }
+                Label{x:4px;y:70px;height:parent.height - 109px;width:parent.width - 8px;vertical-alignment:TextVerticalAlignment.top;wrap:word-wrap;font-size:18px;text:root.stats;}
+                Hint{x:4px;y:parent.height - 34px;height:28px;text:"Від початку користування Studio Flow   ·   Дані на цьому ПК";}
+            }
+        }
+    }
+    dock:=Rectangle{
+        x:root.mini ? 10px : root.browse ? 17px : max(25px,root.left - 18px);
+        width:root.width - 2*self.x;height:root.mini ? 138px : 85px;y:root.height - self.height - (root.mini ? 9px : root.browse ? 11px : 16px);
+        border-radius:root.mini ? 32px : root.browse ? 44px : 54px;border-width:1px;border-color:Skin.line;
+        background:root.light ? @linear-gradient(132deg,#fffffff0,#fffaf5ab) : @linear-gradient(125deg,#ffffff24,#ffffff0e);
+        backdrop-blur:root.glass ? min(22,root.blur-amount)*1px : 0px;
+        animate x,y,width,border-radius{duration:Skin.flow;easing:cubic-bezier(0.19,0.95,0.22,1);}
+        if Skin.glass:Glint{radius:parent.border-radius;light:root.progress;}
+        if Skin.glass && root.energy>0.005:Rectangle{
+            width:116px + root.energy*92px;height:2px;x:20px;y:0px;
+            opacity:root.energy;background:@linear-gradient(90deg,transparent,#a8faff,#ffdafc,transparent);
+        }
+        if Skin.glass && root.swell>0.001:Reflection{radius:parent.border-radius;phase:root.transfer<1 ? root.transfer : root.arrival;}
+        private property <bool> slim:root.width<1200px;
+        if !root.mini:Rectangle {
+            x:root.dock-inset;width:parent.width*0.244;height:root.dock-art;
+            if root.caption-out>0:Rectangle{
+                opacity:root.caption-out;y:-14px*(1 - root.caption-out);x:0;
+                Picture{x:0;y:0;width:60px;height:60px;item:root.outgoing;transform-scale:0.84 + root.caption-out*0.16;}
+                Label{x:76px;width:parent.width - 77px;y:6px;height:25px;text:root.outgoing.title;font-size:17px;font-weight:650;}
+                Hint{x:76px;width:parent.width - 77px;y:34px;height:20px;text:root.outgoing.by;}
+            }
+            Picture{x:0;y:0;width:60px;height:60px;item:root.song;opacity:1 - root.caption-out;transform-scale:0.76 + 0.24*root.text-slide;transform-rotation:-5deg*root.pulse;}
+            Label{x:76px;width:parent.width - 77px;y:6px + 17px*(1 - root.text-slide);opacity:root.caption-in;height:25px;text:root.song.title;font-size:17px;font-weight:650;}
+            Hint{x:76px;width:parent.width - 77px;y:34px + 12px*(1 - root.text-slide);opacity:root.caption-in;height:20px;text:root.buffering ? "Відкриваю…" : root.song.by;}
+            Click{clicked=>{root.act("expand",1);}}
+        }
+        controls:=HorizontalLayout {
+            x:root.mini ? (parent.width - self.width)/2 : parent.width*0.26;
+            y:root.mini ? 11px : 14px;width:root.mini ? 157px : (dock.slim ? 139px : 168px);height:56px;alignment:center;spacing:dock.slim ? 3px : 8px;
+            Btn{width:42px;height:56px;plain:true;glyph:@image-url("../assets/prev.svg");hint:"Попередня";hit=>{root.act("prev",0);}}
+            Btn{width:55px;height:55px;active:true;glyph:root.playing ? @image-url("../assets/pause.svg") : @image-url("../assets/play.svg");size:24px;hint:"Відтворення";hit=>{root.play();}}
+            Btn{width:42px;height:56px;plain:true;glyph:@image-url("../assets/next.svg");hint:"Далі";hit=>{root.act("next",0);}}
+        }
+        if !root.mini:HorizontalLayout{
+            x:parent.width - self.width - 17px;width:dock.slim ? 258px : 375px;height:46px;alignment:end;spacing:dock.slim ? 0px : 5px;
+            if root.cloud-track:RatingButton{width:42px;height:42px;cloud:true;checked:root.liked;pending:root.rating-busy;plain:true;hit=>{root.act("like",0);}}
+            Btn {width:42px;plain:true;active:root.repeat;glyph:@image-url("../assets/repeat.svg");hint:"Повторювати";hit=>{root.act("repeat",0);}}
+            Btn {width:42px;plain:true;glyph:@image-url("../assets/lyrics.svg");hint:"Текст";hit=>{root.act("lyrics",0);}}
+            Btn {width:42px;plain:true;glyph:@image-url("../assets/queue.svg");hint:"Черга";hit=>{root.act("queue",0);}}
+            Btn {width:42px;plain:true;glyph:root.volume>0 ? @image-url("../assets/volume.svg") : @image-url("../assets/mute.svg");hint:"Звук";hit=>{root.act("mute",0);}}
+            if !dock.slim:Range{width:87px;height:46px;value:root.volume;update(v)=>{root.gain(v);}}
+            Btn {width:42px;plain:true;glyph:@image-url("../assets/mini.svg");hint:"Мініплеєр";hit=>{root.act("mini",0);}}
+        }
+        if root.mini:Btn{x:parent.width - 59px;y:16px;plain:true;glyph:@image-url("../assets/mini.svg");hit=>{root.act("mini",0);}}
+        if root.mini:Btn{x:13px;y:16px;plain:true;glyph:@image-url("../assets/volume.svg");hit=>{root.act("mute",0);}}
+        if root.mini:Range{x:38px;width:parent.width - 76px;y:102px;height:26px;value:root.volume;update(v)=>{root.gain(v);}}
+        timeline:=Rectangle{
+            height:40px;y:root.mini ? 63px : 22px;
+            x:root.mini ? 14px : controls.x + controls.width + 12px;
+            width:parent.width - self.x - (root.mini ? 14px : dock.slim ? 284px : 409px);
+            Hint{x:0;width:50px;text:root.time-now;font-size:13px;horizontal-alignment:center;}
+            Range{x:54px;width:parent.width - 108px;value:root.progress;update(v)=>{root.seek(v);}}
+            Hint{x:parent.width - 50px;width:50px;text:root.time-end;font-size:13px;horizontal-alignment:center;}
+        }
+    }
+    if root.folding && !root.mini && root.fold-image.width>0:Rectangle{
+        private property <float> t:root.fold-start*(1 - root.fold);
+        private property <float> blend:1 - Skin.ease(t);
+        private property <length> end-x:root.fold-dock ? dock.x + root.dock-inset : root.fold-x;
+        private property <length> end-y:root.fold-dock ? dock.y + (dock.height - root.dock-art)/2 : root.fold-y;
+        private property <length> end-size:root.fold-dock ? root.dock-art : root.fold-side;
+        width:root.origin-side + (end-size - root.origin-side)*blend;height:self.width;
+        x:root.origin-x + (end-x - root.origin-x)*blend;
+        y:root.origin-y + (end-y - root.origin-y)*blend - sin(blend*180deg)*(root.fold-album ? 26px : 38px);
+        transform-scale-x:1 + (root.fold-album ? sin(blend*360deg)*0.054 : sin(blend*180deg)*0.044);
+        transform-scale-y:1 - (root.fold-album ? sin(blend*360deg)*0.047 : sin(blend*180deg)*0.036);
+        opacity:1 - Skin.ease(Skin.part(root.fold,0.93,0.07));
+        border-radius:self.width*(0.145 + 0.094*blend);clip:true;
+        Image{source:root.fold-image;width:parent.width;height:parent.height;image-fit:cover;}
+        if Skin.glass:Reflection{radius:parent.border-radius;phase:root.fold;}
+    }
+    if root.busy: Rectangle{x:root.left;width:root.span;y:root.top - 3px;height:3px;clip:true;border-radius:2px;
+        Rectangle{height:3px;border-radius:3px;width:parent.width*0.32;x:root.motion ? (parent.width - self.width)*(0.5 - 0.5*cos(360deg*animation-tick()/1200ms)) : 0px;background:@linear-gradient(90deg,transparent,#ffa675,#fff,#b6b1ff,transparent);}
+    }
+    if !mini && root.sheet>0:Rectangle{
+        private property <float> dim:min(1,root.sheet*1.3);
+        background:root.light ? #381d51.with-alpha(dim*0.24) : #050411.with-alpha(dim*0.58);
+        TouchArea{
+            clicked=>{root.settings-open=false;}
+            scroll-event(e)=>{return accept;}
+        }
+    }
+    // Reuse the settings tree between openings. The first frames only draw the expanding glass.
+    panel:=Rectangle{
+        visible:!root.mini && root.sheet>0;
+        function rollout(rank:int)->float {return Skin.ease(clamp((root.sheet - 0.25 - min(rank,10)*0.028)*2.25,0,1));}
+        private property <float> u:min(1,root.sheet*1.33);
+        private property <float> glide:u*(1 + u - u*u);
+        width:min(1100px,root.width - 96px);height:root.height - 193px;
+        x:(root.width - self.width)/2;y:91px;
+        Rectangle{
+            clip:true;
+            x:(1 - parent.glide)*(root.width - parent.x - 61px) - parent.glide*18px;
+            y:(1 - parent.glide)*((root.browse ? 24px : 13px) - panel.y) - parent.glide*8px;
+            width:40px + parent.glide*(parent.width - 4px);
+            height:40px + parent.glide*(parent.height - 35px);
+            transform-origin:{x:self.width,y:0px};
+            transform-scale-y:1 - 0.055*sin(panel.glide*360deg);
+            border-radius:20px + parent.glide*16px;
+            backdrop-blur:Skin.glass && panel.u>=1 ? min(14px,root.blur-amount*1px) : 0px;
+            background:root.light ? @linear-gradient(137deg,#fffcf6f5,#ece6f4ed) : @linear-gradient(137deg,#33283bf2,#151326ed 60%,#191e31f5);
+            border-width:1px;border-color:Skin.line;
+            TouchArea{scroll-event(e)=>{return accept;}}
+            if Skin.glass:Glint{radius:parent.border-radius;light:1 - panel.glide;opacity:0.62;}
+            if Skin.glass && panel.u<1:Rectangle{
+                // A narrow specular strip shares its parent's existing clip.
+                width:parent.width*0.39;height:parent.height;
+                x:parent.width - (parent.width + self.width)*panel.glide;
+                background:@linear-gradient(106deg,transparent,#d9f5ff21 49%,transparent);
+            }
+            Rectangle{
+            visible:root.sheet>0.22;
+            x:parent.width - panel.width - 18px;y:8px;width:panel.width;height:panel.height;
+            transform-origin:{x:self.width,y:0px};
+            transform-scale:0.91 + 0.09*panel.glide;
+        Label{x:0;width:parent.width - 68px;text:"Налаштування";opacity:clamp((root.sheet - 0.26)*3,0,1);y:4px;height:55px;font-size:38px;letter-spacing:-1px;font-weight:710;}
+        Btn{opacity:clamp((root.sheet - 0.28)*3,0,1);x:parent.width - 46px;y:6px;glyph:@image-url("../assets/cross.svg");hit=>{root.act("back",0);}}
+        options:=SmoothScroll{
+            visible:root.sheet>0.245;
+            height:parent.height - 84px;y:74px;width:parent.width;content-height:max(self.height,root.local-enabled ? 1660px : 1410px);
+            private property <length> col-width:(self.width - 32px)/2;
+            VerticalLayout{x:0px;y:(1 - panel.glide)*62px;width:options.col-width;spacing:9px;
+                Hint {opacity:panel.rollout(0);height:30px;text:"Вигляд і відтворення";font-size:16px;}
+                Option{reveal:panel.rollout(0);label:"Студія";note:"AI DJ, звук, караоке й статистика";action:true;hit=>{root.studio("studio",0,0);}}
+                Option{reveal:panel.rollout(1);label:"Світла тема";checked:root.light;hit=>{root.act("theme",0);}}
+                Option{reveal:panel.rollout(2);label:"Рух Fluid";note:"Розгортання, переліт і відділення карток";checked:root.motion;hit=>{root.act("motion",0);}}
+                Option{reveal:panel.rollout(3);label:"Матове скло";checked:root.glass;hit=>{root.act("glass",0);}}
+                Option{reveal:panel.rollout(4);label:"OLED";note:"Чорне тло без градієнтів";checked:root.oled;hit=>{root.act("oled",0);}}
+                Option{reveal:panel.rollout(5);label:"Персиковий акцент";checked:root.peach;hit=>{root.act("peach",0);}}
+                Option{reveal:panel.rollout(6);label:"Квадратні обкладинки";checked:root.square;hit=>{root.act("square",0);}}
+                Option{reveal:panel.rollout(7);label:"Черга ліворуч";checked:root.side;hit=>{root.act("side",0);}}
+                Option{reveal:panel.rollout(8);label:"Широка черга";checked:root.wide;hit=>{root.act("wide",0);}}
+                Option{reveal:panel.rollout(9);label:"Компактні списки";checked:root.dense;hit=>{root.act("dense",0);}}
+                Option{reveal:panel.rollout(10);label:"Кросфейд";note:root.local-enabled ? "Тривалість переходу можна змінити у студії" : "Плавний перехід між доступними треками";checked:root.crossfade;hit=>{root.act("fade",0);}}
+                Option{reveal:panel.rollout(10);label:"Продовжувати радіо";note:"Добирати схожі пісні наприкінці черги";checked:root.auto-mix;hit=>{root.act("automix",0);}}
+                Option{reveal:panel.rollout(10);label:"Локальні файли";note:"Сканувати музику на цьому ПК";checked:root.local-enabled;hit=>{root.act("local-toggle",0);}}
+                if root.local-enabled:Option{reveal:panel.rollout(10);label:"Музика на пристрої";action:true;hit=>{root.act("file",0);}}
+                if root.local-enabled:Option{reveal:panel.rollout(10);label:"Підібрати обкладинки";note:"Пошук назв та виконавців у YouTube Music";action:true;hit=>{root.act("match",0);}}
+                if root.local-enabled:Option{reveal:panel.rollout(10);label:"Імпортовані треки";action:true;hit=>{root.act("import",0);}}
+                Option{reveal:panel.rollout(10);label:"Індикатор рівня";checked:root.meters;note:"Плеєр і мініплеєр";hit=>{root.act("meters",0);}}
+                Option{reveal:panel.rollout(10);label:"Імпорт теми";note:"theme.json у теці студії   ·   Формат SimpPear";action:true;hit=>{root.studio("theme-in",0,0);}}
+                Option{reveal:panel.rollout(10);label:"Експорт теми";note:"Оновити theme.json у теці студії";action:true;hit=>{root.studio("theme-out",0,0);}}
+                Option{reveal:panel.rollout(10);label:"Тека студії";action:true;hit=>{root.studio("dir",0,0);}}
+                Hint{opacity:panel.rollout(0);height:37px;text:"Галерея обкладинок    ·    Правий клік або Alt + Enter";}
+            }
+            VerticalLayout{x:options.col-width + 32px;y:(1 - panel.glide)*24px;width:options.col-width;spacing:9px;
+                Hint{opacity:panel.rollout(0);height:30px;font-size:16px;text:root.minutes>0 ? "Таймер сну   ·   ще " + root.minutes + " хв" : "Таймер сну";}
+                HorizontalLayout{opacity:panel.rollout(1);height:46px;spacing:6px;
+                    for m in [15,30,60,90,0]:Btn{width:(options.col-width - 24px)/5;caption:m==0 ? "Вимк." : m+" хв";active:root.minutes==m;hit=>{root.act("sleep",m);}}
+                }
+                Hint {opacity:panel.rollout(0);height:30px;text:"Підключення";font-size:16px;}
+                Option{
+                    reveal:panel.rollout(0);
+                    label:!root.account-ready ? "Відновлюю вхід…" : root.reconnect ? "Перевірити вхід у Google" : root.logged-in ? "Акаунт YouTube Music" : "Підключити YouTube Music";
+                    note:!root.account-ready ? "YouTube Music" : root.reconnect ? "Сеанс потребує підтвердження" : root.logged-in ? (root.account-name != "" ? root.account-name + "  ·  Лайки й бібліотека" : "Лайки й бібліотека") : "Гостьовий режим  ·  Вхід Google";
+                    action:true;
+                    hit=>{if(root.account-ready){if(root.logged-in){root.account-pane=true;}else{root.login-pane=true;}}}
+                }
+                if root.local-enabled:Option{reveal:panel.rollout(1);label:"Імпорт з Google Takeout";note:"Відкрити теку для CSV та власних аудіофайлів";action:true;hit=>{root.act("folder",0);}}
+                Option{reveal:panel.rollout(2);label:"Discord Rich Presence";checked:root.rpc;note:root.rpc-status;hit=>{root.act("rpc",0);}}
+                Option{reveal:panel.rollout(3);label:"Приховувати на паузі";checked:root.rpc-private;hit=>{root.act("privacy",0);}}
+                Option{reveal:panel.rollout(4);label:"Показувати обкладинку";checked:root.rpc-art;hit=>{root.act("rpcart",0);}}
+                if root.local-enabled:Option{reveal:panel.rollout(5);label:"Показувати локальні треки";checked:root.rpc-local;hit=>{root.act("rpclocal",0);}}
+                Glass{opacity:panel.rollout(3);height:61px;
+                    if root.rpc-id=="":Hint{x:21px;text:"Власний Discord Application ID";width:parent.width - 106px;}
+                    TextInput{x:21px;width:parent.width - 100px;color:Skin.ink;vertical-alignment:center;single-line:true;text <=> root.rpc-id;accepted=>{root.act("saveid",0);}}
+                    Btn{x:parent.width - 53px;glyph:@image-url("../assets/check.svg");hint:"Зберегти";hit=>{root.act("saveid",0);}}
+                }
+                Option{reveal:panel.rollout(6);label:"Телефон як пульт";note:root.phone-on ? root.phone : "Приватна Wi-Fi мережа  ·  30 хвилин";checked:root.phone-on;hit=>{root.act("phone",0);}}
+                Hint{opacity:panel.rollout(0);height:30px;font-size:16px;text:"Plugin Store   ·   Вбудовані розширення";}
+                Option{reveal:panel.rollout(7);label:"Великі тексти";note:"Збільшений шрифт на сторінці тексту";checked:root.large-type;hit=>{root.act("large-type",0);}}
+                Option{reveal:panel.rollout(8);label:"Монохром";note:"Чорно-біла обкладинка в плеєрі й мініплеєрі";checked:root.mono;hit=>{root.act("mono",0);}}
+                Option{reveal:panel.rollout(9);label:"Назва треку";note:"Показувати повідомлення на початку пісні";checked:root.notify;hit=>{root.act("notify",0);}}
+                Option{reveal:panel.rollout(10);label:"Перерва";note:"Нагадувати кожні 45 хвилин прослуховування";checked:root.breaks;hit=>{root.act("breaks",0);}}
+            }
+        }
+    }
+    }
+    }
+    if root.sheet>0 && !root.mini:Rectangle{
+        x:parent.width - 63px;y:root.browse ? 22px : 11px;width:44px;height:44px;
+        Image{source:@image-url("../assets/ring.svg");width:32px;height:32px;transform-rotation:root.sheet*330deg;}
+        Click{clicked=>{root.act("settings",0);}}
+    }
+    private property <float> notice-open:root.message=="" ? 0 : 1;
+    animate notice-open{duration:Skin.motion ? 280ms : 0ms;easing:ease-out;}
+    if root.message!="" && !root.login-pane && !(root.browse && root.songs.length==0):Rectangle{
+        opacity:root.notice-open;transform-scale:0.76 + 0.24*Skin.settle(root.notice-open);width:root.page==8 && !root.mini ? min(480px,root.width - 478px) : min(root.width - 28px,620px);x:root.page==8 && !root.mini ? 250px : (root.width - self.width)/2;y:root.page==8 && !root.mini ? 8px : dock.y - 59px;height:49px;background:#fffdfb;border-radius:28px;
+        Text{x:19px;width:parent.width - 58px;text:root.message;overflow:elide;vertical-alignment:center;color:#221d29;font-size:15px;font-weight:600;}
+        Btn{x:parent.width - 44px;width:38px;height:38px;active:true;glyph:@image-url("../assets/cross.svg");size:16px;hit=>{root.message="";}}
+    }
+    if (root.picking>=0 || root.action-open>0) && !mini:Rectangle{
+        opacity:root.action-open;
+        background:#07040e86;
+        Click{clicked=>{root.picking=-1;}}
+        Rectangle{
+            transform-origin:{x:self.width*0.85,y:self.height*0.14};
+            transform-scale:0.78 + Skin.settle(root.action-open)*0.22;
+            animate height{duration:Skin.fast;easing:ease-out;}
+            width:394px;height:root.choosing ? 370px : (root.personal ? 395px : 340px) + (root.menu-cloud ? 56px : 0px);border-radius:28px;background:root.light ? #fffafdee : #241f32ef;backdrop-blur:Skin.glass ? 14px : 0px;border-color:Skin.line;border-width:1px;
+            Click{}
+            Picture{x:19px;y:18px;width:52px;height:52px;item:root.focus-item;}
+            Label{x:86px;y:16px;width:245px;height:29px;font-weight:690;text:root.focus-item.title;}
+            Hint{x:86px;y:44px;width:245px;height:22px;text:root.focus-item.by;}
+            Btn{x:339px;y:21px;glyph:@image-url("../assets/cross.svg");plain:true;hit=>{root.picking=-1;}}
+            if !root.choosing:VerticalLayout{
+                x:17px;y:89px;width:360px;spacing:8px;alignment:start;
+                if root.menu-cloud:Btn{
+                    width:360px;height:48px;active:root.menu-liked;disabled:root.menu-busy;
+                    caption:root.menu-busy ? "Оновлюю…" : root.menu-liked ? "Зняти лайк у YouTube Music" : "Подобається в YouTube Music";
+                    glyph:root.menu-liked ? @image-url("../assets/thumb-on.svg") : @image-url("../assets/thumb.svg");
+                    hit=>{root.act("rate-item",root.picking);root.picking=-1;}
+                }
+                for action in [{k:"nextup",n:"Відтворити наступною",ic:@image-url("../assets/next.svg")},{k:"add",n:"У кінець черги",ic:@image-url("../assets/queue.svg")},{k:"star",n:root.favorite ? "Прибрати з обраного NkShawa" : "В обране NkShawa",ic:@image-url("../assets/heart.svg")},{k:"choose-list",n:"Додати до плейлиста",ic:@image-url("../assets/plus.svg")}]:Btn{
+                    width:360px;height:48px;caption:action.n;glyph:action.ic;
+                    hit=>{if(action.k=="choose-list"){root.choosing=true;}else{root.act(action.k,root.picking);root.picking=-1;}}
+                }
+                if root.personal:Btn{caption:"Прибрати з плейлиста";width:360px;height:48px;glyph:@image-url("../assets/minus.svg");hit=>{root.act("unlist",root.picking);root.picking=-1;}}
+            }
+            if root.choosing:Rectangle{
+                x:17px;y:89px;width:360px;height:264px;
+                Btn{width:360px;y:0;height:46px;active:true;caption:"Новий плейлист";glyph:@image-url("../assets/plus.svg");hit=>{root.new-title="";root.renaming=false;root.deleting=false;root.making=true;}}
+                Flickable{y:58px;height:200px;content-height:max(self.height,root.mixes.length*53px);
+                    for name[i] in root.mixes:Btn{x:0;y:i*53px;width:360px;height:46px;caption:name;hit=>{root.act("append",i);root.picking=-1;}}
+                }
+            }
+        }
+        if root.picking<0:TouchArea{}
+    }
+    if root.making || root.title-open>0:Rectangle{
+        opacity:root.title-open;
+        background:#07040e9c;Click{clicked=>{root.making=false;}}
+        Rectangle{
+            transform-scale:0.76 + 0.24*Skin.settle(root.title-open);width:418px;height:232px;border-radius:25px;background:root.light ? #fffafd : #241f32;
+            Click{}
+            Label{x:24px;y:20px;height:34px;text:root.deleting ? "Видалити плейлист?" : root.renaming ? "Змінити назву" : "Новий плейлист";font-size:23px;font-weight:700;}
+            Hint{x:24px;y:55px;height:22px;text:root.deleting ? "Видалиться лише список у NkShawa" : "Зберігається в NkShawa на цьому ПК";}
+            Glass{x:24px;y:91px;width:370px;height:46px;border-radius:12px;
+                if title.text=="":Hint{x:14px;text:"Назва плейлиста";}
+                title:=TextInput{enabled:!root.deleting;x:13px;width:342px;height:46px;vertical-alignment:center;color:Skin.ink;single-line:true;text <=> root.new-title;accepted=>{root.act(root.deleting ? "drop-list" : root.renaming ? "rename" : "create",0);}}
+            }
+            if root.renaming && !root.deleting:Btn{x:20px;y:159px;width:68px;glyph:@image-url("../assets/minus.svg");hint:"Видалити плейлист";hit=>{root.deleting=true;root.new-title=root.heading;}}
+            Btn{x:103px;y:159px;width:138px;caption:"Скасувати";hit=>{root.making=false;}}
+            Btn{x:251px;y:159px;width:143px;caption:root.deleting ? "Видалити" : root.renaming ? "Зберегти" : "Створити";disabled:root.new-title=="";active:true;hit=>{root.act(root.deleting ? "drop-list" : root.renaming ? "rename" : "create",0);}}
+        }
+        if !root.making:TouchArea{}
+    }
+    if root.account-pane && !root.mini:Rectangle{
+        background:#080616ad;
+        Click{clicked=>{root.account-pane=false;}}
+        Rectangle{
+            width:472px;height:314px;border-radius:32px;background:Skin.light ? #fff6ee : #242333;
+            Click{}
+            Label{x:24px;y:20px;height:35px;width:365px;text:root.account-name!="" ? root.account-name : "YouTube Music";font-size:22px;font-weight:700;}
+            Btn{x:parent.width - 64px;y:16px;plain:true;glyph:@image-url("../assets/cross.svg");hint:"Закрити";hit=>{root.account-pane=false;}}
+            Hint{x:24px;y:61px;width:420px;height:50px;wrap:word-wrap;text:root.reconnect ? "Не вдалося підтвердити вхід. Перевір з’єднання або увійди ще раз." : "Лайки синхронізуються з YouTube Music. Від’єднання видалить збережений вхід на цьому комп’ютері.";}
+            Btn{x:24px;y:126px;width:424px;height:46px;active:true;caption:"Перевірити з’єднання";hit=>{root.account-pane=false;root.act("verify-account",0);}}
+            Btn{x:24px;y:184px;width:424px;height:46px;caption:"Увійти повторно";hit=>{root.account-pane=false;root.login-status="";root.login-pane=true;}}
+            Btn{x:24px;y:242px;width:200px;height:46px;caption:"Скасувати";hit=>{root.account-pane=false;}}
+            Btn{x:234px;y:242px;width:214px;height:46px;caption:"Від’єднати Google";hit=>{root.account-pane=false;root.act("logout",0);}}
+        }
+    }
+    if root.login-pane || root.login-open>0: Rectangle{
+        opacity:root.login-open;
+        background:#090812ad;
+        Click{clicked=>{root.login-pane=false;root.login-cancel();}}
+        Rectangle{
+            transform-scale:0.82 + 0.18*Skin.settle(root.login-open);width:560px;height:445px;border-radius:43px;background:Skin.light ? #fff6ee : #242333;
+            Click {}
+            Label{x:30px;width:435px;y:24px;height:44px;font-size:25px;text:"YouTube Music  ·  Вхід Google";}
+            Btn{x:parent.width - 67px;y:23px;glyph:@image-url("../assets/cross.svg");hit=>{root.login-pane=false;root.login-cancel();}}
+            Hint{x:30px;y:74px;height:56px;width:500px;wrap:word-wrap;text:"Натисни кнопку нижче, щоб увійти в Google у вікні YouTube Music — бібліотека й вподобані підключаться автоматично.";}
+            Btn{x:30px;y:138px;width:270px;height:48px;active:true;strong:true;caption:"Увійти через Google";hit=>{root.login-browser();}}
+            Hint{x:30px;y:202px;height:24px;width:500px;text:"Або встав Cookie / заголовки з music.youtube.com:";}
+            Glass{x:30px;y:232px;width:500px;height:46px;
+                if ck.text=="":Hint{x:18px;text:"SAPISID=...; SID=... або заголовки DevTools";}
+                ck:=TextInput{x:18px;width:464px;color:Skin.ink;single-line:true;vertical-alignment:center;}}
+            Label{x:30px;y:290px;width:500px;height:74px;wrap:word-wrap;font-size:14px;text:root.login-status;}
+            Btn{x:30px;y:374px;width:220px;caption:"Підключити Cookie";hit=>{if(ck.text!=""){root.login-cookie(ck.text);ck.text="";}}}
+        }
+        if !root.login-pane:TouchArea{}
+    }
+    if (root.gallery>=0 || root.gallery-open>0) && !mini:Rectangle{
+        private property <float> reveal:root.zoom-source>=0 ? root.gallery-open : 1;
+        private property <float> blend:Skin.ease(Skin.part(root.gallery-open,0.34,0.63));
+        Rectangle{background:#080713ed;opacity:root.gallery-open;}
+        Click{clicked=>{root.gallery=-1;}}
+        private property <length> edge:min(root.height - 164px,root.width - 206px,740px);
+        Picture{
+            transform-scale:root.zoom-source>=0 ? 1 + sin(parent.reveal*180deg)*0.022 : 0.76 + 0.24*Skin.settle(root.gallery-open);
+            item:root.gallery-item;
+            opacity:root.zoom-source>=0 ? min(1,root.gallery-open*8) : root.gallery-open;
+            width:parent.edge*parent.reveal + root.zoom-size*(1 - parent.reveal);height:self.width;
+            x:root.zoom-x*(1 - parent.reveal) + (parent.width - parent.edge)*0.5*parent.reveal;
+            y:48px*parent.reveal + root.zoom-y*(1 - parent.reveal) - 24px*sin(180deg*parent.reveal);
+            border-radius:self.width*(0.19 - 0.106*parent.reveal);
+            if root.enlarged.width>0 && root.enlarged-index==root.gallery:Image{source:root.enlarged;width:parent.width;height:parent.height;image-fit:cover;}
+        }
+        Label{opacity:parent.blend;x:44px;width:parent.width - 88px;y:parent.edge + 61px;height:35px;text:root.gallery-item.title;color:#fff;font-size:23px;horizontal-alignment:center;}
+        Hint{opacity:parent.blend;x:44px;width:parent.width - 88px;y:parent.edge + 98px;height:28px;text:root.gallery-item.by;color:#dbd0f2;horizontal-alignment:center;}
+        Btn{opacity:parent.blend;x:parent.width - 66px;y:20px;active:true;glyph:@image-url("../assets/cross.svg");hit=>{root.gallery=-1;}}
+        Btn{opacity:parent.blend;x:30px;active:true;disabled:root.gallery==0;glyph:@image-url("../assets/left.svg");hit=>{root.gallery -= 1;}}
+        Btn{opacity:parent.blend;x:parent.width - 74px;active:true;disabled:root.gallery==root.songs.length - 1;glyph:@image-url("../assets/right.svg");hit=>{root.gallery+=1;}}
+        if root.gallery<0:TouchArea{}
+    }
+}
+
+export component CaptionWindow inherits Window{
+    in property <string> cue;
+    in property <string> song;
+    title:"NkShawa · Караоке";always-on-top:true;
+    preferred-width:720px;preferred-height:126px;min-width:360px;min-height:106px;background:#141121;
+    Rectangle{x:7px;y:7px;width:parent.width - 14px;height:parent.height - 14px;background:@linear-gradient(130deg,#433464,#231d36);border-radius:29px;border-width:1px;border-color:#ffffff22;
+        Hint{x:16px;y:7px;height:25px;width:parent.width - 32px;text:root.song;color:#ded2ff;horizontal-alignment:center;}
+        Label{x:16px;y:35px;height:parent.height - 44px;width:parent.width - 32px;text:root.cue=="" ? "Очікування рядка…" : root.cue;color:white;font-size:clamp(parent.width*0.039,19px,38px);font-weight:650;wrap:word-wrap;horizontal-alignment:center;}
+    }
+}

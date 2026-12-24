@@ -1,0 +1,8 @@
+ytmusicapi==1.12.5
+yt-dlp==2026.12.12
+mutagen==1.48.1
+requests==2.34.2
+idna==3.22
+charset-normalizer==3.5.3
+urllib3==2.8.1
+certifi==2026.11.20

@@ -1,0 +1,2350 @@
+#![cfg_attr(not(feature = "lab"), windows_subsystem = "windows")]
+slint::include_modules!();
+mod art;
+mod effects;
+mod studio;
+mod ratings;
+mod audio;
+mod bridge;
+mod discord;
+mod hotkeys;
+mod remote;
+use audio::{Deck, Report};
+use rand::seq::SliceRandom;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use slint::{Color, ComponentHandle, Image, LogicalSize, Model, ModelRc, VecModel};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet, VecDeque},
+    fs,
+    path::Path,
+    process::Command,
+    rc::Rc,
+    sync::{
+        mpsc::{channel, Receiver, Sender},
+        Arc,
+    },
+    time::{Duration, Instant},
+};
+#[derive(Clone, Default, Serialize, Deserialize, Debug)]
+#[serde(default)]
+struct Item {
+    title: String,
+    artist: String,
+    album: String,
+    artist_id: String,
+    kind: String,
+    id: String,
+    duration: u32,
+    art: String,
+    url: String,
+}
+fn norm(s: &str) -> String {
+    s.to_lowercase()
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .collect()
+}
+fn same(a: &Item, b: &Item) -> bool {
+    let x = norm(&a.artist);
+    let y = norm(&b.artist);
+    !x.is_empty()
+        && !y.is_empty()
+        && norm(&a.title) == norm(&b.title)
+        && (x == y || x.len().min(y.len()) >= 8 && (x.starts_with(&y) || y.starts_with(&x)))
+        && (a.duration == 0 || b.duration == 0 || a.duration.abs_diff(b.duration) < 6)
+}
+impl Item {
+    fn track(&self) -> bool {
+        matches!(self.kind.as_str(), "song" | "file")
+    }
+    fn key(&self) -> String {
+        if self.art.is_empty() {
+            format!("!{}", self.id)
+        } else {
+            self.art.clone()
+        }
+    }
+}
+fn fade_gains(secs: f32, volume: f32) -> (f32, f32) {
+    let a = (secs / 4.).clamp(0., 1.) * std::f32::consts::FRAC_PI_2;
+    (a.cos().max(0.) * volume, a.sin() * volume)
+}
+fn clock(t: u32) -> String {
+    format!("{}:{:02}", t / 60, t % 60)
+}
+fn strval<'a>(v: &'a Value, k: &str) -> &'a str {
+    v[k].as_str().unwrap_or("")
+}
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Pref {
+    flags: Value,
+    local_enabled: bool,
+    online_defaults: bool,
+    saved: Vec<Item>,
+    #[serde(skip)] playlists:Vec<(String,Vec<Item>)>,
+    #[serde(skip)] recent:Vec<Item>,
+    bindings: HashMap<String, String>,
+    enriched: HashMap<String, Item>,
+    queue: Vec<Item>,
+    current: Option<Item>,
+    volume: Option<f32>,
+    id: String,
+}
+macro_rules! flags {
+ ($($get:ident => $set:ident),*)=>{
+ fn restore(&self,w:&App){$(if let Some(x)=self.flags[stringify!($get)].as_bool(){w.$set(x)})*
+ if let Some(v)=self.volume{w.set_volume(v.clamp(0.,1.))}
+ w.set_rpc_id(self.id.as_str().into());}
+ fn capture(&mut self,w:&App){self.flags=json!({$(stringify!($get):w.$get()),*});self.volume=Some(w.get_volume());self.id=w.get_rpc_id().to_string();}
+ }}
+impl Pref {
+    fn hide_files(&mut self) {
+        self.queue.retain(|t|t.kind!="file");
+        if self.current.as_ref().is_some_and(|t|t.kind=="file"){self.current=None;}
+    }
+    fn visible(&self,items:&[Item])->Vec<Item>{
+        items.iter().filter(|t|self.local_enabled || t.kind!="file").cloned().collect()
+    }
+    flags!(get_meters=>set_meters,get_large_type=>set_large_type,get_mono=>set_mono,get_notify=>set_notify,get_breaks=>set_breaks,get_oled=>set_oled,get_peach=>set_peach,get_square=>set_square,get_light=>set_light,get_motion=>set_motion,get_glass=>set_glass,get_dense=>set_dense,get_wide=>set_wide,get_side=>set_side,get_queue_visible=>set_queue_visible,get_rpc=>set_rpc,get_rpc_local=>set_rpc_local,get_rpc_private=>set_rpc_private,get_rpc_art=>set_rpc_art,get_crossfade=>set_crossfade,get_auto_mix=>set_auto_mix,get_repeat=>set_repeat);
+    fn read() -> Self {
+        if cfg!(feature = "lab") {
+            return Self::default();
+        }
+        fs::read(bridge::base().join("state.json"))
+            .ok()
+            .and_then(|s| serde_json::from_slice(&s).ok())
+            .unwrap_or_default()
+    }
+    fn write(&mut self, w: &App) {
+        if cfg!(feature = "lab") {
+            return;
+        }
+        self.capture(w);
+        let path=bridge::base().join("studio-library.json");
+        let tmp=path.with_extension(format!("{}.new",std::process::id()));
+        if let Ok(data)=serde_json::to_vec(&(&self.playlists,&self.recent)){if fs::write(&tmp,data).is_ok(){let _=fs::rename(tmp,path);}}
+        let f = bridge::base().join("state.json");
+        let tmp = f.with_extension(format!("{}.tmp", std::process::id()));
+        if let Ok(bytes) = serde_json::to_vec(self) {
+            if fs::write(&tmp, bytes).is_ok() {
+                let _ = fs::rename(tmp, f);
+            }
+        }
+    }
+}
+#[derive(Clone, Default)]
+struct View {
+    page: i32,
+    tab: i32,
+    kind: String,
+    id: String,
+    name: String,
+    seed: Image,
+    scroll:f32,
+    snapshot:Option<Vec<Item>>,
+    origin:Option<(f32,f32,f32,String)>,
+    cover_anchor:Option<(f32,f32,f32)>,
+    source_row:Option<i32>,
+}
+struct Player {
+    ratings: ratings::Ratings,
+    studio:studio::Studio,
+    closing:Option<(Instant,f32)>,
+    shift:Option<Instant>,
+    cfg: Pref,
+    page: View,
+    stack: Vec<View>,
+    list: Vec<Item>,
+    pins: Vec<Item>,
+    artists:Vec<Item>,
+    expanded:Vec<Item>,
+    files: Vec<Item>,
+    past: Vec<Item>,
+    original: Option<Vec<Item>>,
+    device: Option<rodio::OutputStream>,
+    deck: Option<Arc<Deck>>,
+    tail: Option<Arc<Deck>>,
+    start_quiet: bool,
+    index: HashMap<String, Vec<usize>>,
+    duration: f32,
+    old_gain: f32,
+    net: Option<bridge::Bridge>,
+    post: Sender<Value>,
+    recv: Receiver<Value>,
+    audio: Sender<Report>,
+    report: Receiver<Report>,
+    commands: Sender<String>,
+    inputs: Receiver<String>,
+    remote: remote::Remote,
+    phone_at: Instant,
+    discord: discord::DiscordState,
+    art: Sender<(String, bool)>,
+    pics: Receiver<art::Art>,
+    cache: HashMap<String, Image>,
+    pending: HashSet<String>,
+    hero: String,
+    req: u64,
+    epoch: u64,
+    radio: u64,
+    advance: bool,
+    dialog: bool,
+    play_at: Instant,
+    arrival: Instant,
+    morph: Instant,
+    notice: Instant,
+    ui_at: Instant,
+    busy_at: Instant,
+    preview: Option<String>,
+    listened: Duration,
+    sleep_at: Option<Instant>,
+    dirty: Option<Instant>,
+    matching: VecDeque<Item>,
+    query_item: Option<Item>,
+    matched: u32,
+    match_id: u64,
+    restore_size: LogicalSize,
+}
+impl Player {
+    fn new(w: &App) -> Self {
+        let (post, recv) = channel();
+        let (audio, report) = channel();
+        let (commands, inputs) = channel();
+        let (art, pics) = art::worker();
+        let _ = fs::create_dir_all(bridge::base());
+        let mut cfg = Pref::read();
+        if !cfg!(feature="lab"){
+            if let Ok(data)=fs::read(bridge::base().join("studio-library.json")){
+                if let Ok((lists,recent))=serde_json::from_slice(&data){cfg.playlists=lists;cfg.recent=recent}
+            }
+        }
+        cfg.restore(w);
+        if !cfg.online_defaults {w.set_auto_mix(true);cfg.online_defaults=true;}
+        if cfg!(feature="lab") && std::env::var_os("NS_ONLINE_CHECK").is_none(){cfg.local_enabled=true;}
+        w.set_local_enabled(cfg.local_enabled);
+        if !cfg.local_enabled {cfg.hide_files();}
+        let net = bridge::Bridge::start(post.clone()).ok();
+        if !cfg!(feature = "lab") {
+            hotkeys::listen(commands.clone())
+        }
+        let t = Instant::now();
+        let mut p = Self {
+            ratings: ratings::Ratings::default(),
+            studio:studio::Studio::new(),shift:None,closing:None,
+            cfg,
+            page: View::default(),
+            stack: vec![],
+            list: vec![],
+            pins: vec![],
+            artists:vec![],
+            expanded:vec![],
+            files: vec![],
+            past: vec![],
+            original: None,
+            device: None,
+            deck: None,
+            tail: None,
+            start_quiet: false,
+            index: HashMap::new(),
+            duration: 0.,
+            old_gain: 0.65,
+            net,
+            post,
+            recv,
+            audio,
+            report,
+            commands,
+            inputs,
+            remote: Default::default(),
+            phone_at: t,
+            discord: discord::DiscordState::new(),
+            art,
+            pics,
+            cache: HashMap::new(),
+            pending: HashSet::new(),
+            hero: String::new(),
+            req: 5,
+            epoch: 1,
+            radio: 0,
+            advance: false,
+            dialog: false,
+            play_at: t,
+            arrival: t,
+            morph: t,
+            notice: t,
+            ui_at: t,
+            busy_at: t,
+            preview: None,
+            listened: Duration::ZERO,
+            sleep_at: None,
+            dirty: None,
+            matching: Default::default(),
+            query_item: None,
+            matched: 0,
+            match_id: 0,
+            restore_size: LogicalSize::new(1280., 780.),
+        };
+        w.set_song(Row {
+            title: "NkShawa".into(),
+            by: "YouTube Music".into(),
+            color_a: Color::from_rgb_u8(168, 126, 197),
+            color_b: Color::from_rgb_u8(65, 31, 88),
+            ..Default::default()
+        });
+        w.set_origin("YouTube Music".into());
+        w.set_busy(true);
+        if p.cfg.local_enabled {p.send(w, json!({"op":"file","seq":1}));}
+        if p.cfg.current.is_some() {
+            p.update_current(w);
+        }
+        p.render_queue(w);
+        let restore: Vec<_> = p
+            .cfg
+            .current
+            .iter()
+            .chain(p.cfg.queue.iter())
+            .filter(|t| !t.url.is_empty() && !bridge::base().join("Covers").join(&t.art).is_file())
+            .take(60)
+            .map(|t| json!({"op":"cover","id":t.art,"url":t.url}))
+            .collect();
+        for call in restore {
+            p.send(w, call)
+        }
+        p.update_lists(w);
+        if let Ok(data)=fs::read(studio::dir().join("active-theme.json")){studio::apply_theme(w,&data);}
+        p.studio.editor(w,p.current());
+        if !cfg!(feature="lab") || !p.cfg.local_enabled {p.nav(w,1);}
+        p
+    }
+    fn update_lists(&self,w:&App){
+        w.set_mixes(ModelRc::new(VecModel::from(self.cfg.playlists.iter().map(|v|slint::SharedString::from(v.0.as_str())).collect::<Vec<_>>())));
+    }
+    fn note(&mut self, w: &App, s: &str) {
+        self.notice = Instant::now();
+        w.set_message(s.into())
+    }
+    fn save(&mut self) {
+        self.dirty = Some(Instant::now())
+    }
+    fn send(&mut self, w: &App, v: Value) {
+        // Test builds can read account metadata, but never send a rating.
+        #[cfg(feature="lab")]
+        if v["op"]=="rating" {return;}
+        if let Some(b) = &self.net {
+            b.send(v)
+        } else {
+            w.set_busy(false);
+            self.note(w, "Не знайдено модуль каталогу. Перевір папку runtime.")
+        }
+    }
+    fn current(&self) -> Item {
+        self.cfg.current.clone().unwrap_or_default()
+    }
+    fn path(&self, t: &Item) -> Option<String> {
+        if !self.cfg.local_enabled {return None;}
+        if t.kind == "file" {
+            return Some(t.id.clone());
+        }
+        if let Some(f) = self.cfg.bindings.get(&t.id) {
+            return Some(f.clone());
+        }
+        if t.kind != "song" {
+            return None;
+        }
+        self.index
+            .get(&norm(&t.title))?
+            .iter()
+            .filter_map(|&i| self.files.get(i))
+            .find(|f| same(t, f))
+            .map(|f| f.id.clone())
+    }
+    fn linked(&self, t: &Item) -> Option<Item> {
+        if t.kind == "file" {
+            self.cfg.enriched.get(&t.id).cloned()
+        } else if t.kind == "song" {
+            Some(t.clone())
+        } else {
+            None
+        }
+    }
+    fn cached_stream(&self, t: &Item) -> Option<String> {
+        if t.kind != "song" || t.id.len() != 11 {
+            return None;
+        }
+        let dir = bridge::base().join("AudioCache");
+        for ext in ["m4a", "mp3", "ogg", "aac", "wav"] {
+            let p = dir.join(format!("{}.{ext}", t.id));
+            if p.metadata().is_ok_and(|m| m.is_file() && m.len() > 8192) {
+                return Some(p.to_string_lossy().into_owned());
+            }
+        }
+        None
+    }
+    fn playable_track(&self, t: &Item) -> bool {
+        t.track() && (self.path(t).is_some() || (t.kind == "song" && t.id.len() == 11))
+    }
+    fn prefetch_next(&mut self, w: &App) {
+        if let Some(next) = self.cfg.queue.first().cloned() {
+            if next.kind == "song"
+                && next.id.len() == 11
+                && self.path(&next).is_none()
+                && self.cached_stream(&next).is_none()
+            {
+                self.send(w, json!({"op":"prefetch","id":next.id}));
+            }
+        }
+    }
+    fn start_deck(&mut self, w: &App, path: String) {
+        if self.device.is_none() {
+            self.device = rodio::OutputStreamBuilder::open_default_stream().ok()
+        }
+        let Some(device) = &self.device else {
+            w.set_buffering(false);
+            self.note(w, "Немає доступного аудіопристрою.");
+            return;
+        };
+        let d = Deck::new(
+            device.mixer(),
+            if self.start_quiet { 0. } else { w.get_volume() },
+        );
+        let fx=if self.current().kind=="file"{Some(self.studio.fx.clone())}else{None};
+        d.load(path, self.epoch, self.audio.clone(),fx);
+        self.deck = Some(d);
+    }
+    fn row(&self, t: &Item, i: usize) -> Row {
+        let (a, b) = art::pair(art::seed(&t.id));
+        let color = |v: [u8; 3]| Color::from_rgb_u8(v[0], v[1], v[2]);
+        let pic = self.cache.get(&t.key());
+        Row {
+            title: t.title.as_str().into(),
+            by: t.artist.as_str().into(),
+            extra: t.album.as_str().into(),
+            duration: if t.duration > 0 {
+                clock(t.duration).into()
+            } else {
+                "".into()
+            },
+            art: pic.cloned().unwrap_or_default(),
+            has_art: pic.is_some(),
+            color_a: color(a),
+            color_b: color(b),
+            collection: !t.track(),
+            badge: if t.track() && !self.playable_track(t) {
+                "link".into()
+            } else {
+                "".into()
+            },
+            number: i as i32,
+            chosen: self.cfg.current.as_ref().is_some_and(|a| a.id == t.id),
+        }
+    }
+    fn request_art(&mut self, key: String, big: bool) {
+        if big || (!self.cache.contains_key(&key) && self.pending.insert(key.clone())) {
+            let _ = self.art.send((key, big));
+        }
+    }
+    fn rows(&mut self, q: bool) -> ModelRc<Row> {
+        let list = if q { &self.cfg.queue } else { &self.list };
+        let result: Vec<Row> = list
+            .iter()
+            .enumerate()
+            .map(|(i, t)| self.row(t, i))
+            .collect();
+        let keys: Vec<_> = list.iter().map(Item::key).collect();
+        for k in keys {
+            self.request_art(k, false)
+        }
+        ModelRc::new(VecModel::from(result))
+    }
+    fn render_queue(&mut self, w: &App) {
+        w.set_queue(self.rows(true))
+    }
+    fn render(&mut self, w: &App) {
+        w.set_has_tracks(self.list.iter().any(Item::track));
+        w.set_playable(self.list.iter().any(|f| self.playable_track(f)));
+        if self.page.page==1 {
+            let mut shelves=Vec::new();
+            let mut pos=0;
+            while pos<self.list.len() {
+
+                let group=self.list[pos].track();
+                let count=self.list[pos..].iter().take_while(|x|x.kind==self.list[pos].kind).count();
+                let label=if group {if pos==0{"Рекомендації"}else{"Ще пісні для тебе"}}else{match self.list[pos].kind.as_str(){"album"=>"Альбоми","artist"=>"Виконавці","playlist"=>"Плейлисти",_=>"Добірки"}};
+                shelves.push(Shelf{title:label.into(),first:pos as i32,count:count as i32});pos+=count;
+            }
+            w.set_songs(self.rows(false));
+            w.set_shelves(ModelRc::new(VecModel::from(shelves)));
+        }else{w.set_songs(self.rows(false))}
+    }
+    fn changed(&mut self, w: &App) {
+        self.original = None;
+        w.set_shuffle(false);
+        self.render_queue(w);
+        self.save()
+    }
+    fn update_current(&mut self, w: &App) {
+        let t = self.current();
+        let k = t.key();
+        let changed = self.hero != k;
+        self.duration = t.duration as f32;
+        w.set_time_end(if t.duration > 0 {
+            clock(t.duration).into()
+        } else {
+            "–:––".into()
+        });
+        w.set_origin(
+            if t.kind == "file" {
+                "На пристрої"
+            } else if self.path(&t).is_some() {
+                "YouTube Music  ·  Файл"
+            } else {
+                "YouTube Music"
+            }
+            .into(),
+        );
+        self.render_ratings(w);
+        if changed {
+            if !self.hero.is_empty() {
+                w.set_outgoing(w.get_song());
+                w.set_track_id(w.get_track_id().wrapping_add(1));
+            }
+            self.hero = k.clone();
+            if w.get_carved().size().width>0 {w.set_history_art(w.get_carved());}
+            w.set_old_bg(w.get_ambient());
+            w.set_carved(Image::default());
+
+            self.request_art(k, true);
+            self.morph = Instant::now();
+            w.set_morph(0.);
+        }
+        let mut r = self.row(&t, 0);
+        r.has_art = r.has_art || w.get_carved().size().width > 0;
+        w.set_song(r);
+    }
+    fn refresh_pics(&mut self, w: &App) {
+        let preview=self.list.get(w.get_gallery() as usize).map(|t|format!("gallery:{}",t.key()));
+        if preview!=self.preview{
+            w.set_enlarged(Image::default());
+            if let Some(key)=preview.as_ref(){let _=self.art.send((key.clone(),true));}
+            self.preview=preview;
+        }
+        let mut dirty = HashSet::new();
+        for a in self.pics.try_iter().take(12).collect::<Vec<_>>() {
+            if a.key.starts_with("gallery:"){
+                if self.preview.as_ref()==Some(&a.key) && a.thumb.width()>0{w.set_enlarged_index(w.get_gallery());w.set_enlarged(art::img(&a.thumb));}
+                continue;
+            }
+            self.pending.remove(&a.key);
+            if a.thumb.width() == 0 {
+                if a.key == self.hero && !a.key.starts_with('!') {
+                    let k = format!("!{}", self.current().id);
+                    self.request_art(k, true)
+                }
+                continue;
+            }
+            if self.cache.len() >= 440 {
+                let used: HashSet<_> = self
+                    .cfg
+                    .queue
+                    .iter()
+                    .chain(self.list.iter())
+                    .take(300)
+                    .map(Item::key)
+                    .collect();
+                self.cache.retain(|k, _| used.contains(k));
+            }
+            let img = art::img(&a.thumb);
+            self.cache.insert(a.key.clone(), img.clone());
+            dirty.insert(a.key.clone());
+            if a.large.is_some()
+                && (a.key == self.hero
+                    || (a.key.starts_with('!')
+                        && a.key == format!("!{}", self.current().id)
+                        && w.get_carved().size().width == 0))
+            {
+                if w.get_carved().size().width==0{self.morph=Instant::now();w.set_morph(0.);}
+                a.apply(w);w.set_cover_id(w.get_cover_id().wrapping_add(1));
+                let mut r = w.get_song();
+                r.art = img;
+                r.has_art = true;
+                w.set_song(r);
+            }
+        }
+        if dirty.is_empty() {
+            return;
+        }
+        for (items, model) in [
+            (&self.list, w.get_songs()),
+            (&self.cfg.queue, w.get_queue()),
+        ] {
+            for (i, t) in items.iter().enumerate() {
+                if dirty.contains(&t.key()) && i < model.row_count() {
+                    model.set_row_data(i, self.row(t, i))
+                }
+            }
+        }
+    }
+    fn animate(&mut self, w: &App) {
+        self.arrival = Instant::now();
+        w.set_sequence(if w.get_motion(){0.}else{1.})
+    }
+    fn change(&mut self, w: &App, mut v: View, remember: bool, refresh: bool) {
+        if self.closing.is_none(){w.invoke_stop_fold();}
+        w.set_leaving(false);
+        if v.page==5 {
+            let (x,y,side)=*v.cover_anchor.get_or_insert((w.get_target_x(),w.get_target_y(),w.get_start_size()));
+            w.set_target_x(x);w.set_target_y(y);w.set_start_size(side);
+        }
+        w.set_settings_open(false);w.set_landing_in_dock(false);self.closing=None;self.shift=None;w.set_shift(0.);w.set_rewinding(false);
+        if remember && (self.page.page != v.page || self.page.id!=v.id || self.page.kind!=v.kind) {
+            if self.stack.len() > 8 {
+                self.stack.remove(0);
+            }
+            let mut prev=self.page.clone();prev.scroll=w.get_scroll_y();
+            if !self.list.is_empty() && matches!(prev.page,1..=5) && !matches!(prev.kind.as_str(),"mylist"|"saved"|"recent"|"likes") && !matches!(prev.id.as_str(),"LM"|"VLLM") {prev.snapshot=Some(self.list.clone())}
+            self.stack.push(prev)
+        }
+        let scroll_id=w.get_scroll_id().wrapping_add(1);
+        if remember && w.get_lift_id()==scroll_id {v.source_row=Some(w.get_picked());}
+        w.set_scroll_id(scroll_id);w.set_restore_y(v.scroll);w.set_scroll_y(v.scroll);w.set_personal(v.kind=="mylist");
+        w.set_can_return(!self.stack.is_empty());
+        w.set_picking(-1);
+        self.req += 1;
+        w.set_busy(false);
+        w.set_back(!self.stack.is_empty());
+        w.set_tab(v.tab);
+        w.set_page(v.page);
+        w.set_heading(v.name.as_str().into());
+        w.set_seed(v.seed.clone());
+        w.set_message("".into());
+        w.set_list_start(0);
+        if v.page == 3 {
+            w.set_filter(v.kind.as_str().into())
+        }
+        self.page = v.clone();
+        w.set_flying(Image::default());
+        w.set_playable(false);
+        w.set_has_tracks(false);
+        self.animate(w);
+        w.set_shelves(Default::default());
+        self.list.clear();
+        w.set_songs(Default::default());
+        if !refresh {if let Some(cached)=self.page.snapshot.take(){self.list=cached;self.render(w);return}}
+        self.page.snapshot=None;
+        if v.kind=="mylist" {if let Some((_,items))=self.cfg.playlists.get(v.id.parse::<usize>().unwrap_or(usize::MAX)){self.list=self.cfg.visible(items);self.render(w);}return}
+        if v.kind=="artists"{
+            self.list=self.artists.clone();
+            if self.list.is_empty(){self.note(w,if w.get_logged_in(){"У бібліотеці немає виконавців"}else{"Підключи Google у налаштуваннях"})}
+            self.render(w);return
+        }
+        if v.kind=="recent"{self.list=self.cfg.visible(&self.cfg.recent);self.render(w);return}
+        if v.kind == "saved" {
+            self.list = self.cfg.visible(&self.cfg.saved);
+            self.render(w);
+            return;
+        }
+        if v.kind == "lyrics" {
+            self.lyrics(w);
+            return;
+        }
+        if v.kind=="shelf"{self.list=self.expanded.clone();self.render(w);return}
+        if v.kind.is_empty() {
+            return;
+        }
+        if (matches!(v.kind.as_str(), "library" | "history" | "likes" | "songs" | "uploads") || v.kind=="playlist" && matches!(v.id.as_str(), "LM"|"VLLM"))
+            && !w.get_logged_in()
+        {
+            self.note(
+                w,
+                "Підключи Google у налаштуваннях, щоб відкрити цей список.",
+            );
+            return;
+        }
+        self.busy_at = Instant::now();
+        w.set_busy(true);
+        self.send(
+            w,
+            json!({"op":v.kind,"id":v.id,"seq":self.req,"refresh":refresh}),
+        );
+    }
+    fn nav(&mut self, w: &App, i: i32) {
+        if i==0&&w.get_page()!=0{self.change(w,View::default(),true,false);return}
+        self.stack.clear();w.set_shelf_index(-1);w.set_shelf_offset(0.);
+        let (k, name) = match i {
+            1 => ("home", "Головна"),
+            2 => ("explore", "Огляд"),
+            3 => ("library", "Бібліотека"),
+            _ => ("", ""),
+        };
+        self.change(
+            w,
+            View {
+                page: i,
+                tab: i,
+                name: name.into(),
+                kind: k.into(),
+                ..Default::default()
+            },
+            false,
+            false,
+        )
+    }
+    fn open(&mut self, w: &App, i: usize, x: f32, y: f32) {
+        let Some(t) = self.list.get(i).cloned() else {
+            return;
+        };
+        if t.track() {
+            self.cfg.queue = self
+                .list
+                .iter()
+                .skip(i + 1)
+                .filter(|t| t.track())
+                .cloned()
+                .collect();
+            self.changed(w);
+            self.nav(w, 0);
+            self.page.origin=Some((x,y,w.get_start_size(),t.key()));
+            w.set_target_x(x);
+            w.set_target_y(y);
+            w.set_flying(self.cache.get(&t.key()).cloned().unwrap_or_default());
+            let play = self.playable_track(&t);
+            self.select(w, t, play, true);
+            if !play {
+                self.note(
+                    w,
+                    "Трек недоступний у YouTube Music.",
+                )
+            }
+        } else {
+            w.set_target_x(x);
+            w.set_target_y(y);
+            self.change(
+                w,
+                View {
+                    page: 5,
+                    tab: w.get_tab(),
+                    kind: t.kind.clone(),
+                    name: t.title.clone(),
+                    id: t.id.clone(),
+                    seed: self.cache.get(&t.key()).cloned().unwrap_or_default(),
+                    ..Default::default()
+                },
+                true,
+                false,
+            )
+        }
+    }
+
+    fn finish_fade(&mut self, w: &App) {
+        if let Some(tail) = self.tail.take() {
+            tail.stop();
+            if let Some(d) = &self.deck {
+                d.volume(w.get_volume())
+            }
+        }
+    }
+    // Only overlap two authorized files on automatic advance. The decoder
+    // clock drives both gains, so pausing preserves the exact mix point.
+    fn crossfade(&mut self, w: &App) {
+        if !w.get_playing() {
+            return;
+        }
+        let Some(d) = self.deck.as_ref() else { return };
+        let pos = d.pos();
+        if let Some(tail) = &self.tail {
+            let (a, b) = fade_gains(pos*4./self.studio.length, w.get_volume());
+            tail.volume(a);
+            d.volume(b);
+            if pos >= self.studio.length {
+                self.finish_fade(w)
+            }
+            return;
+        }
+        if !w.get_crossfade()
+            || w.get_repeat()
+            || self.duration <= 2.*self.studio.length+1.
+            || !(0.24..=self.studio.length).contains(&(self.duration - pos))
+        {
+            return;
+        }
+        if !self.cfg.queue.first().is_some_and(|t| {
+            self.path(t).is_some() || self.cached_stream(t).is_some()
+        }) {
+            return;
+        }
+        let prev = self.deck.take().unwrap();
+        self.start_quiet = true;
+        self.next(w, true);
+        self.start_quiet = false;
+        if self.deck.is_some() {
+            self.tail = Some(prev)
+        } else {
+            prev.stop()
+        }
+    }
+    fn stop(&mut self, w: &App) {
+        self.finish_fade(w);
+        self.epoch += 1;
+        if let Some(d) = self.deck.take() {
+            d.stop()
+        }
+        w.set_buffering(false);
+        w.set_playing(false);
+        w.set_time_now("0:00".into());
+        w.set_progress(0.);
+        self.discord.clear();
+    }
+    fn select(&mut self, w: &App, t: Item, play: bool, push: bool) {
+        self.stop(w);
+        w.set_details(false);
+        w.set_message("".into());
+        self.advance = false;
+        self.radio += 1;
+        if push {
+            if let Some(old) = self.cfg.current.take() {
+                if old.id != t.id {
+                    self.past.push(old);
+                    if self.past.len() > 100 {
+                        self.past.remove(0);
+                    }
+                }
+            }
+        }
+        self.cfg.current = Some(t);
+        self.update_current(w);
+        self.save();
+        if !w.get_dirty_text(){self.studio.editor(w,self.current())}else{w.set_cue("".into());}
+        if w.get_page() == 7 {
+            self.lyrics(w)
+        }
+        if play {
+            self.play(w)
+        }
+    }
+    fn play(&mut self, w: &App) {
+        if w.get_buffering() {
+            self.stop(w);
+            return;
+        }
+        if let Some(d) = &self.deck {
+            if let Some(tail) = &self.tail {
+                tail.pause(w.get_playing());
+            }
+            d.pause(w.get_playing());
+            w.set_playing(!w.get_playing());
+            self.rpc(w, None);
+            return;
+        }
+        if self.cfg.current.is_none() {
+            if !self.cfg.queue.is_empty(){self.next(w,false);return;}
+            self.nav(w, 1);
+            return;
+        }
+        let t = self.current();
+        if let Some(path) = self.path(&t).or_else(|| self.cached_stream(&t)) {
+            self.epoch += 1;
+            self.play_at = Instant::now();
+            w.set_buffering(true);
+            w.set_message("".into());
+            self.start_deck(w, path);
+            self.prefetch_next(w);
+            return;
+        }
+        if t.kind == "song" && t.id.len() == 11 {
+            self.epoch += 1;
+            self.play_at = Instant::now();
+            w.set_buffering(true);
+            w.set_message("".into());
+            let seq = self.epoch;
+            self.send(w, json!({"op":"stream","id":t.id,"seq":seq}));
+            return;
+        }
+        if !self.cfg.local_enabled {self.note(w,"Трек недоступний у YouTube Music");return;}
+        if !self.dialog {
+            self.dialog = true;
+            bridge::choose(t.id, self.post.clone())
+        }
+    }
+    // Evaluate the same continuous curve as qslot.follow in Slint, once per command.
+    // Preserve position and first derivative even if Next is pressed mid-flight.
+    fn sample_row(curve: RowMotion, phase: f32) -> (f32, f32) {
+        let u = (phase * curve.pace).clamp(0., 1.);
+        let r = 1. - u;
+        let offset = r.powi(3) * (curve.offset * (1. + 3.*u - 8.7*u*u)
+                                  + curve.velocity * u * r);
+        let rate = -curve.offset * u * r*r * (29.4 - 43.5*u)
+                   + curve.velocity * r.powi(3) * (1. - 5.*u);
+        (offset, rate*curve.pace)
+    }
+    fn shift_queue(&mut self, w: &App, row: usize, reverse: bool) {
+        if !(w.get_motion() && w.get_page()==0 && w.get_queue_visible() && !w.get_mini()) {
+            self.shift=None;w.set_shift(0.);return;
+        }
+        let old=w.get_impulses();
+        let phase=w.get_transfer();
+        let at=|i| if phase<1. {
+            old.row_data(i).map(|v|Self::sample_row(v,phase)).unwrap_or_default()
+        } else {(0.,0.)};
+        let mut curves=Vec::with_capacity(self.cfg.queue.len());
+        for i in 0..self.cfg.queue.len(){
+            let previous=if reverse {i.saturating_sub(1)} else {i + usize::from(i>=row)};
+            let (position,speed)=if reverse && i==0 {(0.,0.)} else {at(previous)};
+            let pace=1. / (0.79 + 0.028 * i.saturating_sub(row).min(7) as f32);
+            curves.push(RowMotion{
+                offset:(position+previous as f32-i as f32).clamp(-4.,4.),
+                velocity:(speed/pace).clamp(-6.,6.),
+                pace,
+            });
+        }
+        let source=if reverse {0.}else{row as f32 + at(row).0};
+        w.set_impulses(ModelRc::new(VecModel::from(curves)));
+        w.set_rewinding(reverse);
+        w.set_shift_row(row as i32);
+        w.invoke_begin_shift(source);
+        w.set_shift(1.);
+        self.shift=Some(Instant::now());
+    }
+    fn next(&mut self, w: &App, auto: bool) {
+        if auto && w.get_repeat() {
+            self.stop(w);
+            self.play(w);
+            return;
+        }
+        let i = if auto {
+            self.cfg.queue.iter().position(|t| self.playable_track(t))
+        } else if self.cfg.queue.is_empty() {
+            None
+        } else {
+            Some(0)
+        };
+        if let Some(i) = i {
+            let t = self.cfg.queue.remove(i);self.shift_queue(w,i,false);
+            self.changed(w);
+            let play = self.playable_track(&t);
+            self.select(w, t, play, true);
+            if !play {
+                self.note(w, "Трек недоступний у YouTube Music.")
+            }
+        } else if auto && w.get_auto_mix() && self.linked(&self.current()).is_some() {
+            self.stop(w);
+            self.mix(w, true)
+        } else {
+            if auto {
+                self.stop(w)
+            }
+            self.note(
+                w,
+                if self.cfg.queue.is_empty() {
+                    "Кінець черги"
+                } else {
+                    "Трек недоступний у YouTube Music."
+                },
+            )
+        }
+    }
+    fn mix(&mut self, w: &App, auto: bool) {
+        if let Some(t) = self.linked(&self.current()) {
+            self.radio += 1;
+            self.advance = auto;
+            self.note(w, "Підбираю пісні в YouTube Music…");
+            self.send(w, json!({"op":"mix","seq":self.radio,"id":t.id}));
+        } else {
+            self.note(
+                w,
+                "Обери пісню з YouTube Music для радіо.",
+            )
+        }
+    }
+    fn rpc(&self, w: &App, pos: Option<f32>) {
+        if !w.get_rpc()
+            || w.get_buffering()
+            || self.deck.is_none()
+            || (!w.get_playing() && w.get_rpc_private())
+            || (self.current().kind=="file" && !w.get_rpc_local())
+        {
+            self.discord.clear();
+            return;
+        }
+        let t = self.current();
+        let meta = self.linked(&t);
+        let cover = meta
+            .as_ref()
+            .map(|m| m.url.clone())
+            .filter(|_| w.get_rpc_art());
+        let link = meta
+            .as_ref()
+            .map(|m| format!("https://music.youtube.com/watch?v={}", m.id));
+        let artist = meta
+            .as_ref()
+            .filter(|m| !m.artist_id.is_empty())
+            .map(|m| format!("https://music.youtube.com/channel/{}", m.artist_id));
+        self.discord.post(json!({"enabled":true,"title":t.title,"artist":t.artist,"album":t.album,"coverUrl":cover,"trackUrl":link,"artistUrl":artist,"durationSec":self.duration,"currentSec":pos.or_else(||self.deck.as_ref().map(|d|d.pos())),"local":meta.is_none(),"paused":!w.get_playing(),"applicationId":w.get_rpc_id().to_string()}))
+    }
+    fn seek(&mut self, w: &App, v: f32) {
+        self.finish_fade(w);
+        if let Some(d) = &self.deck {
+            let t = v.clamp(0., 1.) * self.duration;
+            d.seek(t);
+            self.rpc(w, Some(t));
+            w.set_progress(v);
+            w.set_time_now(clock(t as u32).into())
+        }
+    }
+    fn gain(&mut self, w: &App, v: f32) {
+        let v = v.clamp(0., 1.);
+        if v == 0. && w.get_volume() > 0. {
+            self.old_gain = w.get_volume()
+        }
+        w.set_volume(v);
+        if let Some(d) = &self.deck {
+            if let Some(tail) = &self.tail {
+                let (a, b) = fade_gains(d.pos()*4./self.studio.length, v);
+                tail.volume(a);
+                d.volume(b)
+            } else {
+                d.volume(v)
+            }
+        }
+        self.save()
+    }
+    fn lyrics(&mut self, w: &App) {
+        let t = self.current();
+        if let Ok(text)=fs::read_to_string(studio::dir().join(studio::key(&t.id))){w.set_lyrics(text.into());return}
+        if let Some(s) = self
+            .path(&t)
+            .and_then(|f| fs::read_to_string(Path::new(&f).with_extension("lrc")).ok())
+        {
+            let text = s
+                .lines()
+                .map(|l| l.rsplit(']').next().unwrap_or("").trim())
+                .filter(|l| !l.is_empty())
+                .collect::<Vec<_>>()
+                .join("\n");
+            w.set_lyrics(text.into());
+        } else if let Some(m) = self.linked(&t) {
+            w.set_lyrics("Шукаю текст…".into());
+            self.send(w, json!({"op":"lyrics","id":m.id,"seq":self.radio}))
+        } else {
+            w.set_lyrics("Текст поки недоступний.".into())
+        }
+    }
+    fn act(&mut self, w: &App, k: &str, i: usize) {
+        if !self.cfg.local_enabled && matches!(k,"file"|"import"|"bind"|"match"|"folder"|"rpclocal"){return}
+        match k {
+            "local-toggle" => {
+                let on=!self.cfg.local_enabled;
+                if !on {
+                    let local=self.path(&self.current()).is_some();
+                    if local {self.stop(w);}
+                    self.cfg.hide_files();
+                    self.past.retain(|t|t.kind!="file");
+                    self.files.clear();self.index.clear();w.set_file_count(0);
+                    self.matching.clear();self.query_item=None;self.match_id+=1;
+                    self.stack.retain(|v|!matches!(v.kind.as_str(),"file"|"import"|"shelf") && v.snapshot.as_ref().is_none_or(|r|r.iter().all(|t|t.kind!="file")));
+                    w.set_back(!self.stack.is_empty());w.set_can_return(!self.stack.is_empty());
+                    if matches!(self.page.kind.as_str(),"file"|"import"|"shelf"){
+                        self.nav(w,1);w.set_settings_open(true);
+                    }else if self.list.iter().any(|t|t.kind=="file"){
+                        self.list.retain(|t|t.kind!="file");self.render(w);
+                    }
+                    self.expanded.clear();self.studio.reset_mix(w);
+                    if self.cfg.current.is_none(){
+                        self.hero.clear();self.duration=0.;
+                        w.set_song(Row{title:"NkShawa".into(),by:"YouTube Music".into(),..Default::default()});
+                        w.set_origin("YouTube Music".into());w.set_carved(Image::default());
+                        w.set_history_art(Image::default());w.set_ambient(Image::default());w.set_old_bg(Image::default());
+                        w.set_time_end("–:––".into());self.render_ratings(w);
+                    }
+                }
+                self.cfg.local_enabled=on;w.set_local_enabled(on);
+                if on {self.send(w,json!({"op":"file","seq":1}));}
+                if self.cfg.current.is_some(){self.update_current(w)}
+                self.changed(w);
+                self.cfg.write(w);
+            }
+            "bind" => {
+                let t = self.current();
+                if t.kind == "song" && !self.dialog {
+                    self.dialog = true;
+                    bridge::choose(t.id, self.post.clone())
+                }
+            }
+            "sleep"=>{self.sleep_at=(i>0).then(||Instant::now()+Duration::from_secs(i.min(240) as u64*60));w.set_minutes(i as i32);},
+            "play" | "play-pause" => self.play(w),
+            "next" => self.next(w, false),
+            "prev" => {
+                if self.deck.as_ref().is_some_and(|d| d.pos() > 4.) || self.past.is_empty() {
+                    self.seek(w, 0.)
+                } else if let Some(t) = self.past.pop() {
+                    self.cfg.queue.insert(0, self.current());
+                    self.shift_queue(w,0,true);
+                    self.changed(w);
+                    let play = self.playable_track(&t);
+                    self.select(w, t, play, false)
+                }
+            }
+            "pick" if i < self.cfg.queue.len() => {
+                let t = self.cfg.queue.remove(i);self.shift_queue(w,i,false);
+                self.changed(w);
+                let play = self.playable_track(&t);
+                self.select(w, t, play, true);
+                if !play {
+                    self.note(w, "Трек недоступний у YouTube Music.")
+                }
+            }
+            "artists"=>self.change(w,View{page:4,tab:3,kind:"artists".into(),name:"Виконавці з бібліотеки".into(),..Default::default()},true,false),
+            "recent"=>self.change(w,View{page:4,tab:3,name:"Історія NkShawa".into(),kind:"recent".into(),..Default::default()},true,false),
+            "actions"=>if let Some(t)=self.list.get(i){w.set_favorite(self.cfg.saved.iter().any(|x|x.id==t.id));w.set_picking(i as i32);self.render_ratings(w);},
+            "nextup"=>if let Some(t)=self.list.get(i).cloned(){self.cfg.queue.insert(0,t);self.changed(w);self.note(w,"Пісня наступна в черзі")},
+            "star"=>if let Some(t)=self.list.get(i).cloned(){
+                let found=self.cfg.saved.iter().position(|x|x.id==t.id);
+                if let Some(pos)=found{self.cfg.saved.remove(pos);self.note(w,"Прибрано з обраного")}else{self.cfg.saved.insert(0,t.clone());self.note(w,"Додано в обране")}
+                self.render_ratings(w);
+                if self.page.kind=="saved"{self.list=self.cfg.visible(&self.cfg.saved);self.render(w)}self.save()
+            },
+            "mylist"=>if let Some((name,items))=self.cfg.playlists.get(i){let seed=items.iter().find(|t|self.cfg.local_enabled || t.kind!="file").and_then(|t|self.cache.get(&t.key())).cloned().unwrap_or_default();self.change(w,View{page:5,seed,tab:3,name:name.clone(),kind:"mylist".into(),id:i.to_string(),..Default::default()},true,false)},
+            "create"=>{
+                let name:String=w.get_new_title().trim().chars().take(36).collect();
+                if name.is_empty(){return}
+                if self.cfg.playlists.iter().any(|x|x.0.to_lowercase()==name.to_lowercase()){w.set_making(false);w.set_picking(-1);self.note(w,"Плейлист із такою назвою вже існує");return}
+                let j=self.cfg.playlists.len();
+                self.cfg.playlists.push((name,vec![]));self.update_lists(w);w.set_making(false);self.save();
+                if w.get_picking()>=0 {self.act(w,"append",j);w.set_picking(-1)}else{self.act(w,"mylist",j)}
+            },
+            "append"=>if let Some(t)=self.list.get(w.get_picking()as usize).cloned(){
+                if let Some((_,items))=self.cfg.playlists.get_mut(i){
+                    if items.iter().any(|x|x.id==t.id){self.note(w,"Уже є в плейлисті")}else{items.push(t);self.save();self.note(w,"Додано до плейлиста")}
+                }
+            },
+            "unlist" if self.page.kind=="mylist"&&i<self.list.len()=>{let removed=self.list.remove(i);if let Some((_,items))=self.cfg.playlists.get_mut(self.page.id.parse::<usize>().unwrap_or(usize::MAX)){items.retain(|x|x.id!=removed.id)}self.save();self.render(w)},
+            "add" => {
+                if let Some(t) = self.list.get(i).cloned() {
+                    if t.track() {
+                        self.cfg.queue.push(t);
+                        self.changed(w);
+                        self.note(w, "Додано в чергу")
+                    } else {
+                        self.open(w, i, 0., 0.)
+                    }
+                }
+            }
+            "up" | "down" | "remove" if i < self.cfg.queue.len() => {
+                match k {
+                    "up" if i > 0 => self.cfg.queue.swap(i - 1, i),
+                    "down" if i + 1 < self.cfg.queue.len() => self.cfg.queue.swap(i, i + 1),
+                    "remove" => {
+                        self.cfg.queue.remove(i);
+                    }
+                    _ => {}
+                }
+                self.changed(w)
+            }
+            "shuffle" => {
+                if let Some(q) = self.original.take() {
+                    self.cfg.queue = q;
+                    w.set_shuffle(false)
+                } else {
+                    self.original = Some(self.cfg.queue.clone());
+                    self.cfg.queue.shuffle(&mut rand::rng());
+                    w.set_shuffle(true)
+                }
+                self.animate(w);
+                self.render_queue(w);
+                self.save()
+            }
+            "mix" => self.mix(w, false),
+            "rate-item" => {
+                if let Some(t)=self.list.get(i).cloned(){self.rate_track(w,t)}
+            }
+            "like" if self.current().kind=="song" => self.rate_track(w,self.current()),
+            "like" => {
+                if let Some(t) = self.cfg.current.clone().filter(|t|t.kind=="file") {
+                    if let Some(i) = self.cfg.saved.iter().position(|x| x.id == t.id) {
+                        self.cfg.saved.remove(i);
+                        w.set_liked(false)
+                    } else {
+                        self.cfg.saved.insert(0, t);
+                        w.set_liked(true)
+                    }
+                    self.save()
+                }
+            }
+            "all" => {
+                if let Some(i) = self.list.iter().position(|t| self.playable_track(t)) {
+                    let mut q: Vec<Item> = self
+                        .list
+                        .iter()
+                        .filter(|t| self.playable_track(t))
+                        .cloned()
+                        .collect();
+                    q.remove(0);
+                    let t = self.list[i].clone();
+                    self.cfg.queue = q;
+                    self.changed(w);
+                    self.nav(w, 0);
+                    self.select(w, t, true, true)
+                } else {
+                    let tracks: Vec<_> = self.list.iter().filter(|t| t.track()).cloned().collect();
+                    let n = tracks.len();
+                    self.cfg.queue.extend(tracks);
+                    self.changed(w);
+                    self.note(w, &format!("Додано в чергу · {n}"))
+                }
+            }
+            "vol-up" => self.gain(w, w.get_volume() + 0.05),
+            "vol-down" => self.gain(w, w.get_volume() - 0.05),
+            "mute" => self.gain(
+                w,
+                if w.get_volume() > 0. {
+                    0.
+                } else {
+                    self.old_gain
+                },
+            ),
+            "queue" => {
+                if w.get_page() == 0 {
+                    w.set_queue_visible(!w.get_queue_visible());
+                } else {
+                    w.set_queue_visible(true);
+                    self.nav(w, 0)
+                }
+                self.save()
+            }
+            "more" => if let Some(shelf)=w.get_shelves().row_data(i){
+                self.expanded=self.list.iter().skip(shelf.first as usize).take(shelf.count as usize).cloned().collect();
+                self.change(w,View{page:4,tab:1,name:shelf.title.to_string(),kind:"shelf".into(),id:i.to_string(),..Default::default()},true,false);
+
+            },
+            "pin" => if let Some(t)=self.pins.get(i).cloned(){
+                let seed=self.cache.get(&t.key()).cloned().unwrap_or_default();self.change(w,View{page:5,seed,tab:3,name:t.title,id:t.id,kind:"playlist".into(),..Default::default()},true,false);
+            },
+            "expand"=>{
+                if w.get_page()!=0{
+                    let art=w.get_song().art;
+                    let anchor=(w.get_target_x(),w.get_target_y(),w.get_start_size(),self.hero.clone());
+                    self.nav(w,0);if i==1 {w.set_landing_in_dock(true);}else{self.page.origin=Some(anchor);}w.set_flying(art);
+                }
+            }
+            "nav" => self.nav(w, i as i32),
+            "back" if w.get_settings_open()=>w.set_settings_open(false),
+            "back" if w.get_motion() && w.get_page()==0 && !self.stack.is_empty() && !w.get_mini()=>{
+                if self.closing.is_none() {
+                    if let Some((x,y,size,_))=self.page.origin.as_ref().filter(|(_,_,_,id)|id==&self.hero){
+                        w.set_target_x(*x);w.set_target_y(*y);w.set_start_size(*size);
+                    }else{
+                        w.set_landing_in_dock(true);
+                    }
+                    let art=w.get_song().art;
+                    if art.size().width>0 {w.set_flying(art);}
+                    let start=w.get_sequence().min(0.705);
+                    w.invoke_stop_fold();w.set_leaving(true);self.closing=Some((Instant::now(),start));w.set_sequence(start);
+                }
+            }
+            "back" if w.get_motion() && matches!(w.get_page(),5|7|8)=>{
+                if self.closing.is_none(){w.invoke_stop_fold();w.set_leaving(true);self.closing=Some((Instant::now(),w.get_sequence()));w.set_sequence(w.get_sequence().min(0.9999));}
+            }
+            "back" => {
+                let v = self.stack.pop().unwrap_or_default();
+                self.change(w, v, false, false)
+            }
+            "refresh" if self.page.kind=="shelf"=>self.nav(w,1),
+            "rename"=>{if self.page.kind=="mylist"{let name:String=w.get_new_title().trim().chars().take(36).collect();if !name.is_empty(){
+                if let Some((old,_))=self.cfg.playlists.get_mut(self.page.id.parse::<usize>().unwrap_or(usize::MAX)){*old=name.clone();self.page.name=name.clone();w.set_heading(name.into());self.update_lists(w);self.save();w.set_making(false)}
+            }}},
+            "drop-list"=>{if self.page.kind=="mylist"{
+                let i=self.page.id.parse::<usize>().unwrap_or(usize::MAX);
+                if i<self.cfg.playlists.len(){self.cfg.playlists.remove(i);self.update_lists(w);self.save();w.set_making(false);self.nav(w,1);self.note(w,"Плейлист видалено")}
+            }},
+            "refresh" => self.change(w, self.page.clone(), false, true),
+            "settings" => {
+                w.set_settings_open(!w.get_settings_open());
+                if w.get_settings_open(){w.set_picking(-1);w.set_gallery(-1);w.set_details(false);}
+            }
+            "lyrics" => {
+                if w.get_page() == 7 {
+                    self.act(w, "back", 0)
+                } else {
+                    self.change(
+                        w,
+                        View {
+                            page: 7,
+                            kind: "lyrics".into(),
+                            tab: w.get_tab(),
+                            ..Default::default()
+                        },
+                        true,
+                        false,
+                    )
+                }
+            }
+            "artist" | "search" => {
+                let (mode, id, name) = if k == "artist" {
+                    let t = self.current();
+                    let id = self.linked(&t).unwrap_or_default().artist_id;
+                    if id.is_empty() {
+                        ("search", t.artist.clone(), t.artist)
+                    } else {
+                        ("artist", id, t.artist)
+                    }
+                } else {
+                    let q = w.get_query().trim().to_string();
+                    ("search", q.clone(), q)
+                };
+                if !id.is_empty() {
+                    self.change(
+                        w,
+                        View {
+                            page: 4,
+                            tab: w.get_tab(),
+                            kind: mode.into(),
+                            id,
+                            name,
+                            ..Default::default()
+                        },
+                        true,
+                        false,
+                    )
+                }
+            }
+            "library" | "saved" | "file" | "songs" | "likes" | "history" | "uploads" | "import" => {
+                self.stack.clear();
+                self.change(
+                    w,
+                    View {
+                        page: 3,
+                        tab: 3,
+                        kind: k.into(),
+                        name: "Бібліотека".into(),
+                        ..Default::default()
+                    },
+                    false,
+                    false,
+                )
+            }
+            "match" => {
+                if self.query_item.is_none() {
+                    self.matched = 0;
+                    self.matching = self
+                        .files
+                        .iter()
+                        .filter(|f| !self.cfg.enriched.contains_key(&f.id))
+                        .take(150)
+                        .cloned()
+                        .collect();
+                    self.match_next(w)
+                }
+            }
+            "verify-account" => self.verify_account(w),
+            "logout" => self.send(w, json!({"op":"logout"})),
+            "folder" => {
+                let _ = Command::new("explorer.exe")
+                    .arg(bridge::base().join("Import"))
+                    .spawn();
+            }
+            "phone" => {
+                let on = !w.get_phone_on();
+                match remote::sp_phone(self.commands.clone(), &self.remote, on) {
+                    Ok(v) => {
+                        w.set_phone_on(on);
+                        self.phone_at = Instant::now();
+                        w.set_phone(
+                            format!("{}   ·   {}", strval(&v, "url"), strval(&v, "code")).into(),
+                        );
+                    }
+                    Err(e) => self.note(w, &e),
+                }
+            }
+            "mini" => {
+                let m = !w.get_mini();
+                if m {
+                    self.restore_size = w.window().size().to_logical(w.window().scale_factor())
+                }
+                w.set_mini(m);
+                w.window().set_size(if m {
+                    LogicalSize::new(416., 555.)
+                } else {
+                    self.restore_size
+                })
+            }
+            _ => {
+                match k {
+                    "theme" => {w.set_oled(false);w.set_light(!w.get_light())},
+                    "oled"=>{w.set_light(false);w.set_oled(!w.get_oled())},
+                    "peach"=>w.set_peach(!w.get_peach()),
+                    "meters"=>w.set_meters(!w.get_meters()),
+                    "large-type"=>w.set_large_type(!w.get_large_type()),
+                    "mono"=>{w.set_mono(!w.get_mono());self.request_art(self.current().key(),true)},
+                    "notify"=>w.set_notify(!w.get_notify()),
+                    "breaks"=>{self.listened=Duration::ZERO;w.set_breaks(!w.get_breaks())},
+                    "square"=>w.set_square(!w.get_square()),
+                    "motion" => w.set_motion(!w.get_motion()),
+                    "glass" => w.set_glass(!w.get_glass()),
+                    "side" => w.set_side(!w.get_side()),
+                    "wide" => w.set_wide(!w.get_wide()),
+                    "dense" => w.set_dense(!w.get_dense()),
+                    "repeat" => w.set_repeat(!w.get_repeat()),
+                    "fade" => {
+                        w.set_crossfade(!w.get_crossfade());
+                        self.finish_fade(w)
+                    }
+                    "automix" => w.set_auto_mix(!w.get_auto_mix()),
+                    "rpc" => w.set_rpc(!w.get_rpc()),
+                    "privacy" => w.set_rpc_private(!w.get_rpc_private()),
+                    "rpcart" => w.set_rpc_art(!w.get_rpc_art()),
+                    "rpclocal" => w.set_rpc_local(!w.get_rpc_local()),
+                    "saveid" => self.note(w, "Discord ID збережено"),
+                    _ => return,
+                }
+                self.rpc(w, None);
+                self.save()
+            }
+        }
+    }
+    fn match_next(&mut self, w: &App) {
+        self.query_item = self.matching.pop_front();
+        if let Some(t) = &self.query_item {
+            let q = format!("{} {}", t.artist, t.title);
+            self.match_id += 1;
+            self.note(
+                w,
+                &format!("Пошук обкладинок · залишилося {}", self.matching.len() + 1),
+            );
+            self.send(w, json!({"op":"match","id":q,"seq":self.match_id}))
+        } else {
+            self.note(
+                w,
+                &format!("Знайдено відповідників у YouTube Music · {}", self.matched),
+            );
+            self.save()
+        }
+    }
+    fn enhance(&self, items: &mut [Item]) {
+        for f in items {
+            if f.kind == "file" {
+                if let Some(t) = self.cfg.enriched.get(&f.id) {
+                    if f.art.is_empty() {
+                        f.art = t.art.clone();
+                        f.url = t.url.clone()
+                    }
+                    if f.album.is_empty() {
+                        f.album = t.album.clone()
+                    }
+                }
+            }
+        }
+    }
+    fn fill(&mut self, w: &App, mut items: Vec<Item>) {
+        self.enhance(&mut items);
+        self.files = items;w.set_file_count(self.files.len() as i32);
+        self.index.clear();
+        for (i, t) in self.files.iter().enumerate() {
+            self.index.entry(norm(&t.title)).or_default().push(i)
+        }
+        if cfg!(feature="lab") && self.cfg.current.is_none() && !self.files.is_empty() {
+            let mut q = self.files.clone();
+            let t = q.remove(0);
+            if self.cfg.queue.is_empty() {
+                self.cfg.queue = q
+            }
+            self.cfg.current = Some(t);
+            self.update_current(w);
+            if self.page.page==0{self.animate(w);}
+        } else if self.cfg.current.is_some() {
+            self.update_current(w)
+        }
+        self.render_queue(w)
+    }
+
+    fn message(&mut self, w: &App, mut v: Value) {
+        let seq = v["seq"].as_u64().unwrap_or(0);
+        let op = strval(&v, "op").to_owned();
+        let err = op == "error";
+        let k = if err {
+            strval(&v, "task").to_owned()
+        } else {
+            op
+        };
+        let mut rows: Vec<Item> = serde_json::from_value(v["rows"].take()).unwrap_or_default();
+        let msg = strval(&v, "msg");
+        if !self.cfg.local_enabled {
+            if matches!(k.as_str(),"file"|"import"|"match"|"choose"){self.dialog=false;return}
+            rows.retain(|t|t.kind!="file");
+        }
+        if matches!(k.as_str(),"rating"|"ratings") {
+            self.rating_response(w,&v,err);
+            return;
+        }
+        if self.dj_response(w,&k,seq,&rows){return}
+        match k.as_str() {
+            "ready" | "account" => {
+                w.set_account_ready(true);
+                w.set_logged_in(v["auth"] == true);
+                w.set_reconnect(v["reauth"]==true);
+                self.reset_ratings(w,v["revision"].as_u64().unwrap_or(0));
+                w.set_account_name(strval(&v, "account").into());
+                self.artists.clear();self.pins.clear();w.set_pins(Default::default());
+                if w.get_logged_in(){self.send(w,json!({"op":"library","seq":2}));}
+                if k == "account" {
+                    self.studio.reset_mix(w);
+                    self.nav(w,1);
+                    w.set_login_pane(false);
+                    self.note(w, msg);
+                    w.set_login_status("".into())
+                }
+            }
+            "stream" => {
+                if seq == self.epoch {
+                    if err {
+                        self.stop(w);
+                        self.note(w, msg);
+                    } else {
+                        let path = strval(&v, "path").to_owned();
+                        if !path.is_empty() {
+                            if let Some(d) = v["duration"].as_u64() {
+                                if d > 0 && self.duration == 0. {
+                                    self.duration = d as f32;
+                                    w.set_time_end(clock(d as u32).into());
+                                }
+                            }
+                            self.start_deck(w, path);
+                            self.prefetch_next(w);
+                        } else {
+                            self.stop(w);
+                            self.note(w, "Не вдалося завантажити аудіопотік.");
+                        }
+                    }
+                }
+            }
+            "login" => w.set_login_status(msg.into()),
+            "logout" if err => self.note(w,"Не вдалося від’єднати Google."),
+            "exit" => {
+                self.net = None;
+                self.ratings=ratings::Ratings::default();
+                self.render_ratings(w);
+                w.set_busy(false);
+                self.note(w, "Модуль YouTube Music зупинився. Перезапусти NkShawa.")
+            }
+            "choose" => {
+                self.dialog = false;
+                let f = strval(&v, "path");
+                let id = strval(&v, "id");
+                if !f.is_empty() {
+                    self.cfg.bindings.insert(id.to_string(), f.to_string());
+                    self.save();
+                    self.render_queue(w);
+                    if self.current().id == id {
+                        self.stop(w);
+                        self.update_current(w);
+                        w.set_details(false);
+                        self.play(w)
+                    }
+                }
+            }
+            "cover" => {
+                let key = strval(&v, "id");
+                self.request_art(key.to_owned(), key == self.hero)
+            }
+            "lyrics" => {
+                if seq == self.radio {
+                    w.set_lyrics(msg.into())
+                }
+            }
+            "mix" => {
+                if seq == self.radio {
+                    if err || rows.is_empty() {
+                        self.note(w, "Радіо зараз недоступне.");
+                        return;
+                    }
+                    let mut seen:HashSet<_>=self.cfg.queue.iter().chain(self.cfg.current.iter()).map(|t|t.id.clone()).collect();
+                    rows.retain(|t|t.kind=="song" && seen.insert(t.id.clone()));
+                    let has = rows.iter().any(|t| self.playable_track(t));
+                    let n = rows.len();
+                    if self.advance && !has {
+                        self.note(w, "У рекомендаціях немає доступних пісень.");
+                        return;
+                    }
+                    self.cfg.queue.extend(rows);
+                    self.changed(w);
+                    self.note(w, &format!("Додано в чергу · {n}"));
+                    if self.advance {
+                        self.next(w, true)
+                    }
+                }
+            }
+            "match" => {
+                if seq == self.match_id {
+                    if let Some(f) = self.query_item.take() {
+                        if let Some(t) = rows.into_iter().find(|t| !t.art.is_empty() && same(&f, t))
+                        {
+                            self.cfg
+                                .bindings
+                                .entry(t.id.clone())
+                                .or_insert_with(|| f.id.clone());
+                            self.cfg.enriched.insert(f.id.clone(), t.clone());
+                            self.matched += 1;
+                            for x in self
+                                .files
+                                .iter_mut()
+                                .chain(self.cfg.current.iter_mut())
+                                .chain(self.cfg.queue.iter_mut())
+                                .chain(self.list.iter_mut())
+                                .chain(self.cfg.saved.iter_mut())
+                            {
+                                if x.id == f.id && x.art.is_empty() {
+                                    x.art = t.art.clone();
+                                    x.url = t.url.clone();
+                                }
+                            }
+                            self.update_current(w);
+                            self.render_queue(w);
+                            self.render(w);
+                            self.save();
+                        }
+                    }
+                    if err {
+                        self.matching.clear();
+                        self.note(w, "Пошук обкладинок перервано. Спробуй пізніше.")
+                    } else {
+                        self.match_next(w)
+                    }
+                }
+            }
+            "library" if seq==2=>{
+                if w.get_logged_in() && !err{
+                    self.artists=rows.iter().filter(|t|t.kind=="artist").cloned().collect();
+                    if self.page.kind=="artists"{self.list=self.artists.clone();self.render(w);w.set_message("".into());}
+                    self.pins=rows.into_iter().filter(|t|t.kind=="playlist" && t.id!="LM").collect();
+                    for key in self.pins.iter().take(20).map(Item::key).collect::<Vec<_>>(){self.request_art(key,false)}
+                    w.set_pins(ModelRc::new(VecModel::from(self.pins.iter().map(|t|slint::SharedString::from(t.title.as_str())).collect::<Vec<_>>())));
+                }
+            }
+            "file" if seq == 1 => {
+                if self.page.page == 0 {
+                    w.set_busy(false)
+                }
+                self.fill(w, rows);
+                if !self.list.is_empty() {
+                    self.render(w)
+                }
+                if self.cfg.current.is_none() && self.page.page == 0 {
+                    self.nav(w, 1)
+                }
+            }
+            _ if seq == self.req => {
+                w.set_busy(false);
+                if err {
+                    if k=="explore"{self.change(w,View{page:2,tab:2,kind:"search".into(),name:"Нові релізи".into(),id:"новинки музики".into(),..Default::default()},false,false);return}
+                    self.note(w, msg);
+                    return;
+                }
+                if k == "file" {
+                    self.fill(w, rows.clone())
+                }
+                self.enhance(&mut rows);
+                if self.page.page==1{rows.sort_by_key(|t|match t.kind.as_str(){"song"=>0,"playlist"=>1,"album"=>2,"artist"=>3,_=>4});}
+                if k=="home" && self.cfg.current.is_none() && self.cfg.queue.is_empty() {
+                    let mut picks=rows.iter().filter(|t|t.kind=="song" && t.id.len()==11);
+                    if let Some(first)=picks.next(){
+                        self.cfg.current=Some(first.clone());
+                        self.cfg.queue=picks.take(24).cloned().collect();
+                        self.update_current(w);self.render_queue(w);
+                        if !w.get_dirty_text(){self.studio.editor(w,self.current())}
+                    }
+                }
+                self.list = rows;
+                self.render(w);
+                if self.page.page == 5 {
+                    self.arrival =
+                        Instant::now() - self.arrival.elapsed().min(Duration::from_millis(343));
+                } else {
+                    self.animate(w)
+                }
+            }
+            _ => {}
+        }
+    }
+    fn tick(&mut self, w: &App) {
+        if let Some(deadline)=self.sleep_at{
+            let left=deadline.saturating_duration_since(Instant::now());
+            let minutes=left.as_secs_f32().div_euclid(60.) as i32 + 1;
+            if left.is_zero(){self.sleep_at=None;w.set_minutes(0);if w.get_playing(){self.play(w)}else if w.get_buffering(){self.stop(w)}self.note(w,"Таймер сну завершився")}
+            else if minutes!=w.get_minutes(){w.set_minutes(minutes)}
+        }
+        for _ in 0..32 {
+            match self.recv.try_recv() {
+                Ok(v) => self.message(w, v),
+                _ => break,
+            }
+        }
+        for _ in 0..8 {
+            match self.inputs.try_recv() {
+                Ok(k) => self.act(w, &k, 0),
+                _ => break,
+            }
+        }
+        while let Ok(report) = self.report.try_recv() {
+            match report {
+                Report::Ready(n, d) if n == self.epoch => {
+                    w.set_buffering(false);
+                    w.set_playing(true);
+                    if w.get_notify(){let track=self.current();self.note(w,&format!("{}  ·  {}",track.artist,track.title));}
+                    self.studio.record(self.current());
+                    let t=self.current();self.cfg.recent.retain(|v|v.id!=t.id); self.cfg.recent.insert(0,t);self.cfg.recent.truncate(48);self.save();
+                    if d > 0. {
+                        self.duration = d;
+                        w.set_time_end(clock(d as u32).into())
+                    }
+                    self.rpc(w, None)
+                }
+                Report::Error(n, e) if n == self.epoch => {
+                    self.stop(w);
+                    self.note(w, &e)
+                }
+                Report::End(n) if n == self.epoch => self.next(w, true),
+                _ => {}
+            }
+        }
+        self.crossfade(w);
+        self.refresh_pics(w);
+        if let Some((start,phase))=self.closing{
+            let value=phase-start.elapsed().as_secs_f32()/if w.get_page()==5{0.58}else if w.get_page()==0{0.65}else{0.39};
+            // Let the restored list appear under the shared element before it lands.
+            let album=w.get_page()==5;
+            let release=if album{0.318}else if w.get_page()==0{0.209}else{0.};
+            if value<=release || !w.get_motion(){
+                if release>0. && w.get_motion(){w.invoke_fold_back(album,value.max(0.),self.page.source_row.unwrap_or(-1));}
+                let dest=self.stack.pop().unwrap_or_default();
+                self.change(w,dest,false,false);
+                if !w.get_busy(){w.set_sequence(1.);}
+            }else{w.set_sequence(value)}
+        }else if w.get_sequence() < 1. {
+            let p = if !w.get_motion() {
+                1.
+            } else {
+                (self.arrival.elapsed().as_secs_f32() / if self.page.page==5 || self.page.kind=="mylist"{1.08}else if self.page.page==8{0.69}else if self.page.page==0{0.72}else{0.46}).min(
+                    if w.get_busy() && self.page.page == 5 {
+                        0.318
+                    } else {
+                        1.
+                    },
+                )
+            };
+            w.set_sequence(p);
+            if p >= 1. {
+                w.set_flying(Image::default())
+            }
+        }
+        if self.shift.is_some_and(|t|t.elapsed().as_millis()>=570){
+            w.set_shift(0.);self.shift=None;w.set_rewinding(false);
+        }
+        if w.get_morph() < 1. {
+            let p = if !w.get_motion(){1.}else if w.get_carved().size().width==0 && w.get_history_art().size().width>0 && self.morph.elapsed().as_secs_f32()<1.5{0.}else{(self.morph.elapsed().as_secs_f32()/0.44).min(1.)};
+            w.set_morph(1. - (1. - p).powi(3))
+        }
+        if w.get_meters() && w.get_playing() {
+            let sample=self.deck.as_ref().map_or(0.,|d|d.level.load(std::sync::atomic::Ordering::Relaxed) as f32 / 1000.);
+            if (sample-w.get_level()).abs()>0.015 {w.set_level(sample);}
+        }else if w.get_level()!=0. {w.set_level(0.);}
+        if self.ui_at.elapsed().as_millis() < 125 {
+            return;
+        }
+        self.expire_ratings(w);
+        if w.get_breaks() && w.get_playing(){
+            self.listened+=self.ui_at.elapsed().min(Duration::from_secs(1));
+            if self.listened.as_secs()>=2700{
+                self.listened=Duration::ZERO;self.note(w,"Уже 45 хвилин музики. Час на перерву?");
+            }
+        }
+        self.studio_tick(w);
+
+        self.ui_at = Instant::now();
+        if w.get_playing() {
+            if let Some(d) = &self.deck {
+                let t = d.pos();
+                w.set_time_now(clock(t as u32).into());
+                if self.duration > 0. {
+                    w.set_progress((t / self.duration).clamp(0., 1.))
+                }
+            }
+        }
+        if w.get_buffering() && self.play_at.elapsed().as_secs() > 35 {
+            self.stop(w);
+            self.note(w, "Аудіопотік не відповідає. Перевір мережу або спробуй ще раз.")
+        }
+        if w.get_busy() && self.busy_at.elapsed().as_secs() > 28 {
+            self.req += 1;
+            w.set_busy(false);
+            self.note(w, "Сервер не відповів. Онови сторінку.")
+        }
+        if w.get_phone_on() && self.phone_at.elapsed().as_secs() >= 1800 {
+            w.set_phone_on(false)
+        }
+        if !w.get_message().is_empty() && self.notice.elapsed().as_secs() > 5 {
+            w.set_message("".into())
+        }
+        if self.dirty.is_some_and(|t| t.elapsed().as_millis() > 700) {
+            self.dirty = None;
+            self.cfg.write(w)
+        }
+        if w.get_settings_open() {
+            w.set_rpc_status(
+                if !w.get_rpc() {
+                    "Вимкнено"
+                } else if self.current().kind=="file" && !w.get_rpc_local() {
+                    "Цей трек приховано"
+                } else {
+                    match self.discord.status() {
+                        1 => "З’єднання…",
+                        2 => "Підключено",
+                        3 => "Запусти Discord",
+                        _ => "Очікує відтворення",
+                    }
+                }
+                .into(),
+            )
+        }
+    }
+}
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let w = App::new()?;
+    let state = Rc::new(RefCell::new(Player::new(&w)));
+    let captions=Rc::new(CaptionWindow::new()?);
+    let show=captions.clone();
+    w.on_show_hud(move||{if show.window().is_visible(){let _=show.hide();}else{let _=show.show();}});
+    let close=captions.clone();
+    w.window().on_close_requested(move||{let _=close.hide();slint::CloseRequestResponse::HideWindow});
+    let mut_last=std::cell::RefCell::new((slint::SharedString::default(),slint::SharedString::default()));
+    macro_rules! bind{($on:ident,|$p:ident,$a:ident,$($v:ident),*| $body:expr)=>{{
+ let weak=w.as_weak();let c=state.clone();w.$on(move|$($v),*|{if let Some(ref $a)=weak.upgrade(){let mut cell=c.borrow_mut();let $p=&mut *cell;$body}})
+ }}}
+    bind!(on_studio, |p,a,k,i,v|p.studio_cmd(a,k.as_str(),i as usize,v));
+    bind!(on_act, |p, a, k, i| p.act(a, k.as_str(), i as usize));
+    bind!(on_open, |p, a, i, x, y| p.open(a, i as usize, x, y));
+    bind!(on_gain, |p, a, g| p.gain(a, g));
+    bind!(on_seek, |p, a, f| p.seek(a, f));
+    bind!(on_login, |p, a, id, secret| {
+        a.set_login_status("Запитую код…".into());
+        p.send(
+            a,
+            json!({"op":"login","client":id.as_str(),"secret":secret.as_str()}),
+        )
+    });
+    bind!(on_login_browser, |p, a,| {
+        a.set_login_status("Відкриваю вікно YouTube Music…".into());
+        p.send(a, json!({"op":"login_browser"}))
+    });
+    bind!(on_login_cookie, |p, a, ck| {
+        a.set_login_status("Перевіряю Cookie…".into());
+        p.send(a, json!({"op":"login_cookie","cookie":ck.as_str()}))
+    });
+    bind!(on_login_cancel, |p, a,| {
+        a.set_login_status("".into());
+        p.send(a, json!({"op":"login_cancel"}))
+    });
+    let timer = Rc::new(slint::Timer::default());
+    let tick = Rc::downgrade(&timer);
+    let weak = w.as_weak();
+    let c = state.clone();
+    timer.start(
+        slint::TimerMode::Repeated,
+        Duration::from_millis(16),
+        move || {
+            if let Some(a) = weak.upgrade() {
+                c.borrow_mut().tick(&a);
+                if captions.window().is_visible(){
+                    let mut last=mut_last.borrow_mut();
+                    let cue=a.get_cue();let title=a.get_song().title;
+                    if cue!=last.0{captions.set_cue(cue.clone());last.0=cue;}
+                    if title!=last.1{captions.set_song(title.clone());last.1=title;}
+                }
+                if let Some(timer) = tick.upgrade() {
+                    let interval = Duration::from_millis(
+                        if c.borrow().tail.is_some()
+                            || (a.get_motion() && (a.get_shift()>0. || a.get_morph() < 1. || a.get_sequence() < 1.))
+                        {
+                            9
+                        } else if a.get_busy() || a.get_buffering() {
+                            32
+                        } else {
+                            25
+                        },
+                    );
+                    if interval != timer.interval() {
+                        timer.set_interval(interval)
+                    }
+                }
+            }
+        },
+    );
+    #[cfg(feature = "lab")]
+    let _test = if std::env::var_os("NS_ONLINE_CHECK").is_some(){online_check(&w,state.clone())}else if std::env::var_os("NS_PROFILE").is_some(){profile(&w,state.clone())}else{lab(&w,state.clone())};
+    w.run()?;
+    let mut p = state.borrow_mut();
+    p.stop(&w);
+    p.cfg.write(&w);
+    Ok(())
+}
+#[cfg(feature = "lab")]
+fn lab(w: &App, state: Rc<RefCell<Player>>) -> slint::Timer {
+    let timer = slint::Timer::default();
+    w.window().set_size(LogicalSize::new(1340., 800.));
+    w.window()
+        .set_position(slint::PhysicalPosition::new(-4200, 0));
+    let weak = w.as_weak();
+    let t = Instant::now();
+    let n = std::cell::Cell::new(0);
+    timer.start(
+        slint::TimerMode::Repeated,
+        Duration::from_millis(100),
+        move || {
+            let Some(a) = weak.upgrade() else { return };
+            let ms = t.elapsed().as_millis();
+            let save = |name: &str| match a.window().take_snapshot() {
+                Ok(buf) => {
+                    let _ = image::save_buffer(
+                        bridge::home().join(format!("native-{name}.png")),
+                        buf.as_bytes(),
+                        buf.width(),
+                        buf.height(),
+                        image::ColorType::Rgba8,
+                    );
+                }
+                Err(err) => eprintln!("snapshot error {err}"),
+            };
+            let mut p = state.borrow_mut();
+            match n.get() {
+                0 if (ms > 2200
+                    && !a.get_busy()
+                    && a.get_sequence() == 1.
+                    && a.get_song().has_art)
+                    || ms > 6000 =>
+                {
+                    save("player");
+                    a.set_details(true);
+                    n.set(10)
+                }
+                10 => {
+                    save("opening");
+                    n.set(1)
+                }
+                1 if ms > 4200 => {
+                    save("details");
+                    a.set_details(false);
+                    p.nav(&a, 1);
+                    n.set(2)
+                }
+                2 if ms > 6200 && !a.get_busy() && a.get_sequence() == 1. || ms > 12500 => {
+                    save("home");
+                    if let Some(i)=p.list.iter().position(Item::track){
+                    let before=p.cfg.queue.clone();p.act(&a,"nextup",i);assert_eq!(p.cfg.queue[0].id,p.list[i].id);p.act(&a,"add",i);assert_eq!(p.cfg.queue.last().unwrap().id,p.list[i].id);p.cfg.queue=before;p.render_queue(&a);a.set_message("".into());
+                    p.act(&a,"actions",i);n.set(11)}else{n.set(3)}
+                }
+                11=>{save("actions");p.act(&a,"sleep",15);assert_eq!(a.get_minutes(),15);p.act(&a,"sleep",0);assert_eq!(a.get_minutes(),0);a.set_new_title("Моя хвиля".into());p.act(&a,"create",0);a.set_picking(-1);for track in p.list.iter().filter(|t|t.track()).skip(1).take(13).cloned().collect::<Vec<_>>(){p.cfg.playlists[0].1.push(track.clone());}a.set_target_x(40.);a.set_target_y(420.);a.set_start_size(46.);p.act(&a,"mylist",0);assert!(!p.list.is_empty());n.set(12)}
+                12 if a.get_sequence()>0.5=>{
+                    if std::env::var_os("NS_SNAP").is_some(){
+                        for f in 0..=36{a.set_sequence(f as f32/36.);save(&format!("frame{f:02}"));}
+                        a.set_sequence(0.64);
+                    }
+                    save("cascade");n.set(14)}
+                12|14 if a.get_sequence()>=1.=>{save("mylist");p.act(&a,"back",0);n.set(13)}
+                13 if a.get_sequence()>=1.=>{save("returned");p.act(&a,"settings",0);n.set(3)
+                }
+                3 if a.get_sheet()>=1. => {
+                    save("settings");
+                    if std::env::var_os("NS_SNAP").is_some(){
+                        for f in 0..=22{a.set_sequence(f as f32/22.);save(&format!("ring{f:02}"));}
+                    }
+                    p.act(&a,"back",0);n.set(19)
+                }
+                19 if a.get_sheet()<=0.=>{save("closed");assert_eq!(a.get_page(),1);
+                    p.studio_cmd(&a,"studio",0,0.);p.studio_cmd(&a,"dj",2,0.);n.set(20)
+                }
+                20 if a.get_sequence()>=1. && !a.get_analyzing()=>{save("studio");eprintln!("DJ analyzed {}",a.get_dj_rows().row_count());if a.get_dj_rows().row_count()>0{let before=p.cfg.queue.len();p.studio_cmd(&a,"apply",0,0.);assert_eq!(p.cfg.queue.len(),a.get_dj_rows().row_count());p.studio_cmd(&a,"undo",0,0.);assert_eq!(before,p.cfg.queue.len());}a.set_message("".into());a.set_desk(1);n.set(21)}
+                21 if ms>0=>{n.set(22)}
+                22=>{n.set(23)}
+                23=>{n.set(24)}
+                24=>{save("sound");a.set_desk(2);a.set_draft("Перший рядок\nНаступний рядок".into());a.set_line_no(0);p.studio_cmd(&a,"word",0,0.);assert_eq!(a.get_word_no(),1);p.studio_cmd(&a,"word",0,0.);assert_eq!(a.get_line_no(),1);n.set(25)}
+                25=>{n.set(26)}
+                26=>{n.set(27)}
+                27=>{n.set(28)}
+                28=>{save("editor");
+                    p.act(&a, "file", 0);
+                    n.set(4)
+                }
+                4 if !a.get_busy() && a.get_sequence() == 1. => {
+                    save("local");
+                    p.nav(&a, 0);
+                    a.set_light(true);
+                    a.set_side(true);
+                    a.set_editing(true);
+                    a.window().set_size(LogicalSize::new(970., 654.));
+                    n.set(5)
+                }
+                5 if a.get_sequence() == 1. => {
+                    save("compact");
+                    if !p.cfg.queue.is_empty(){let t=p.cfg.queue.remove(0);p.shift_queue(&a,0,false);p.changed(&a);p.select(&a,t,false,true);assert_eq!(a.get_sequence(),1.);}
+                    n.set(48)
+                }
+                48=>{save("switch");assert_eq!(a.get_sequence(),1.);n.set(49)}
+                49 if a.get_shift()==0.=>{save("landed");
+                    p.act(&a, "mini", 0);
+                    n.set(6)
+                }
+                6 => {
+                    save("mini");
+                    p.act(&a, "mini", 0);
+                    a.set_light(false);
+                    p.nav(&a, 2);
+                    n.set(7)
+                }
+                7 if !a.get_busy() && a.get_sequence() == 1. => {
+                    save("explore");a.set_gallery(0);n.set(15)
+                }
+                15=>{save("gallery");a.set_gallery(-1);
+                    if let Some(i) = p.list.iter().position(|t| t.kind == "album") {
+                        p.open(&a, i, 360., 208.);
+                        n.set(8)
+                    } else {
+                        let _ = slint::quit_event_loop();
+                    }
+                }
+                8 if !a.get_busy() && a.get_sequence()>0.53 && a.get_sequence()<0.8 => {save("flight");n.set(9)}
+                8|9 if !a.get_busy() && a.get_sequence() == 1. => {
+                    save("album");
+                    let _ = slint::quit_event_loop();
+                }
+                _ => {}
+            }
+            if ms > 55000 {
+                let _ = slint::quit_event_loop();
+            }
+        },
+    );
+    timer
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn fade_curve() {
+        assert_eq!(fade_gains(0., 0.64), (0.64, 0.));
+        let (a, b) = fade_gains(2., 0.64);
+        assert!((a - b).abs() < 0.0001);
+        assert!((a.hypot(b) - 0.64).abs() < 0.0001);
+        assert_eq!(fade_gains(4., 0.64), (0., 0.64));
+    }
+    #[test]
+    fn clocks() {
+        assert_eq!(clock(125), "2:05");
+        assert_eq!(clock(3660), "61:00")
+    }
+    #[test]
+    fn matching() {
+        let mut a = Item {
+            artist: "Автор".into(),
+            title: "Test (live)".into(),
+            duration: 141,
+            ..Default::default()
+        };
+        let mut b = Item {
+            artist: "автор".into(),
+            title: "test - LIVE".into(),
+            duration: 143,
+            ..Default::default()
+        };
+        assert!(same(&a, &b));
+        b.duration = 157;
+        assert!(!same(&a, &b));
+        a.duration = 0;
+        b.artist = "Інший".into();
+        assert!(!same(&a, &b));
+    }
+}
+
+#[cfg(feature="lab")]
+fn profile(w:&App,state:Rc<RefCell<Player>>)->slint::Timer{
+    use slint::{RenderingState,LogicalPosition,platform::WindowEvent};
+    w.window().set_size(LogicalSize::new(1340.,800.));
+    let log=Rc::new(RefCell::new(Vec::<(u32,f64,f64,f32,f32,f32,f32,f32)>::with_capacity(3000)));
+    let phase=Rc::new(std::cell::Cell::new(0u32));let tag=phase.clone();let l=log.clone();
+    let t=Instant::now();let mut begin=t;let probe=w.as_weak();
+    w.window().set_rendering_notifier(move|stage,_|match stage{
+      RenderingState::BeforeRendering=>begin=Instant::now(),
+      RenderingState::AfterRendering=>l.borrow_mut().push((tag.get(),t.elapsed().as_secs_f64()*1000.,begin.elapsed().as_secs_f64()*1000.,probe.upgrade().map_or(0.,|a|a.get_scroll_y()),probe.upgrade().map_or(1.,|a|a.get_transfer()),probe.upgrade().map_or(0.,|a|a.get_sheet()),probe.upgrade().map_or(1.,|a|a.get_sequence()),probe.upgrade().map_or(1.,|a|a.get_fold()))),_=>{}}).unwrap();
+    let a=w.as_weak();let timer=slint::Timer::default();let mut start=None;let mut last=-1;let mut change=0;let mut max_y=0f32;let observe=std::env::var_os("NS_OBSERVE").is_some();let mut sample_no=0usize;
+    let sound=std::env::var_os("NS_SOUND").is_some();
+    let rapid=std::env::var_os("NS_RAPID").is_some();
+    let routes=std::env::var_os("NS_ROUTES").is_some();
+    // Optional test-only capture. No OS windows or audio are recorded.
+    let mut capture=std::env::var_os("NS_UI_FRAMES").map(|path|{
+        use std::io::Write;
+        let (tx,rx)=std::sync::mpsc::sync_channel::<(i32,Vec<u8>)>(5);
+        let file=fs::File::create(path).unwrap();
+        let worker=std::thread::spawn(move||{
+            let mut sink=std::io::BufWriter::new(file);
+            for (index,frame) in rx {
+                sink.write_all(&index.to_le_bytes()).unwrap();
+                sink.write_all(&frame).unwrap();
+            }
+            sink.flush().unwrap();
+        });
+        (tx,worker,-1)
+    });
+    let mut ticks=Vec::with_capacity(4000);
+    let mut swaps=0;
+    let mut anchor=0f32;
+    let mut signalled=0;let mut last_change=Instant::now();
+    timer.start(slint::TimerMode::Repeated,Duration::from_millis(5),move||{
+      let Some(w)=a.upgrade() else{return};
+      let mut p=state.borrow_mut();
+      if start.is_none(){
+        if t.elapsed().as_secs()>15{eprintln!("no local library");let _=slint::quit_event_loop();return}
+        if p.files.len()<4 || t.elapsed().as_secs_f32()<1.8{return}
+        let mut sample=p.files.iter().filter(|v|v.kind=="file").cycle().skip(1).take(160).cloned().collect::<Vec<_>>();
+        p.cfg.queue=sample.clone();p.render_queue(&w);
+        let view=if routes {
+            p.cfg.playlists=vec![("Моя хвиля".into(),sample.iter().take(38).cloned().collect())];
+            p.select(&w,sample[0].clone(),false,false);
+            sample[6]=sample[0].clone();
+            sample[6].kind="playlist".into();sample[6].title="Моя хвиля".into();
+            sample[6].artist="Плейлист".into();
+            View{page:3,tab:3,kind:"library".into(),name:"Бібліотека".into(),scroll:126.,snapshot:Some(sample),..Default::default()}
+        }else{View{page:4,tab:3,name:"Плавність · 160 треків".into(),snapshot:Some(sample),..Default::default()}};
+        p.change(&w,view,false,false);
+        w.set_queue_visible(true);w.set_side(false);w.set_motion(true);w.set_glass(true);w.set_dense(false);
+        if sound{w.set_volume(0.14);w.set_auto_mix(false);w.set_crossfade(false);w.set_repeat(false);w.set_meters(true);}
+        start=Some(Instant::now());return
+      }
+      let ms=start.unwrap().elapsed().as_millis() as i32;
+      ticks.push((phase.get(),t.elapsed().as_secs_f64()*1000.));
+      if let Some((tx,_,last))=&mut capture {
+          let (from,to)=if routes{(950,6420)}else{(9800,12900)};
+          let frame=(ms-from)*30/1000;
+          if ms>=from && ms<to && frame>*last {
+              if let Ok(buf)=w.window().take_snapshot() {
+                  assert_eq!((buf.width(),buf.height()),(1340,800));
+                  let _=tx.try_send((frame,buf.as_bytes().to_vec()));
+                  *last=frame;
+              }
+          }
+      }
+      if ms<1400{return}
+      if rapid {
+          let toggles=[5620,5770,5890,6860];
+          if swaps<toggles.len() && ms>=toggles[swaps] {
+              if swaps==0 {anchor=w.get_scroll_y();}
+              p.act(&w,"settings",0);swaps+=1;phase.set(3);
+          }
+          if swaps==4 && ms>=7400 {
+              assert!(!w.get_settings_open() && w.get_page()==4);
+              assert_eq!(anchor,w.get_scroll_y());
+              eprintln!("overlay retained {} rows at {}px",p.list.len(),anchor);
+              swaps=5;p.nav(&w,0);phase.set(0);
+          }
+          if observe && sample_no<10 && ms>=[5750,6080,6690,7050,7480,10690,10810,10980,11210,11790][sample_no] {
+            if let Ok(buf)=w.window().take_snapshot(){let _=image::save_buffer(bridge::home().join(format!("native-retarget{sample_no}.png")),buf.as_bytes(),buf.width(),buf.height(),image::ColorType::Rgba8);}
+            sample_no+=1;
+          }
+      }
+      if sound && change>signalled && w.get_playing() && p.deck.as_ref().is_some_and(|d|d.pos()>0.){
+        eprintln!("deck {} position advancing after {}ms",change,last_change.elapsed().as_millis());signalled=change;
+      }
+      if sound && !rapid && observe && sample_no<6 && ms>=[11960,12050,12160,12260,12375,12580][sample_no]{
+        if let Ok(buf)=w.window().take_snapshot(){let _=image::save_buffer(bridge::home().join(format!("native-sound{sample_no}.png")),buf.as_bytes(),buf.width(),buf.height(),image::ColorType::Rgba8);}
+        sample_no+=1;
+      }
+      if !sound && !rapid && observe && sample_no<4 && ms>=[2030,2930,7300,10755][sample_no]{
+         if let Ok(buf)=w.window().take_snapshot(){let _=image::save_buffer(bridge::home().join(format!("native-live{sample_no}.png")),buf.as_bytes(),buf.width(),buf.height(),image::ColorType::Rgba8);}
+         sample_no+=1;
+      }
+      if routes && ms<9400 {
+          assert!(!sound && !rapid && !w.get_playing());
+          let a=[1400,2800,3780,4760,5710,6620,7270,7940,8310,8720];
+          if swaps<a.len() && ms>=a[swaps] {
+              match swaps {
+                  0=>{
+                      anchor=w.get_scroll_y();
+                      assert!(anchor>100.);
+                      w.invoke_lift_grid(6,5,209.,265.,22.,-anchor,139.,false);
+                      w.set_target_x(494.);w.set_target_y(373.);w.set_start_size(187.);
+                      p.act(&w,"mylist",0);
+                      assert!(w.get_page()==5 && p.list.len()==38);
+                  }
+                  1=>{
+                      assert!(w.get_sequence()==1.);
+                      w.invoke_lift_grid(0,2,524.,78.,25.,0.,83.,true);
+                      w.set_target_x(292.);w.set_target_y(185.);w.set_start_size(54.);
+                      p.act(&w,"expand",0);
+                  }
+                  2=>{assert_eq!(w.get_page(),0);p.act(&w,"back",0);}
+                  3=>{
+                      assert!(w.get_page()==5 && p.list.len()==38 && w.get_fold()==1.);
+                      assert_eq!((w.get_target_x(),w.get_target_y(),w.get_start_size()),(494.,373.,187.));
+                      assert_eq!(w.get_fold_slot(),0);
+                      p.act(&w,"back",0);
+                  }
+                  4=>{
+                      assert!(w.get_page()==3 && p.list.len()==160 && w.get_fold()==1.);
+                      assert!((anchor-w.get_scroll_y()).abs()<0.1);
+                      assert_eq!(w.get_fold_slot(),6);
+                      eprintln!("library > playlist > player > playlist > library OK at {}px",anchor);
+                      p.act(&w,"settings",0);
+                  }
+                  5|6|7=>{assert_eq!(w.get_sheet(),if swaps==6{0.}else{1.});p.act(&w,"settings",0);}
+                  8=>{w.set_motion(false);p.act(&w,"settings",0);}
+                  _=>{assert_eq!(w.get_sheet(),1.);p.act(&w,"back",0);assert_eq!(anchor,w.get_scroll_y());}
+              }
+              phase.set(30+swaps as u32);swaps+=1;
+          }
+          if observe && sample_no<10 && ms>=[1570,2040,2550,2950,4140,4310,5285,5560,5900,6390][sample_no]{
+              if let Ok(buf)=w.window().take_snapshot(){let _=image::save_buffer(bridge::home().join(format!("native-route{sample_no}.png")),buf.as_bytes(),buf.width(),buf.height(),image::ColorType::Rgba8);}
+              sample_no+=1;
+          }
+      }else if routes && ms<9450 {
+          assert_eq!(w.get_sheet(),0.);assert_eq!(swaps,10);
+          phase.set(0);
+      }else if !routes && (ms<5400 || (!rapid && !sound && (6600..10600).contains(&ms))){
+        let grid=ms<5400;let n=(ms-if grid{1400}else{6600})/12;
+        phase.set(if grid{1}else{2});
+        if n!=last{
+          let delta=if last<0{1}else{(n-last).clamp(1,8)};last=n;
+          w.window().dispatch_event(WindowEvent::PointerScrolled{position:LogicalPosition::new(1000.,380.),delta_x:0.,delta_y:(if n%160<80{-19.}else{19.})*delta as f32});
+          if grid{max_y=max_y.max(w.get_scroll_y())}
+        }
+      }else if rapid && ms<14200{
+        let events=[0,162,327,498,721,1350,1500,1700];
+        let index=change as usize;
+        if index<events.len() && ms>=10600+events[index] {
+            let backwards=matches!(index,2|4|6);
+            phase.set(20);
+            let old=w.get_impulses();
+            let time=w.get_transfer();
+            let prior=if backwards{0}else{1};
+            let (position,velocity)=old.row_data(prior).map(|v|Player::sample_row(v,time)).unwrap_or_default();
+            if sound {
+                assert!(p.cfg.queue.iter().chain(p.past.iter()).all(|t|t.kind=="file"));
+                p.act(&w,if backwards{"prev"}else{"next"},0);
+            }else{
+                let item=if backwards{let prev=p.past.pop().unwrap();let old=p.current();p.cfg.queue.insert(0,old);prev}else{p.cfg.queue.remove(0)};
+                p.shift_queue(&w,0,backwards);p.changed(&w);p.select(&w,item,false,!backwards);
+            }
+            let next=1-prior;
+            let (x,v)=Player::sample_row(w.get_impulses().row_data(next).unwrap(),0.);
+            assert!((x+next as f32-position-prior as f32).abs()<0.01);
+            assert!((velocity-v).abs()<0.01);
+            change+=1;
+        }
+        if ms>12950 && swaps==5 {
+            phase.set(0);
+            assert_eq!(change,8);
+            p.act(&w,"back",0);
+            assert!(p.closing.is_some() && w.get_landing_in_dock());
+            swaps=6;
+        }
+        if observe && swaps==6 && sample_no==10 && ms>=13250 {
+            if let Ok(buf)=w.window().take_snapshot(){let _=image::save_buffer(bridge::home().join("native-returning.png"),buf.as_bytes(),buf.width(),buf.height(),image::ColorType::Rgba8);}
+            sample_no+=1;
+        }
+        if ms>13850 && swaps==6 {
+            assert!(p.closing.is_none() && w.get_page()==4 && p.list.len()==160 && !w.get_landing_in_dock());
+            assert!((anchor-w.get_scroll_y()).abs()<0.1);
+            eprintln!("player returned to {} rows at {}px",p.list.len(),w.get_scroll_y());
+            swaps=7;
+        }
+      }else if !routes && !rapid && (ms<6600 || (sound && ms<10600)){
+        if phase.get()==1{eprintln!("grid extent {}",max_y);phase.set(0);last=-1;p.nav(&w,0);}
+      }else if !routes && !rapid && ms<(if sound{21000}else{16600}){
+        let offset=ms-10600;let interval=if sound{1300}else{750};let idx=offset/interval;
+        if idx>=change{
+            change+=1;phase.set(10+idx as u32);
+            if sound {
+                assert_eq!(p.cfg.queue[0].kind,"file");
+                last_change=Instant::now();p.act(&w,"next",0);
+            }else{
+            let t=p.cfg.queue.remove(0);p.shift_queue(&w,0,false);
+            p.changed(&w);p.select(&w,t,false,true);}
+        }
+        if offset%interval>=650{phase.set(0)}
+      }else{
+        if sound{p.stop(&w);}
+        if let Some((tx,worker,_))=capture.take(){drop(tx);worker.join().unwrap();}
+        let mut data=String::from("phase,time_ms,draw_ms,scroll_px,transfer,sheet,sequence,fold\n");
+        for (i,t,d,y,u,h,s,f) in log.borrow().iter(){data+=&format!("{i},{t:.4},{d:.4},{y:.3},{u:.5},{h:.5},{s:.5},{f:.5}\n");}
+        let mut times=String::from("phase,time_ms\n");
+        for (i,x) in &ticks{times+=&format!("{i},{x:.4}\n");}
+        let path=std::path::PathBuf::from(std::env::var_os("NS_PROFILE").unwrap());
+        fs::write(path.with_extension("ticks.csv"),times).unwrap();
+        fs::write(std::env::var_os("NS_PROFILE").unwrap(),data).unwrap();
+        let _=slint::quit_event_loop();
+      }
+    });timer
+}
+
+#[cfg(feature="lab")]
+fn online_check(w:&App,state:Rc<RefCell<Player>>)->slint::Timer{
+    let timer=slint::Timer::default();
+    let a=w.as_weak();let start=Instant::now();let mut stage=0;let mut since=start;
+    w.window().set_size(LogicalSize::new(1340.,800.));
+    timer.start(slint::TimerMode::Repeated,Duration::from_millis(100),move||{
+        let Some(w)=a.upgrade() else{return};
+        let mut p=state.borrow_mut();
+        if start.elapsed().as_secs()>36 {eprintln!("timeout {stage}");let _=slint::quit_event_loop();return}
+        if since.elapsed().as_millis()<900{return}
+        let snap=|name:&str|{if let Ok(buf)=w.window().take_snapshot(){
+            let _=image::save_buffer(bridge::home().join(format!("ytm-{name}.png")),buf.as_bytes(),buf.width(),buf.height(),image::ColorType::Rgba8);
+        }};
+        assert!(!w.get_local_enabled() && p.files.is_empty() && p.index.is_empty());
+        assert!(!w.get_playing() && !w.get_buffering());
+        match stage {
+            0 if !w.get_busy() && w.get_account_ready() && (!w.get_logged_in() || !w.get_rating_busy())=>{
+                let local=Item{kind:"file".into(),id:"test-file".into(),..Default::default()};
+                let song=Item{kind:"song".into(),id:"example0123".into(),..Default::default()};
+                let mut old:Pref=serde_json::from_value(json!({"current":local,"queue":[local,song],"saved":[local,song]})).unwrap();
+                assert!(!old.local_enabled);old.hide_files();
+                assert!(old.current.is_none() && old.queue.len()==1 && old.visible(&old.saved).len()==1 && old.saved.len()==2);
+                old.local_enabled=true;assert_eq!(old.visible(&old.saved).len(),2);
+                assert!(p.path(&local).is_none());
+                p.message(&w,json!({"op":"file","seq":1,"rows":[local]}));
+                assert!(p.files.is_empty());
+                assert!(p.list.iter().chain(p.cfg.queue.iter()).all(|t|t.kind!="file"));
+                eprintln!("migration ok, home {} queue {} auth {}",p.list.len(),p.cfg.queue.len(),w.get_logged_in());
+                snap("home");p.nav(&w,3);
+            }
+            1 if !w.get_busy()=>{
+                eprintln!("library {}",p.list.len());snap("library");
+                p.studio_cmd(&w,"studio",0,0.);p.studio_cmd(&w,"dj",0,0.);
+            }
+            2 if !w.get_analyzing()=>{
+                eprintln!("DJ rows {}",w.get_dj_rows().row_count());snap("dj");
+                p.act(&w,"settings",0);
+            }
+            3=>{
+                snap("settings");p.act(&w,"file",0);assert!(w.get_settings_open());
+                if w.get_logged_in(){w.set_account_pane(true);}
+                else {eprintln!("guest check complete");let _=slint::quit_event_loop();}
+            }
+            4=>{
+                snap("account");w.set_account_pane(false);p.act(&w,"verify-account",0);
+            }
+            5 if !w.get_rating_busy()=>{
+                assert!(w.get_logged_in() && !w.get_reconnect());
+                p.act(&w,"back",0);p.act(&w,"likes",0);
+            }
+            6 if !w.get_busy()=>{
+                assert!(!p.list.is_empty() && w.get_logged_in() && !w.get_reconnect());
+                eprintln!("liked songs {}",p.list.len());snap("liked");
+                p.act(&w,"actions",0);assert!(w.get_menu_cloud() && w.get_menu_liked());
+            }
+            7=>{
+                snap("like-menu");
+                w.set_picking(-1);
+                p.test_ratings(&w);
+                eprintln!("online check complete");let _=slint::quit_event_loop();
+            }
+            _=>return,
+        }
+        stage+=1;since=Instant::now();
+    });timer
+}

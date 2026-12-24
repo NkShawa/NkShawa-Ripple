@@ -1,0 +1,129 @@
+use serde_json::{json, Value};
+use std::{
+    io::{BufRead, BufReader, Write},
+    os::windows::process::CommandExt,
+    path::PathBuf,
+    process::{Child, Command, Stdio},
+    sync::mpsc::{channel, Sender},
+    thread,
+};
+pub fn home() -> PathBuf {
+    std::env::current_exe()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_owned()
+}
+pub fn base() -> PathBuf {
+    PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap()).join("NkShawa/Native8")
+}
+pub struct Bridge {
+    child: Child,
+    tx: Sender<Value>,
+}
+impl Drop for Bridge {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+impl Bridge {
+    pub fn start(out: Sender<Value>) -> std::io::Result<Self> {
+        let root = home();
+        let (exe, script) = if root.join("bridge.py").is_file() {
+            ("runtime/python.exe", "bridge.py")
+        } else if cfg!(feature = "lab") {
+            ("runtime80/python.exe", "nk80/bridge.py")
+        } else {
+            ("runtime/python.exe", "bridge.py")
+        };
+        let mut child = Command::new(root.join(exe))
+            .creation_flags(0x08000000)
+            .args(["-I", "-B", "-X", "utf8"])
+            .arg(root.join(script))
+            .current_dir(&root)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let mut input = child.stdin.take().unwrap();
+        let (tx, rx) = channel::<Value>();
+        let stdout = child.stdout.take().unwrap();
+        thread::spawn(move || {
+            for v in rx {
+                if writeln!(&mut input, "{}", v).is_err() {
+                    break;
+                }
+            }
+        });
+        thread::spawn(move || {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                if let Ok(v) = serde_json::from_str(&line) {
+                    if out.send(v).is_err() {
+                        return;
+                    }
+                }
+            }
+            let _ = out.send(json!({"op":"exit"}));
+        });
+        Ok(Self { child, tx })
+    }
+    pub fn send(&self, v: Value) {
+        let _ = self.tx.send(v);
+    }
+}
+// The dialog is owned by a worker so disk and shell extensions never block Slint.
+#[repr(C)]
+struct OpenFile {
+    size: u32,
+    owner: usize,
+    instance: usize,
+    filter: *const u16,
+    custom: *mut u16,
+    custom_size: u32,
+    index: u32,
+    file: *mut u16,
+    capacity: u32,
+    title: *mut u16,
+    title_size: u32,
+    start: *const u16,
+    caption: *const u16,
+    flags: u32,
+    offset: u16,
+    ext: u16,
+    default_ext: *const u16,
+    data: isize,
+    hook: usize,
+    template: *const u16,
+    reserved: usize,
+    dw: u32,
+    ex: u32,
+}
+#[link(name = "comdlg32")]
+extern "system" {
+    fn GetOpenFileNameW(ofn: *mut OpenFile) -> i32;
+}
+pub fn choose(id: String, tx: Sender<Value>) {
+    thread::spawn(move || {
+        let filter: Vec<_> = "Аудіофайли\0*.m4a;*.aac;*.wav;*.ogg;*.flac;*.mp3\0\0"
+            .encode_utf16()
+            .collect();
+        let title: Vec<_> = "NkShawa · Пов’язати пісню з файлом\0"
+            .encode_utf16()
+            .collect();
+        let mut buf = vec![0u16; 32768];
+        let mut f: OpenFile = unsafe { std::mem::zeroed() };
+        f.size = std::mem::size_of::<OpenFile>() as u32;
+        f.filter = filter.as_ptr();
+        f.caption = title.as_ptr();
+        f.file = buf.as_mut_ptr();
+        f.capacity = buf.len() as u32;
+        f.flags = 0x80000 | 0x1000 | 0x800 | 0x8 | 0x4 | 0x02000000;
+        let path = if unsafe { GetOpenFileNameW(&mut f) } != 0 {
+            String::from_utf16_lossy(&buf[..buf.iter().position(|c| *c == 0).unwrap_or(0)])
+        } else {
+            String::new()
+        };
+        let _ = tx.send(json!({"op":"choose","path":path,"id":id}));
+    });
+}

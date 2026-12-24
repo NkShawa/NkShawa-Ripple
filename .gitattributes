@@ -1,0 +1,7 @@
+* text=auto eol=lf
+*.ico binary
+*.png binary
+*.svg text
+*.rs text
+*.slint text
+*.py text
