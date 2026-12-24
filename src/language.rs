@@ -67,6 +67,9 @@ impl Translator {
 fn attach<'a>(words: Words<'a>, code: &str) {
     let catalog = RefCell::new(Translator::default());
     words.on_lookup(move |lang, key| catalog.borrow_mut().lookup(lang.as_str(), key.as_str()));
+    words.on_station_description(|lang, value| {
+        broadcast::description(value.as_str(), lang.as_str()).into()
+    });
     words.set_code(language(code).code.into());
 }
 

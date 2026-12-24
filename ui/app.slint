@@ -1,8 +1,9 @@
-export struct RadioStation { id:string, name:string, country:string, description:string, playable:bool }
+export struct RadioStation { id:string, name:string, country:string, description:string, site:string, playable:bool }
 export struct LanguageOption { code:string, native-name:string, english:string, flag:image }
 export global Words {
     in-out property <string> code:"en";
     pure callback lookup(string,string)->string;
+    pure callback station-description(string,string)->string;
     pure public function t(key:string)->string {return lookup(code,key);}
 }
 export struct RowMotion { offset:float, velocity:float, pace:float }
@@ -1660,7 +1661,7 @@ export component App inherits Window {
                 Image{source:@image-url("../assets/broadcast.svg");colorize:#22162f;width:30px;height:30px;}
             }
             Label{x:91px;y:21px;height:33px;width:parent.width - 195px;font-size:26px;font-weight:720;text:Words.t("Live radio");}
-            Hint{x:91px;y:53px;height:22px;font-size:13px;text:"Radio Browser  ·  " + Words.t("News and talk");}
+            Hint{x:91px;y:53px;height:22px;font-size:13px;text:"Radio Browser";}
             Btn{x:parent.width - 75px;y:24px;plain:true;hint:Words.t("Close");glyph:@image-url("../assets/cross.svg");hit=>{root.dismiss-radio();}}
             Glass{x:28px;y:94px;width:parent.width - 56px;height:54px;
                 Image{x:19px;width:20px;height:20px;source:@image-url("../assets/search.svg");colorize:Skin.ink;}
@@ -1690,8 +1691,14 @@ export component App inherits Window {
                         Label{color:#292139;horizontal-alignment:center;font-size:14px;font-weight:770;text:row.country!="" ? row.country : "FM";}
                     }
                     Label{x:69px;y:10px;width:parent.width - 260px;height:24px;font-size:17px;font-weight:670;text:row.name;}
-                    Hint{x:69px;y:34px;width:parent.width - 260px;height:22px;font-size:13px;text:row.description;}
-                    if !row.playable:Hint{x:parent.width - 177px;width:159px;text:Words.t("Station details only");horizontal-alignment:right;font-size:13px;wrap:word-wrap;}
+                    Hint{x:69px;y:34px;width:parent.width - 260px;height:22px;font-size:13px;text:Words.station-description(Words.code,row.description);}
+                    if !row.playable && row.site!="":Btn{
+                        x:parent.width - 187px;width:175px;height:43px;size:16px;
+                        glyph:@image-url("../assets/arrow.svg");caption:row.site;
+                        hint:Words.t("Station information") + " · " + row.site;
+                        hit=>{root.act("station-site",i);}
+                    }
+                    if !row.playable && row.site=="":Hint{x:parent.width - 177px;width:159px;text:Words.t("Station details only");horizontal-alignment:right;font-size:13px;wrap:word-wrap;}
                     tune-hit:=Click{enabled:row.playable;clicked=>{root.act("tune",i);}}
                     if row.playable:Btn{x:parent.width - 182px;width:170px;height:43px;size:17px;active:parent.selected;
                         glyph:parent.selected ? @image-url("../assets/stop.svg") : @image-url("../assets/play.svg");

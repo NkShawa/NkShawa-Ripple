@@ -17,7 +17,7 @@ Download the **windows-x64.zip** file from [Releases](https://github.com/NkShawa
 
 - **Choose your language.** English is selected initially. Search by language name or code. The [85 options](docs/LANGUAGES.md) include Belarusian and both scripts of Crimean Tatar. Some translations are machine-assisted.
 - **Connect your library** in the Google sign-in window or select **Continue as guest**. The quick tour explains search, likes, the queue and Studio. Use the ring in the top right to change language or replay the tour.
-- **Find a station.** Press **Ctrl + K**, enter a name such as **BBC Radio 4**, then press Enter. For names without a radio keyword, click **Radio** next to the search box. The [Radio Browser](https://api.radio-browser.info/) directory lists stations across genres. Select **Listen live** for supported news and talk stations. Other entries show station information only.
+- **Find a station.** Press **Ctrl + K**, enter a name such as **BBC Radio 4**, then press Enter. For names without a radio keyword, click **Radio** next to the search box. The [Radio Browser](https://api.radio-browser.info/) directory lists stations across genres. Select **Listen live** for supported news and talk stations. Other entries show station information. For Radio Bayraktar, select **radiobayraktar.ua ↗** to open the official homepage.
 
 NkShawa is an independent client using the unofficial `ytmusicapi` library. Google sign-in opens a browser. Station searches go to Radio Browser separately from the music catalog. Starting a broadcast connects to the station's server, which may use HTTP. Station listings and live availability depend on third parties.
 
@@ -37,7 +37,7 @@ NkShawa is an independent client using the unofficial `ytmusicapi` library. Goog
 
 ### Радіо
 
-Введи **Громадське радіо** в загальний пошук і натисни Enter. Для довільної назви натисни **Радіо** поруч із пошуком. Без запиту відкриється добірка новинних станцій. Кнопка прослуховування доступна для підтримуваних розмовних та новинних ефірів. Для музичних станцій доступна інформація з каталогу.
+Введи **Громадське радіо** в загальний пошук і натисни Enter. Для довільної назви натисни **Радіо** поруч із пошуком. Без запиту відкриється добірка новинних станцій. Кнопка прослуховування доступна для підтримуваних розмовних та новинних ефірів. Для музичних станцій доступна інформація з каталогу. Кнопка **radiobayraktar.ua ↗** відкриває офіційний сайт Радіо Байрактар у браузері.
 
 ![Пошук станцій з країною, мовою, форматом і кнопками прослуховування](docs/radio.png)
 

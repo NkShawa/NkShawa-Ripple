@@ -1047,6 +1047,7 @@ impl Player {
                 w.set_station_scroll(w.get_station_scroll().wrapping_add(1));
                 self.search_stations(w)
             }
+            "station-site" => broadcast::open_station_site(w, i),
             "tune" => self.tune_station(w,i),
             "stop-radio" => self.broadcast.stop(w),
             "search" if broadcast::station_query(w.get_query().as_str()) => {
@@ -2398,7 +2399,7 @@ fn welcome_check(w:&App)->slint::Timer{
             4=>{w.set_welcome(-1);w.invoke_select_language("en".into());}
             5=>w.invoke_act("settings".into(),0),
             6=>{w.invoke_act("back".into(),0);w.invoke_select_language("de".into());w.window().set_size(LogicalSize::new(965.,660.));w.set_welcome(0);}
-            7=>{w.set_welcome(-1);w.invoke_select_language("en".into());w.set_station_query("Public Radio".into());w.invoke_act("stations".into(),0);}
+            7=>{w.set_welcome(-1);w.invoke_select_language("en".into());w.set_station_query(std::env::var("NS_STATION_CHECK").unwrap_or_else(|_| "Public Radio".to_string()).into());w.invoke_act("stations".into(),0);}
             8=>{assert!(w.get_radio_open());w.invoke_select_language("uk".into());}
             _=>{eprintln!("Setup check passed");let _=slint::quit_event_loop();}
         }

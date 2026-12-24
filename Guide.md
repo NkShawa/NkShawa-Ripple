@@ -4,7 +4,7 @@
 
 Extract the whole folder and launch **NkShawa-Ripple.exe**. Close the previous version before updating. Select a language, then sign in with Google or choose **Continue as guest**. Use the ring in the top-right corner to change language or replay the tour.
 
-Press **Ctrl + K** and enter a song, artist or station name. For radio, click **Radio** next to the search field to search the station directory. **Listen live** starts a supported news or talk station. Stop the broadcast with the square button. Music stations have directory information only. Radio Browser receives station queries, and the selected provider receives a connection when you listen.
+Press **Ctrl + K** and enter a song, artist or station name. For radio, click **Radio** next to the search field to search the station directory. **Listen live** starts a supported news or talk station. Stop the broadcast with the square button. Music stations have directory information. The **radiobayraktar.ua ↗** button opens the official homepage in your default browser. It does not start playback automatically. Radio Browser receives station queries, and the selected provider receives a connection when you listen.
 
 ## З чого почати
 
@@ -19,7 +19,7 @@ Press **Ctrl + K** and enter a song, artist or station name. For radio, click **
 ## Радіостанції
 
 1. Натисни **Ctrl + K** і введи **Громадське радіо** або **BBC Radio 4**. Натисни Enter. Для назв без слів «радіо», «radio» чи «FM» натисни **Радіо** поруч із полем пошуку.
-2. Біля доступної розмовної чи новинної станції натисни кнопку прослуховування. Для інших станцій є лише відомості з каталогу. Вибір залежить від міток, які вказали учасники каталогу. Вони можуть помилятися.
+2. Біля доступної розмовної чи новинної станції натисни кнопку прослуховування. Для інших станцій доступні дані каталогу. У рядку **Радіо Байрактар** натисни **radiobayraktar.ua ↗**, щоб перейти на сайт станції у браузері. Ефір запускається окремо на сайті. Вибір залежить від міток, які вказали учасники каталогу. Вони можуть помилятися.
 3. Зміни гучність на панелі ефіру. Кнопка з квадратом зупиняє ефір. Якщо станція недоступна, спробуй іншу.
 
 Запити радіопошуку надсилаються до [Radio Browser](https://api.radio-browser.info/). Для цього вхід у Google не потрібен. Під час прослуховування Windows підключається до сервера станції. Для деяких ефірів використовується незашифроване з’єднання HTTP.

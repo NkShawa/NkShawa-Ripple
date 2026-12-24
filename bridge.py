@@ -1006,13 +1006,16 @@ def parse_stations(data):
         playable = bool(uri and SPEECH.intersection(tags) and not MUSIC_TAG.search(name + ' ' + ' '.join(tags)))
         codec = label(s.get('codec'), 10)
         bitrate = s.get('bitrate')
-        details = [label(s.get('country'), 35), label(s.get('language'), 26), ', '.join(tags[:2])]
+        # Directory tags are user-supplied. Never present them as a station description.
+        spoken = label(s.get('language'), 26)
+        details = [label(s.get('country'), 35), spoken[:1].upper() + spoken[1:]]
         if codec and codec != 'UNKNOWN':
             details.append(codec)
         if isinstance(bitrate, int) and 0 < bitrate <= 4096:
             details.append(f'{bitrate} kbps')
         row = dict(id=key, name=name, description='  ·  '.join(v for v in details if v),
-                   country=label(s.get('countrycode'), 2).upper(), playable=playable)
+                   country=label(s.get('countrycode'), 2).upper(), playable=playable,
+                   homepage=label(s.get('homepage'), 180))
         dedup = (name.casefold(), row['country'])
         if dedup in rows:
             old = rows[dedup]

@@ -93,6 +93,57 @@ pub(super) fn station_query(q: &str) -> bool {
         })
 }
 
+// Only open reviewed public landing pages. A directory entry must never be able to
+// supply an executable, arbitrary URL, playlist or autoplay parameters to Windows.
+fn station_site(homepage: &str) -> &'static str {
+    match homepage.trim_end_matches('/') {
+        "https://www.radiobayraktar.ua" | "https://radiobayraktar.ua" => "radiobayraktar.ua",
+        _ => "",
+    }
+}
+
+pub(super) fn open_station_site(w: &App, index: usize) {
+    let Some(row) = w.get_stations().row_data(index) else {
+        return;
+    };
+    if row.site.is_empty() || w.get_stations_busy() {
+        return;
+    }
+    let url = format!("https://www.{}/", row.site);
+    if station_site(&url).is_empty() {
+        return;
+    }
+    if std::process::Command::new("explorer.exe")
+        .arg(url)
+        .spawn()
+        .is_err()
+    {
+        w.set_radio_error("Station unavailable. Try another station.".into());
+    }
+}
+
+pub(super) fn description(value: &str, locale: &str) -> String {
+    if locale != "uk" {
+        return value.to_owned();
+    }
+    value
+        .split("  ·  ")
+        .map(|field| match field {
+            "Ukraine" => "Україна",
+            "Ukrainian" => "українська",
+            "English" => "англійська",
+            "Polish" => "польська",
+            "German" => "німецька",
+            "French" => "французька",
+            "Belarusian" => "білоруська",
+            "Crimean Tatar" => "кримськотатарська",
+            other => other,
+        })
+        .collect::<Vec<_>>()
+        .join("  ·  ")
+        .replace(" kbps", " кбіт/с")
+}
+
 impl Player {
     pub(super) fn search_stations(&mut self, w: &App) {
         if w.get_mini() {
@@ -163,6 +214,7 @@ impl Player {
                     id: strval(r, "id").into(),
                     name: strval(r, "name").into(),
                     description: strval(r, "description").into(),
+                    site: station_site(strval(r, "homepage")).into(),
                     country: strval(r, "country").into(),
                     playable: r["playable"] == true,
                 })
@@ -267,6 +319,28 @@ fn play_live(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn station_landing_pages() {
+        assert_eq!(
+            station_site("https://www.radiobayraktar.ua/"),
+            "radiobayraktar.ua"
+        );
+        for page in [
+            "https://www.radiobayraktar.ua.example/",
+            "file:///demo",
+            "https://www.radiobayraktar.ua/list.m3u",
+            "https://www.radiobayraktar.ua/?play=1",
+            "https://www.radiobayraktar.ua@bad.example",
+            "",
+        ] {
+            assert!(station_site(page).is_empty());
+        }
+        assert_eq!(
+            description("Ukraine  ·  Ukrainian  ·  MP3  ·  320 kbps", "uk"),
+            "Україна  ·  українська  ·  MP3  ·  320 кбіт/с"
+        );
+    }
+
     #[test]
     fn route_station_names() {
         for name in [

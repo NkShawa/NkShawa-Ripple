@@ -40,6 +40,15 @@ class DirectoryTest(unittest.TestCase):
         self.assertEqual(links[rows[0]["id"]], "https://station.example/talk")
         self.assertTrue(all("url" not in r for r in rows))
 
+    def test_directory_tags_are_never_displayed(self):
+        station = row("Радіо Байрактар", 8, "propaganda,various") | {
+            "language": "ukrainian", "bitrate": 320, "homepage": "https://www.radiobayraktar.ua/"}
+        rows, links = self.g["parse_stations"]([station])
+        self.assertEqual(rows[0]["description"], "Ukraine  ·  Ukrainian  ·  MP3  ·  320 kbps")
+        self.assertEqual(rows[0]["homepage"], station["homepage"])
+        self.assertNotIn("tags", rows[0])
+        self.assertFalse(links)
+
     def test_private_addresses_and_schemes(self):
         for uri in ["file:///C:/test", "https://127.0.0.1/", "http://localhost/",
                     "https://10.1.2.3/", "http://[::1]/", "https://name@host.example/",
