@@ -991,6 +991,151 @@ def broadcast_url(raw, resolve=False):
         return ''
 
 
+# The renderer only receives opaque cache keys. Artwork uses its own small worker
+# pool, never the signed-in catalog session, media URLs or browser credentials.
+logo_pool = ThreadPoolExecutor(3, thread_name_prefix="station-icon")
+logo_lock = threading.Lock()
+logo_sources = {}
+logo_retry = {}
+LOGO_MAX = 1024 * 1024
+LOGO_AGE = 7 * 86400
+
+
+def logo_url(raw):
+    """Only direct public image paths on HTTPS, with no credentials or custom ports."""
+    if not isinstance(raw, str):
+        return ''
+    raw = raw.strip()
+    if raw.startswith('//'):
+        raw = 'https:' + raw
+    if raw.startswith('http://'):
+        raw = 'https://' + raw[7:]
+    if not raw.startswith('https://') or not broadcast_url(raw):
+        return ''
+    p = urlsplit(raw)
+    if p.port not in (None, 443) or not p.path.isascii() or not p.query.isascii():
+        return ''
+    if not re.search(r'\.(?:ico|jpe?g|webp|png|svg)$', p.path, re.I):
+        return ''
+    return p._replace(fragment='').geturl()
+
+
+def register_logo(raw):
+    url = logo_url(raw)
+    if not url:
+        return ''
+    key = key_for('radio-icon:' + url)
+    with logo_lock:
+        if key not in logo_sources and len(logo_sources) >= 2048:
+            first = next(iter(logo_sources))
+            del logo_sources[first]
+            logo_retry.pop(first, None)
+        logo_sources[key] = url
+    return key
+
+
+def logo_data_ok(data):
+    if not data or len(data) > LOGO_MAX:
+        return False
+    if data.startswith((b'\x00\x00\x01\x00', b'\x89PNG\r\n\x1a\n', b'\xff\xd8\xff')):
+        return True
+    if data[:4] == b'RIFF' and data[8:12] == b'WEBP':
+        return True
+    if len(data) <= 128 * 1024:
+        return b'<svg' in data[:1024].lower() and b'<!entity' not in data.lower()
+    return False
+
+
+def fetch_logo(url):
+    import ipaddress
+    import urllib3
+    url = logo_url(url)
+    if not url:
+        return None
+    p = urlsplit(url)
+    host = p.hostname
+    addresses = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+    ips = [ipaddress.ip_address(addr[4][0]) for addr in addresses]
+    if not ips or any(not ip.is_global or ip.is_multicast for ip in ips):
+        return None
+    # Pin the checked IP for the connection while verifying TLS against the original host.
+    ip = min(ips, key=lambda item: item.version)
+    path = p.path + ('?' + p.query if p.query else '')
+    with urllib3.HTTPSConnectionPool(str(ip), 443, assert_hostname=host, server_hostname=host,
+                                     cert_reqs='CERT_REQUIRED', ca_certs=requests.certs.where()) as pool:
+        resp = pool.urlopen('GET', path, redirect=False, retries=False, preload_content=False,
+                            timeout=urllib3.Timeout(connect=2.5, read=4),
+                            headers={'Host': host, 'User-Agent': STATION_AGENT,
+                                     'Accept': 'image/png,image/x-icon,image/jpeg,image/webp,image/svg+xml',
+                                     'Accept-Encoding': 'identity'})
+        try:
+            mime = resp.headers.get('Content-Type', '').split(';')[0].strip().lower()
+            if resp.status != 200 or mime not in (
+                'image/png', 'image/jpeg', 'image/x-icon', 'image/vnd.microsoft.icon',
+                'image/ico', 'image/webp', 'image/svg+xml', 'application/octet-stream'
+            ) or int(resp.headers.get('Content-Length', 0)) > LOGO_MAX:
+                return None
+            data = resp.read(LOGO_MAX + 1, decode_content=False)
+            return data if logo_data_ok(data) else None
+        finally:
+            resp.close()
+
+
+# Same-host touch icons advertised by the station when the directory has only a tiny ICO.
+# Keep the directory URL as a fallback if the larger image disappears.
+TOUCH_ICONS = {
+    "https://www.radiobayraktar.ua/favicon.ico":
+        "https://www.radiobayraktar.ua/static/img/apple-touch-icon.jpg",
+}
+
+
+def preferred_logo(url):
+    alternate = TOUCH_ICONS.get(url)
+    if alternate:
+        try:
+            data = fetch_logo(alternate)
+            if data:
+                return data
+        except Exception:
+            pass
+    return fetch_logo(url)
+
+
+def station_logo(key):
+    if not isinstance(key, str) or not re.fullmatch('[0-9a-f]{36}', key):
+        return
+    ok = False
+    try:
+        with logo_lock:
+            url = logo_sources.get(key)
+            blocked = logo_retry.get(key, 0) > time.monotonic()
+        if not url:
+            return
+        path = COV / key
+        ok = path.is_file() and 0 < path.stat().st_size <= LOGO_MAX
+        if blocked or (ok and time.time() - path.stat().st_mtime < LOGO_AGE):
+            return
+        with logo_lock:
+            logo_retry[key] = time.monotonic() + 300
+        data = preferred_logo(url)
+        if not data:
+            return
+        tmp = path.with_suffix(f'.{threading.get_ident()}.tmp')
+        try:
+            tmp.write_bytes(data)
+            tmp.replace(path)
+            ok = True
+        finally:
+            tmp.unlink(missing_ok=True)
+        with logo_lock:
+            logo_retry.pop(key, None)
+    except Exception:
+        # An unavailable icon never cancels a directory response or interrupts playback.
+        pass
+    finally:
+        emit(op='station_logo', id=key, ok=ok)
+
+
 def parse_stations(data):
     rows, urls = {}, {}
     def label(s, size):
@@ -1019,9 +1164,17 @@ def parse_stations(data):
         row = dict(id=key, name=name, description='  ·  '.join(v for v in details if v),
                    country=label(s.get('countrycode'), 2).upper(), playable=playable,
                    homepage=label(s.get('homepage'), 180))
+        icon = register_logo(s.get('favicon'))
+        if icon:
+            row['logo'] = icon
         dedup = (name.casefold(), row['country'])
         if dedup in rows:
             old = rows[dedup]
+            # Duplicate listings can have different metadata for the same station.
+            if icon:
+                old.setdefault('logo', icon)
+            elif 'logo' in old:
+                row['logo'] = old['logo']
             if not playable or (old['playable'] and not uri.startswith('https://')):
                 continue
             urls.pop(old['id'], None)
@@ -1076,7 +1229,8 @@ def station_matches(req):
                               r'\s+(?:радіо|радио|radio|fm)$', '', q, flags=re.I).strip()
                 if len(term) > 1 and term != q:
                     data, _ = search_stations(term)
-            rows = [{f: item.get(f, '') for f in ('name', 'country', 'description')} for item in data[:65]]
+            rows = [{f: item[f] for f in ('name', 'country', 'description', 'logo') if f in item}
+                    for item in data[:65]]
             def rank(item):
                 name = item['name'].casefold()
                 return (name != key, not name.startswith(key), not name.endswith(' ' + key))
@@ -1204,7 +1358,9 @@ if __name__ == '__main__':
     for line in sys.stdin:
         try:
             req = json.loads(line)
-            if req['op'] == 'station_matches':
+            if req['op'] == 'station_logo':
+                logo_pool.submit(station_logo, req.get('id'))
+            elif req['op'] == 'station_matches':
                 with station_lock:
                     match_query = req['seq']
                 station_pool.submit(station_matches, req)

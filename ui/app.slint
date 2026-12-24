@@ -1,4 +1,5 @@
-export struct RadioStation { id:string, name:string, country:string, description:string, site:string, playable:bool }
+export struct RadioStation { id:string, name:string, country:string, description:string, site:string, playable:bool, logo-key:string, logo:image }
+export global StationImages { callback request(string); }
 export struct LanguageOption { code:string, native-name:string, english:string, flag:image }
 export global Words {
     in-out property <string> code:"en";
@@ -256,7 +257,35 @@ component Option inherits Rectangle {
         t:=Click{clicked=>{root.hit();}}
     }
 }
+component StationBadge inherits Rectangle {
+    in property <RadioStation> entry;
+    in property <bool> in-view:true;
+    in property <bool> country-fallback:false;
+    private property <string> requested:in-view && entry.logo.width==0 ? entry.logo-key : "";
+    init => {if (requested!="") {StationImages.request(requested);}}
+    changed requested => {if (requested!="") {StationImages.request(requested);}}
+    private property <float> reveal:entry.logo.width>0 ? 1 : 0;
+    animate reveal {duration:Skin.fast;easing:ease-out;}
+    border-radius:self.width*0.31;clip:true;
+    background:@linear-gradient(130deg,#ffd8ad,#d6b8ff 77%,#a6e8ef);
+    if reveal<1:Rectangle{
+        opacity:1 - root.reveal;
+        if root.country-fallback:Label{
+            color:#292139;horizontal-alignment:center;font-size:14px;font-weight:770;
+            text:root.entry.country!="" ? root.entry.country : "FM";
+        }
+        if !root.country-fallback:Image{width:parent.width*0.54;height:self.width;source:@image-url("../assets/broadcast.svg");colorize:#281d37;}
+    }
+    if entry.logo.width>0:Rectangle{
+        opacity:root.reveal; background:@linear-gradient(145deg,#f9f5ff,#ddd5ec);
+        Image{width:parent.width;height:parent.height;source:root.entry.logo;image-fit:contain;
+            transform-scale:0.87 + 0.13*root.reveal;}
+    }
+    Rectangle{border-radius:root.border-radius;border-width:1px;border-color:#ffffff38;}
+}
+
 component StationMatch inherits Rectangle {
+    in property <bool> in-view:true;
     in property <RadioStation> entry;
     callback open-directory();
     border-radius:22px; border-width:1px; border-color:Skin.line;
@@ -264,10 +293,7 @@ component StationMatch inherits Rectangle {
     animate background {duration:Skin.fast;}
     transform-scale: tap.pressed ? 0.98 : 1;
     animate transform-scale {duration:Skin.fast;}
-    Rectangle{x:12px;width:46px;height:46px;border-radius:16px;
-        background:@linear-gradient(130deg,#ffd8ad,#d6b8ff 77%,#a6e8ef);
-        Image{width:25px;height:25px;source:@image-url("../assets/broadcast.svg");colorize:#281d37;}
-    }
+    StationBadge{x:12px;width:46px;height:46px;entry:root.entry;in-view:root.in-view;}
     Label{x:71px;y:13px;height:23px;width:parent.width - 110px;font-size:16px;font-weight:690;text:root.entry.name;}
     Hint{x:71px;y:38px;height:20px;width:parent.width - 110px;font-size:13px;
         text:Words.station-description(Words.code,root.entry.description);}
@@ -776,7 +802,7 @@ export component App inherits Window {
         }
         TouchArea{}
     }
-    if root.page==0 || root.mini: Rectangle {
+    if (root.page==0 || root.mini) && (!root.mini || root.live-station.id==""): Rectangle {
         // The flying thumbnail owns the artwork until it reaches the player.
         // Skip the high-resolution cover, text and blur passes while occluded.
         visible:root.mini || root.landed>0;
@@ -1123,6 +1149,7 @@ export component App inherits Window {
                 content-height:max(self.height,root.station-hits.length*82px);
                 for entry[i] in root.station-hits:StationMatch{
                     x:0px;y:i*82px;width:station-list.width;height:71px;
+                    in-view:self.y + station-list.content-y >= -155px && self.y + station-list.content-y < station-list.height + 82px;
                     entry:entry;open-directory=>{root.act("station-match",i);}
                 }
             }
@@ -1707,14 +1734,36 @@ export component App inherits Window {
         background:Skin.light ? #fffaf5 : #272138;border-radius:36px;
         border-width:1px;border-color:Skin.line;
         Click{clicked=>{root.radio-open=true;}}
-        Image{x:22px;width:28px;height:28px;source:@image-url("../assets/broadcast.svg");colorize:Skin.accent;}
+        StationBadge{x:12px;width:46px;height:46px;entry:root.live-station;}
         Label{x:68px;width:parent.width - 375px;y:9px;height:29px;text:root.live-station.name;font-weight:670;}
         Hint{x:68px;y:36px;height:22px;width:parent.width - 375px;text:root.live-loading ? Words.t("Connecting to station…") : Words.t("On air");}
         Btn{x:parent.width - 299px;plain:true;glyph:root.volume>0 ? @image-url("../assets/volume.svg") : @image-url("../assets/mute.svg");hit=>{root.act("mute",0);}}
-        Range{x:parent.width - 250px;width:150px;height:50px;value:root.volume;update(v)=>{root.gain(v);}}
+        Range{x:parent.width - 250px;width:138px;height:50px;value:root.volume;update(v)=>{root.gain(v);}}
+        Btn{x:parent.width - 104px;plain:true;glyph:@image-url("../assets/mini.svg");hint:Words.t("Mini player");hit=>{root.act("mini",0);}}
         Btn{x:parent.width - 62px;width:48px;height:48px;glyph:@image-url("../assets/stop.svg");active:true;hint:Words.t("Stop radio");hit=>{root.act("stop-radio",0);}}
     }
-    if root.live-station.id!="" && root.mini:Btn{x:20px;y:root.height - 90px;width:root.width - 40px;height:60px;caption:root.live-station.name;active:true;glyph:@image-url("../assets/stop.svg");hit=>{root.act("stop-radio",0);}}
+    if root.live-station.id!="" && root.mini:Rectangle{
+        width:root.width;height:root.height;
+        Glass{
+            x:16px;y:16px;width:parent.width - 32px;height:parent.height - 148px;border-radius:38px;
+            Btn{x:parent.width - 56px;y:12px;plain:true;glyph:@image-url("../assets/mini.svg");hint:Words.t("Mini player");hit=>{root.act("mini",0);}}
+            Image{x:24px;y:24px;width:20px;height:20px;source:@image-url("../assets/broadcast.svg");colorize:Skin.ink;}
+            Label{x:52px;y:16px;width:parent.width - 118px;height:36px;font-size:14px;
+                text:root.live-loading ? Words.t("Connecting to station…") : Words.t("On air");}
+            badge:=StationBadge{width:min(164px,parent.height - 173px);height:self.width;
+                y:(parent.height - self.height - 45px)/2;entry:root.live-station;}
+            Label{x:16px;y:badge.y + badge.height + 19px;width:parent.width - 32px;height:38px;
+                horizontal-alignment:center;font-size:23px;font-weight:720;text:root.live-station.name;}
+            Hint{x:18px;y:badge.y + badge.height + 60px;width:parent.width - 36px;height:24px;
+                horizontal-alignment:center;font-size:13px;text:Words.station-description(Words.code,root.live-station.description);}
+        }
+        Glass{
+            x:16px;width:parent.width - 32px;height:94px;y:parent.height - 111px;
+            Btn{x:16px;plain:true;glyph:root.volume>0 ? @image-url("../assets/volume.svg") : @image-url("../assets/mute.svg");hit=>{root.act("mute",0);}}
+            Range{x:66px;width:parent.width - 173px;height:50px;value:root.volume;update(v)=>{root.gain(v);}}
+            Btn{x:parent.width - 76px;width:58px;height:58px;hint:Words.t("Stop radio");active:true;glyph:@image-url("../assets/stop.svg");hit=>{root.act("stop-radio",0);}}
+        }
+    }
     private property <float> tuner:root.radio-open ? 1 : 0;
     animate tuner{duration:Skin.motion ? 330ms : 0ms;easing:cubic-bezier(0.23,0.97,0.32,1);}
     if (root.radio-open || root.tuner>0) && !root.mini:Rectangle {
@@ -1758,8 +1807,8 @@ export component App inherits Window {
                     background:selected ? (Skin.light ? #dcc6ff : #6c527f) : tune-hit.has-hover && row.playable ? Skin.over : Skin.film;
                     border-width:1px;border-color:Skin.line;border-radius:22px;
                     animate background{duration:Skin.fast;}
-                    Rectangle{x:12px;height:43px;width:43px;border-radius:16px;background:mod(i,3)==0 ? #d7c2ff : mod(i,3)==1 ? #ffc8ac : #b1e0df;
-                        Label{color:#292139;horizontal-alignment:center;font-size:14px;font-weight:770;text:row.country!="" ? row.country : "FM";}
+                    StationBadge{x:12px;height:43px;width:43px;entry:row;country-fallback:true;
+                        in-view:root.radio-open && parent.y + channel-list.content-y >= -145px && parent.y + channel-list.content-y < channel-list.height + 75px;
                     }
                     Label{x:69px;y:10px;width:parent.width - 260px;height:24px;font-size:17px;font-weight:670;text:row.name;}
                     Hint{x:69px;y:34px;width:parent.width - 260px;height:22px;font-size:13px;text:Words.station-description(Words.code,row.description);}
@@ -1779,9 +1828,9 @@ export component App inherits Window {
             Rectangle{x:26px;y:parent.height - 86px;height:84px;width:parent.width - 52px;
                 if root.live-station.id=="":Hint{width:parent.width - 32px;text:Words.t("Live playback is available for supported news and talk stations.");horizontal-alignment:center;wrap:word-wrap;}
                 if root.live-station.id!="":Rectangle{
-                    Image{x:8px;width:24px;height:24px;source:@image-url("../assets/broadcast.svg");colorize:Skin.accent;}
-                    Label{x:48px;y:14px;height:28px;width:parent.width - 340px;text:root.live-station.name;font-weight:700;}
-                    Hint{x:48px;y:42px;height:23px;text:root.live-loading ? Words.t("Connecting to station…") : Words.t("On air");}
+                    StationBadge{x:4px;width:43px;height:43px;entry:root.live-station;}
+                    Label{x:59px;y:14px;height:28px;width:parent.width - 350px;text:root.live-station.name;font-weight:700;}
+                    Hint{x:59px;y:42px;height:23px;text:root.live-loading ? Words.t("Connecting to station…") : Words.t("On air");}
                     Range{x:parent.width - 248px;width:145px;height:42px;value:root.volume;update(v)=>{root.gain(v);}}
                     Btn{x:parent.width - 64px;active:true;glyph:@image-url("../assets/stop.svg");hint:Words.t("Stop radio");hit=>{root.act("stop-radio",0);}}
                 }

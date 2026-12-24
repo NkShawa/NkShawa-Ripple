@@ -6,6 +6,7 @@ mod studio;
 mod ratings;
 mod language;
 mod broadcast;
+mod station_logo;
 mod audio;
 mod bridge;
 mod discord;
@@ -540,6 +541,18 @@ impl Player {
         }
         let mut dirty = HashSet::new();
         for a in self.pics.try_iter().take(12).collect::<Vec<_>>() {
+            if let Some(key) = a.key.strip_prefix("station:") {
+                self.pending.remove(&a.key);
+                if a.thumb.width() > 0 {
+                    let img = art::img(&a.thumb);
+                    if self.broadcast.logos.len() >= 160 {
+                        self.broadcast.logos.clear();
+                    }
+                    self.broadcast.logos.insert(key.to_owned(), img.clone());
+                    station_logo::apply(w, key, &img);
+                }
+                continue;
+            }
             if a.key.starts_with("gallery:"){
                 if self.preview.as_ref()==Some(&a.key) && a.thumb.width()>0{w.set_enlarged_index(w.get_gallery());w.set_enlarged(art::img(&a.thumb));}
                 continue;
@@ -1504,6 +1517,10 @@ impl Player {
         } else {
             op
         };
+        if k == "request_logo" || k == "station_logo" {
+            self.logo_event(w, &k, &v);
+            return;
+        }
         if k == "station_matches" {
             self.finish_matches(w, seq, err, &v);
             return;
@@ -1867,6 +1884,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     macro_rules! bind{($on:ident,|$p:ident,$a:ident,$($v:ident),*| $body:expr)=>{{
  let weak=w.as_weak();let c=state.clone();w.$on(move|$($v),*|{if let Some(ref $a)=weak.upgrade(){let mut cell=c.borrow_mut();let $p=&mut *cell;$body}})
  }}}
+    // Slint may create rows while Player is borrowed. Queue requests for the next tick.
+    let station_events = state.borrow().post.clone();
+    w.global::<StationImages>().on_request(move |id| {
+        let _ = station_events.send(json!({"op":"request_logo","id":id.as_str()}));
+    });
     let extra_window=captions.clone();
     bind!(on_select_language, |p,a,code|p.set_language(a,&extra_window,code.as_str()));
     bind!(on_studio, |p,a,k,i,v|p.studio_cmd(a,k.as_str(),i as usize,v));
@@ -1929,7 +1951,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         },
     );
     #[cfg(feature = "lab")]
-    let _test = if std::env::var_os("NS_SEARCH_CHECK").is_some(){search_check(&w)}else if std::env::var_os("NS_WELCOME_CHECK").is_some(){welcome_check(&w)}else if std::env::var_os("NS_ONLINE_CHECK").is_some(){online_check(&w,state.clone())}else if std::env::var_os("NS_PROFILE").is_some(){profile(&w,state.clone())}else{lab(&w,state.clone())};
+    let _test = if std::env::var_os("NS_LOGO_CHECK").is_some(){station_logo::check(&w)}else if std::env::var_os("NS_SEARCH_CHECK").is_some(){search_check(&w)}else if std::env::var_os("NS_WELCOME_CHECK").is_some(){welcome_check(&w)}else if std::env::var_os("NS_ONLINE_CHECK").is_some(){online_check(&w,state.clone())}else if std::env::var_os("NS_PROFILE").is_some(){profile(&w,state.clone())}else{lab(&w,state.clone())};
     w.run()?;
     let mut p = state.borrow_mut();
     p.stop(&w);

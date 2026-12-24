@@ -36,6 +36,8 @@ Press **Ctrl + K**, enter a song, artist or station name and press **Enter**. Th
 
 ![Separate station cards and music results in search](docs/search.png)
 
+Look for station logos in search and the radio directory. During a broadcast, the live bar and mini player show the station’s logo too.
+
 Select a station card to open its directory entry. **Listen live** is available for supported news and talk broadcasts. Music stations show directory information. For Radio Bayraktar, the website button opens the station’s homepage.
 
 <details>

@@ -137,7 +137,11 @@ pub fn worker() -> (Sender<(String, bool)>, Receiver<Art>) {
                 thumb: RgbaImage::new(0, 0),
                 large: None,
             };
-            if let Some(id) = key.strip_prefix("gallery:") {
+            if let Some(id) = key.strip_prefix("station:") {
+                if let Some(pic) = super::station_logo::load(id) {
+                    a.thumb = pic;
+                }
+            } else if let Some(id) = key.strip_prefix("gallery:") {
                 if let Some(pic)=read(id){
                     let side=pic.width().min(pic.height()).min(900);
                     if side>212{a.thumb=pic.resize_to_fill(side,side,Triangle).to_rgba8();}

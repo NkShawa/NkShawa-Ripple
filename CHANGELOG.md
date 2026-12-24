@@ -11,6 +11,12 @@
 
 # Changelog
 
+## [8.1.3 · Ripple](https://github.com/NkShawa/NkShawa-Ripple/releases/tag/v8.1.3)
+
+- Search and the radio directory now show station logos. A radio symbol or country code stays visible when a logo is unavailable.
+- The live bar and mini player show the current station’s logo. The mini player includes volume, stop and a way back to the full window.
+- Logos load in the background and use the artwork cache. [How NkShawa fetches logos](Guide.md#radio)
+
 ## [8.1.2 · Ripple](https://github.com/NkShawa/NkShawa-Ripple/releases/tag/v8.1.2)
 
 - Search shows separate music and station groups with filters and result counts. You can search for a station by name without adding “radio”.

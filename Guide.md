@@ -26,6 +26,8 @@ Press **/**, enter a song or artist, and press **Enter**. Use **⋯ → Play nex
 
 ### Where your query goes
 
+**Station logos.** As stations come into or near view, NkShawa requests their logos over HTTPS from image hosts listed by Radio Browser. These hosts can see your IP address. NkShawa sends them neither your search terms nor your Google credentials. Logos share the artwork cache and can refresh on the next request after seven days. When an image is unavailable, search keeps the radio symbol and the directory shows the country code or FM.
+
 Submitting a search sends the query to YouTube Music and checks [Radio Browser](https://api.radio-browser.info/) for station matches. Typing alone does not request station matches. The filters change the results shown on screen.
 
 Station lookups in general search use up to 96 characters. The app skips queries under two characters and strings containing `/`, `\` or `@` or starting with `www.`. It reuses station results from up to 20 recent searches for two minutes. Select **Refresh** to bypass the cache.

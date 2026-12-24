@@ -15,6 +15,7 @@ enum Control {
 
 #[derive(Default)]
 pub(super) struct Broadcast {
+    pub(super) logos: HashMap<String, Image>,
     search: u64,
     match_id: u64,
     matching: Option<Instant>,
@@ -145,7 +146,8 @@ pub(super) fn description(value: &str, locale: &str) -> String {
         .split("  ·  ")
         .map(|field| match field {
             "Ukraine" => "Україна",
-            "Ukrainian" => "українська",
+            "Ukrainian" | "Ukranian" => "українська",
+            "The United Kingdom Of Great Britain" | "United Kingdom" => "Велика Британія",
             "English" => "англійська",
             "Polish" => "польська",
             "German" => "німецька",
@@ -212,6 +214,13 @@ impl Player {
                 name: strval(r, "name").into(),
                 country: strval(r, "country").into(),
                 description: strval(r, "description").into(),
+                logo_key: strval(r, "logo").into(),
+                logo: self
+                    .broadcast
+                    .logos
+                    .get(strval(r, "logo"))
+                    .cloned()
+                    .unwrap_or_default(),
                 ..Default::default()
             })
             .collect();
@@ -288,6 +297,13 @@ impl Player {
                     name: strval(r, "name").into(),
                     description: strval(r, "description").into(),
                     site: station_site(strval(r, "homepage")).into(),
+                    logo_key: strval(r, "logo").into(),
+                    logo: self
+                        .broadcast
+                        .logos
+                        .get(strval(r, "logo"))
+                        .cloned()
+                        .unwrap_or_default(),
                     country: strval(r, "country").into(),
                     playable: r["playable"] == true,
                 })

@@ -45,6 +45,92 @@ class DirectoryTest(unittest.TestCase):
         self.assertEqual([item["name"] for item in result], ["FM", "FM One", "An FM example"])
         self.assertEqual(set(result[0]), {"name", "country", "description"})
 
+    def test_icon_survives_duplicate_station_and_search_exposes_only_its_key(self):
+        g = self.g
+        g["match_query"] = 1
+        icon = "https://icons.example/logos/a.png"
+        first = row("Example FM", 11)
+        second = row("Example FM", 12) | {"favicon": icon}
+        for stations in ([first, second], [second, first]):
+            rows, _ = g["parse_stations"](stations)
+            self.assertEqual(len(rows), 1)
+            self.assertRegex(rows[0]["logo"], "^[0-9a-f]{36}$")
+            self.assertEqual(g["logo_sources"][rows[0]["logo"]], icon)
+        with patch.dict(g, search_stations=lambda q: (rows, {})):
+            g["station_matches"](dict(seq=1, query="Example"))
+        entry = self.events[-1]["rows"][0]
+        self.assertEqual(entry["logo"], rows[0]["logo"])
+        self.assertEqual(set(entry), {"name", "country", "description", "logo"})
+        self.assertNotIn(icon, str(self.events))
+
+    def test_missing_or_invalid_icons_fall_back_without_network_access(self):
+        g = self.g
+        for value in (None, "", 52, "file:///a.png", "https://user@host.example/a.ico",
+                      "https://127.0.0.1/a.jpg", "https://host.example:9443/a.svg",
+                      "https://host.example/index.html", "https://host.example/live.mp3"):
+            rows, _ = g["parse_stations"]([row("One", 22) | {"favicon": value}])
+            self.assertNotIn("logo", rows[0])
+        self.assertEqual(g["logo_url"]("//icons.example/a.ICO#v"), "https://icons.example/a.ICO")
+        with patch.object(g["socket"], "getaddrinfo",
+                          return_value=[(2, 1, 6, "", ("10.0.0.1", 443))]):
+            self.assertIsNone(g["fetch_logo"]("https://icons.example/a.png"))
+        for invalid in (b"", b"<html>error</html>", b"<!ENTITY x><svg/>",
+                        b"\x89PNG\r\n\x1a\n" + bytes(g["LOGO_MAX"])):
+            self.assertFalse(g["logo_data_ok"](invalid))
+
+    def test_touch_icon_falls_back_to_same_station(self):
+        g = self.g
+        for original, alternate in g["TOUCH_ICONS"].items():
+            self.assertEqual(g["urlsplit"](original).netloc, g["urlsplit"](alternate).netloc)
+            with patch.dict(g, fetch_logo=unittest.mock.Mock(side_effect=[TimeoutError(), b"ico"])):
+                self.assertEqual(g["preferred_logo"](original), b"ico")
+                self.assertEqual(g["fetch_logo"].call_args_list,
+                                 [unittest.mock.call(alternate), unittest.mock.call(original)])
+
+    def test_icon_host_is_pinned_and_response_is_bounded(self):
+        g = self.g
+        with patch.object(g["socket"], "getaddrinfo", return_value=[(2, 1, 6, "", ("1.1.1.1", 443))]), \
+                patch("urllib3.HTTPSConnectionPool") as pool:
+            http = pool.return_value.__enter__.return_value
+            response = http.urlopen.return_value
+            response.status = 200
+            response.headers = {"Content-Type": "text/html"}
+            url = "https://images.example/logo.png?v=3"
+            self.assertIsNone(g["fetch_logo"](url))
+            response.headers = {"Content-Type": "image/png", "Content-Length": str(g["LOGO_MAX"] + 1)}
+            self.assertIsNone(g["fetch_logo"](url))
+            response.read.assert_not_called()
+            response.headers = {"Content-Type": "image/png"}
+            response.read.return_value = b"\x89PNG\r\n\x1a\nfixture"
+            self.assertEqual(g["fetch_logo"](url), response.read.return_value)
+            response.read.assert_called_once_with(g["LOGO_MAX"] + 1, decode_content=False)
+            self.assertEqual(pool.call_args.args, ("1.1.1.1", 443))
+            self.assertEqual(pool.call_args.kwargs["assert_hostname"], "images.example")
+            self.assertEqual(http.urlopen.call_args.args, ("GET", "/logo.png?v=3"))
+            self.assertFalse(http.urlopen.call_args.kwargs["redirect"])
+            self.assertEqual(set(http.urlopen.call_args.kwargs["headers"]),
+                             {"Host", "User-Agent", "Accept", "Accept-Encoding"})
+
+    def test_icon_cache_retry_and_stale_fallback(self):
+        g = self.g
+        key = g["register_logo"]("http://icons.example/station.png")
+        path = g["COV"] / key
+        stub = b"\x89PNG\r\n\x1a\nfixture"
+        with patch.dict(g, fetch_logo=unittest.mock.Mock(return_value=stub)):
+            g["station_logo"](key)
+            g["station_logo"](key)
+            g["fetch_logo"].assert_called_once_with("https://icons.example/station.png")
+        self.assertEqual(path.read_bytes(), stub)
+        os.utime(path, (1, 1))
+        with patch.dict(g, fetch_logo=unittest.mock.Mock(side_effect=TimeoutError)):
+            g["station_logo"](key)
+            g["station_logo"](key)
+            g["fetch_logo"].assert_called_once()
+        self.assertTrue(all(event["ok"] for event in self.events))
+        self.assertEqual(path.read_bytes(), stub)
+        g["station_logo"]("f" * 36)
+        self.assertFalse(self.events[-1]["ok"])
+
     def test_main_search_handles_name_and_prefix(self):
         g = self.g
         g["match_query"] = 2

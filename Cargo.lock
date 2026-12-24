@@ -2715,11 +2715,12 @@ dependencies = [
 
 [[package]]
 name = "nkshawa-native"
-version = "8.1.2"
+version = "8.1.3"
 dependencies = [
  "discord-rich-presence",
  "image",
  "rand",
+ "resvg",
  "rodio",
  "serde",
  "serde_json",
