@@ -1,8 +1,13 @@
 <p align="center"><img src="../../assets/icon.png" width="84" alt="NkShawa"></p>
 <h1 align="center">NkShawa · Ripple</h1>
 <p align="center">
-  <a href="../../README.md" title="English"><img alt="English" src="../buttons/en.svg" width="120" height="38"></a>
-  <a href="README.md" title="Українська"><img alt="Українська" src="../buttons/uk-active.svg" width="150" height="38"></a>
+  <a href="../../README.md" title="English"><img alt="English" src="../buttons/en.svg" width="101" height="32"></a>
+  <a href="README.md" title="Українська"><img alt="Українська" src="../buttons/uk-active.svg" width="126" height="32"></a>
+  <a href="../ru/README.md" title="Русский"><img alt="Русский" src="../buttons/ru.svg" width="103" height="32"></a>
+  <a href="../pl/README.md" title="Polski"><img alt="Polski" src="../buttons/pl.svg" width="86" height="32"></a>
+  <a href="../de/README.md" title="Deutsch"><img alt="Deutsch" src="../buttons/de.svg" width="103" height="32"></a>
+  <a href="../fr/README.md" title="Français"><img alt="Français" src="../buttons/fr.svg" width="106" height="32"></a>
+  <a href="../es/README.md" title="Español"><img alt="Español" src="../buttons/es.svg" width="101" height="32"></a>
 </p>
 <p align="center">Музичний плеєр для Windows x64 на Rust і Slint</p>
 <p align="center"><a href="https://github.com/NkShawa/NkShawa-Ripple/releases/latest"><strong>Завантажити для Windows</strong></a></p>

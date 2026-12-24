@@ -1,6 +1,11 @@
 <p align="center">
-  <a href="../../Guide.md" title="English"><img alt="English" src="../buttons/en.svg" width="120" height="38"></a>
-  <a href="Guide.md" title="Українська"><img alt="Українська" src="../buttons/uk-active.svg" width="150" height="38"></a>
+  <a href="../../Guide.md" title="English"><img alt="English" src="../buttons/en.svg" width="101" height="32"></a>
+  <a href="Guide.md" title="Українська"><img alt="Українська" src="../buttons/uk-active.svg" width="126" height="32"></a>
+  <a href="https://github.com/NkShawa/NkShawa-Ripple/blob/main/docs/ru/Guide.md" title="Русский"><img alt="Русский" src="https://raw.githubusercontent.com/NkShawa/NkShawa-Ripple/main/docs/buttons/ru.svg" width="103" height="32"></a>
+  <a href="https://github.com/NkShawa/NkShawa-Ripple/blob/main/docs/pl/Guide.md" title="Polski"><img alt="Polski" src="https://raw.githubusercontent.com/NkShawa/NkShawa-Ripple/main/docs/buttons/pl.svg" width="86" height="32"></a>
+  <a href="https://github.com/NkShawa/NkShawa-Ripple/blob/main/docs/de/Guide.md" title="Deutsch"><img alt="Deutsch" src="https://raw.githubusercontent.com/NkShawa/NkShawa-Ripple/main/docs/buttons/de.svg" width="103" height="32"></a>
+  <a href="https://github.com/NkShawa/NkShawa-Ripple/blob/main/docs/fr/Guide.md" title="Français"><img alt="Français" src="https://raw.githubusercontent.com/NkShawa/NkShawa-Ripple/main/docs/buttons/fr.svg" width="106" height="32"></a>
+  <a href="https://github.com/NkShawa/NkShawa-Ripple/blob/main/docs/es/Guide.md" title="Español"><img alt="Español" src="https://raw.githubusercontent.com/NkShawa/NkShawa-Ripple/main/docs/buttons/es.svg" width="101" height="32"></a>
 </p>
 <p align="center"><a href="https://github.com/NkShawa/NkShawa-Ripple/blob/main/docs/uk/README.md">NkShawa Ripple · GitHub</a></p>
 

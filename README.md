@@ -1,8 +1,13 @@
 <p align="center"><img src="assets/icon.png" width="84" alt="NkShawa"></p>
 <h1 align="center">NkShawa · Ripple</h1>
 <p align="center">
-  <a href="README.md" title="English"><img alt="English" src="docs/buttons/en-active.svg" width="120" height="38"></a>
-  <a href="docs/uk/README.md" title="Українська"><img alt="Українська" src="docs/buttons/uk.svg" width="150" height="38"></a>
+  <a href="README.md" title="English"><img alt="English" src="docs/buttons/en-active.svg" width="101" height="32"></a>
+  <a href="docs/uk/README.md" title="Українська"><img alt="Українська" src="docs/buttons/uk.svg" width="126" height="32"></a>
+  <a href="docs/ru/README.md" title="Русский"><img alt="Русский" src="docs/buttons/ru.svg" width="103" height="32"></a>
+  <a href="docs/pl/README.md" title="Polski"><img alt="Polski" src="docs/buttons/pl.svg" width="86" height="32"></a>
+  <a href="docs/de/README.md" title="Deutsch"><img alt="Deutsch" src="docs/buttons/de.svg" width="103" height="32"></a>
+  <a href="docs/fr/README.md" title="Français"><img alt="Français" src="docs/buttons/fr.svg" width="106" height="32"></a>
+  <a href="docs/es/README.md" title="Español"><img alt="Español" src="docs/buttons/es.svg" width="101" height="32"></a>
 </p>
 <p align="center">A native music player for Windows x64, built with Rust and Slint</p>
 <p align="center"><a href="https://github.com/NkShawa/NkShawa-Ripple/releases/latest"><strong>Download for Windows</strong></a></p>

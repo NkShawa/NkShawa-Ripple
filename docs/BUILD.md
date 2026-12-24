@@ -1,6 +1,11 @@
 <p align="center">
-  <a href="BUILD.md" title="English"><img alt="English" src="buttons/en-active.svg" width="120" height="38"></a>
-  <a href="uk/BUILD.md" title="Українська"><img alt="Українська" src="buttons/uk.svg" width="150" height="38"></a>
+  <a href="BUILD.md" title="English"><img alt="English" src="buttons/en-active.svg" width="101" height="32"></a>
+  <a href="uk/BUILD.md" title="Українська"><img alt="Українська" src="buttons/uk.svg" width="126" height="32"></a>
+  <a href="ru/BUILD.md" title="Русский"><img alt="Русский" src="buttons/ru.svg" width="103" height="32"></a>
+  <a href="pl/BUILD.md" title="Polski"><img alt="Polski" src="buttons/pl.svg" width="86" height="32"></a>
+  <a href="de/BUILD.md" title="Deutsch"><img alt="Deutsch" src="buttons/de.svg" width="103" height="32"></a>
+  <a href="fr/BUILD.md" title="Français"><img alt="Français" src="buttons/fr.svg" width="106" height="32"></a>
+  <a href="es/BUILD.md" title="Español"><img alt="Español" src="buttons/es.svg" width="101" height="32"></a>
 </p>
 <p align="center">
   <a href="../README.md">Home</a> ·
