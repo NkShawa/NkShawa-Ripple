@@ -4,8 +4,12 @@
   <a href="../ru/CHANGELOG.md" title="Русский"><img alt="Русский" src="../buttons/ru.svg" width="103" height="32"></a>
   <a href="../pl/CHANGELOG.md" title="Polski"><img alt="Polski" src="../buttons/pl.svg" width="86" height="32"></a>
   <a href="../de/CHANGELOG.md" title="Deutsch"><img alt="Deutsch" src="../buttons/de.svg" width="103" height="32"></a>
+  <br>
   <a href="../fr/CHANGELOG.md" title="Français"><img alt="Français" src="../buttons/fr.svg" width="106" height="32"></a>
   <a href="CHANGELOG.md" title="Español"><img alt="Español" src="../buttons/es-active.svg" width="101" height="32"></a>
+  <a href="../be/CHANGELOG.md" title="Беларуская"><img alt="Беларуская" src="../buttons/be.svg" width="132" height="32"></a>
+  <a href="../crh/CHANGELOG.md" title="Qırımtatarca"><img alt="Qırımtatarca" src="../buttons/crh.svg" width="137" height="32"></a>
+  <a href="../tt/CHANGELOG.md" title="Татарча"><img alt="Татарча" src="../buttons/tt.svg" width="111" height="32"></a>
 </p>
 <p align="center">
   <a href="README.md">Inicio</a> ·

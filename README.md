@@ -6,8 +6,12 @@
   <a href="docs/ru/README.md" title="Русский"><img alt="Русский" src="docs/buttons/ru.svg" width="103" height="32"></a>
   <a href="docs/pl/README.md" title="Polski"><img alt="Polski" src="docs/buttons/pl.svg" width="86" height="32"></a>
   <a href="docs/de/README.md" title="Deutsch"><img alt="Deutsch" src="docs/buttons/de.svg" width="103" height="32"></a>
+  <br>
   <a href="docs/fr/README.md" title="Français"><img alt="Français" src="docs/buttons/fr.svg" width="106" height="32"></a>
   <a href="docs/es/README.md" title="Español"><img alt="Español" src="docs/buttons/es.svg" width="101" height="32"></a>
+  <a href="docs/be/README.md" title="Беларуская"><img alt="Беларуская" src="docs/buttons/be.svg" width="132" height="32"></a>
+  <a href="docs/crh/README.md" title="Qırımtatarca"><img alt="Qırımtatarca" src="docs/buttons/crh.svg" width="137" height="32"></a>
+  <a href="docs/tt/README.md" title="Татарча"><img alt="Татарча" src="docs/buttons/tt.svg" width="111" height="32"></a>
 </p>
 <p align="center">A native music player for Windows x64, built with Rust and Slint</p>
 <p align="center"><a href="https://github.com/NkShawa/NkShawa-Ripple/releases/latest"><strong>Download for Windows</strong></a></p>
