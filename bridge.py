@@ -950,6 +950,128 @@ def handle_ratings(r, rev):
                  msg='Перевір вхід у Google.' if reauth else 'Не вдалося оновити «Сподобалося». Перевір мережу.')
 
 
+# Radio Browser is a metadata directory. Never send Google headers or cookies here.
+STATION_HOSTS = ('all.api.radio-browser.info', 'de1.api.radio-browser.info', 'fi1.api.radio-browser.info')
+STATION_AGENT = 'NkShawa/8.1 (+https://github.com/NkShawa/NkShawa-Ripple)'
+station_pool = ThreadPoolExecutor(2)
+station_lock = threading.Lock()
+station_cache = {}
+station_query = 0
+SPEECH = {'news', 'talk', 'talk radio', 'news talk', 'news and talk', 'news radio', 'newstalk',
+          'spoken word', 'political talk', 'sports talk', 'sports news', 'weather', 'traffic',
+          'information', 'noticias', 'actualités', 'nachrichten', 'новини', 'розмовне', 'wiadomości'}
+MUSIC_TAG = re.compile(r'\b(music\w*|m[uú]sica|musique|musik|pop|rock|dance|rap|jazz|edm|house|chill|hits?|'
+                       r'classical|blues|reggae|folk|oldies|metal|hip hop|techno|trance|country|soul|'
+                       r'choral|orchestral|музик\w*|музык\w*|пісні|хіти|рок|поп|джаз)\b', re.I)
+
+
+def broadcast_url(raw, resolve=False):
+    import ipaddress
+    if not isinstance(raw, str) or len(raw) > 2048 or re.search(r'[\x00-\x20\\]', raw):
+        return ''
+    try:
+        parsed = urlsplit(raw)
+        host = parsed.hostname or ''
+        if (parsed.scheme not in ('https', 'http') or parsed.username is not None
+                or parsed.password is not None or not host or '.' not in host
+                or host.endswith(('.local', '.localhost', '.internal', '.lan', '.home', '.arpa'))
+                or not re.fullmatch('[a-z0-9.-]+', host) or parsed.port == 0):
+            return ''
+        if re.fullmatch(r'[0-9.]+', host) and not ipaddress.ip_address(host).is_global:
+            return ''
+        if resolve:
+            addresses = socket.getaddrinfo(host, parsed.port or 80, type=socket.SOCK_STREAM)
+            if not addresses or any(not ipaddress.ip_address(a[4][0]).is_global for a in addresses):
+                return ''
+        return raw
+    except (OSError, ValueError, UnicodeError):
+        return ''
+
+
+def parse_stations(data):
+    rows, urls = {}, {}
+    def label(s, size):
+        return ' '.join(str(s or '').split())[:size]
+    for s in data:
+        if not isinstance(s, dict) or s.get('lastcheckok') != 1:
+            continue
+        key = s.get('stationuuid')
+        if not isinstance(key, str) or not re.fullmatch(r'[a-f0-9-]{36}', key):
+            continue
+        name = label(s.get('name'), 88)
+        if not name:
+            continue
+        tags = [label(v, 48).lower() for v in str(s.get('tags') or '').split(',') if v.strip()]
+        uri = broadcast_url(s.get('url_resolved') or s.get('url'))
+        playable = bool(uri and SPEECH.intersection(tags) and not MUSIC_TAG.search(name + ' ' + ' '.join(tags)))
+        codec = label(s.get('codec'), 10)
+        bitrate = s.get('bitrate')
+        details = [label(s.get('country'), 35), label(s.get('language'), 26), ', '.join(tags[:2])]
+        if codec and codec != 'UNKNOWN':
+            details.append(codec)
+        if isinstance(bitrate, int) and 0 < bitrate <= 4096:
+            details.append(f'{bitrate} kbps')
+        row = dict(id=key, name=name, description='  ·  '.join(v for v in details if v),
+                   country=label(s.get('countrycode'), 2).upper(), playable=playable)
+        dedup = (name.casefold(), row['country'])
+        if dedup in rows:
+            old = rows[dedup]
+            if not playable or (old['playable'] and not uri.startswith('https://')):
+                continue
+            urls.pop(old['id'], None)
+        rows[dedup] = row
+        if playable:
+            urls[key] = uri
+    return sorted(rows.values(), key=lambda row: not row['playable']), urls
+
+
+def search_stations(query):
+    params = dict(limit=65, hidebroken='true', order='clickcount', reverse='true')
+    if query:
+        params['name'] = query
+    else:
+        params['tag'] = 'news'
+    for host in STATION_HOSTS:
+        try:
+            with requests.get('https://' + host + '/json/stations/search', params=params,
+                              headers={'User-Agent': STATION_AGENT, 'Accept': 'application/json'},
+                              timeout=(2.5, 5), allow_redirects=False) as resp:
+                if resp.status_code == 429:
+                    break
+                if resp.status_code != 200:
+                    continue
+                raw = resp.json()
+                if isinstance(raw, list):
+                    return parse_stations(raw[:65])
+        except (requests.RequestException, ValueError):
+            continue
+    raise RuntimeError('station directory unavailable')
+
+
+def stations_command(r):
+    global station_cache
+    op, seq = r['op'], r['seq']
+    try:
+        if op == 'stations':
+            with station_lock:
+                if seq != station_query:
+                    return
+            rows, urls = search_stations(' '.join(r.get('query', '').split())[:96])
+            with station_lock:
+                if seq == station_query:
+                    station_cache = urls
+                    emit(op=op, seq=seq, rows=rows)
+            return
+        with station_lock:
+            uri = station_cache.get(r.get('id'), '')
+        uri = broadcast_url(uri, resolve=True)
+        if not uri:
+            raise ValueError('unsupported station')
+        emit(op='tune', seq=seq, uri=uri)
+    except Exception:
+        emit(op='error', task=op, seq=seq)
+
+
 def perform(r):
     k = r['op']
     v = r.get('id', '')
@@ -1037,7 +1159,12 @@ if __name__ == '__main__':
     for line in sys.stdin:
         try:
             req = json.loads(line)
-            if req['op'] in ('rating', 'ratings', 'likes') or (
+            if req['op'] in ('stations', 'tune'):
+                if req['op'] == 'stations':
+                    with station_lock:
+                        station_query = req['seq']
+                station_pool.submit(stations_command, req)
+            elif req['op'] in ('rating', 'ratings', 'likes') or (
                 req['op'] == 'playlist' and req.get('id') in ('LM', 'VLLM')
             ):
                 votes.submit(handle_ratings, req, revision)

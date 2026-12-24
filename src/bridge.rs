@@ -103,14 +103,12 @@ struct OpenFile {
 extern "system" {
     fn GetOpenFileNameW(ofn: *mut OpenFile) -> i32;
 }
-pub fn choose(id: String, tx: Sender<Value>) {
+pub fn choose(id: String, tx: Sender<Value>, files: String, link: String) {
     thread::spawn(move || {
-        let filter: Vec<_> = "Аудіофайли\0*.m4a;*.aac;*.wav;*.ogg;*.flac;*.mp3\0\0"
+        let filter: Vec<_> = format!("{files}\0*.m4a;*.aac;*.wav;*.ogg;*.flac;*.mp3\0\0")
             .encode_utf16()
             .collect();
-        let title: Vec<_> = "NkShawa · Пов’язати пісню з файлом\0"
-            .encode_utf16()
-            .collect();
+        let title: Vec<_> = format!("NkShawa · {link}\0").encode_utf16().collect();
         let mut buf = vec![0u16; 32768];
         let mut f: OpenFile = unsafe { std::mem::zeroed() };
         f.size = std::mem::size_of::<OpenFile>() as u32;

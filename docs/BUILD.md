@@ -12,7 +12,7 @@
 
 ## 2. Збери виконуваний файл
 
-Команди нижче виконуються у PowerShell. Для приватного репозиторію використовуй акаунт із доступом до нього.
+Команди нижче виконуються у PowerShell.
 
 ```powershell
 git clone https://github.com/NkShawa/NkShawa-Ripple.git
@@ -38,7 +38,7 @@ py -3.15 -m pip install --no-compile --no-deps --target runtime\packages -r requ
 
 ```powershell
 cargo test --release --locked
-.\runtime\python.exe -I -B -X utf8 tests\test_ratings.py -v
+.\runtime\python.exe -I -B -X utf8 -m unittest discover -s tests -v
 .\runtime\python.exe -I -B -X utf8 scripts\package.py --exe target\release\NkShawa.exe --runtime runtime
 Get-FileHash -Algorithm SHA256 dist\*.zip
 Get-Content dist\SHA256SUMS.txt
@@ -48,12 +48,14 @@ Get-Content dist\SHA256SUMS.txt
 
 Тести Python створюють тимчасовий профіль і підміняють клієнт сервісу. Вони перевіряють додавання і зняття лайка, затримку підтвердження, перемикання акаунтів, недоступність файлу сесії та помилки мережі без записів у справжній акаунт.
 
-Два тести Rust пропущено за замовчуванням. Для `silent_transport` знадобиться змінна `NK_TEST_FILE` зі шляхом до власного аудіофайлу довше восьми секунд. Для `desktop_ready` потрібен запущений Discord Desktop. Прапорець Cargo `lab` вмикає сценарії перевірки інтерфейсу і блокує справжні запити на зміну лайків. Не використовуй його у збірці для повсякденного запуску.
+Тести радіокаталогу використовують штучні відповіді. Вони перевіряють пошук, відбір станцій, застарілі відповіді й фільтрацію адрес. Тест Rust перевіряє ключі, змінні підстановки та наявність прапорів для всіх [мовних варіантів](LANGUAGES.md).
+
+Три тести Rust пропущено за замовчуванням. Для перевірки радіоплеєра Windows виконай `cargo test --release --locked silent_local_station -- --ignored`. Тест використовує локальний сервер з потоком тиші. Для `silent_transport` знадобиться змінна `NK_TEST_FILE` зі шляхом до власного аудіофайлу довше восьми секунд. Для `desktop_ready` потрібен запущений Discord Desktop. Прапорець Cargo `lab` вмикає сценарії перевірки інтерфейсу і блокує справжні запити на зміну лайків. Не використовуй його у збірці для повсякденного запуску.
 
 ## 5. Перевір готовий архів
 
 1. Звір SHA-256 із `SHA256SUMS.txt`. Розпакуй ZIP у порожню теку.
-2. Переконайся, що в корені є `NkShawa-Ripple.exe`, `bridge.py`, `requirements.txt`, `Guide.md` і `runtime`.
+2. Переконайся, що в корені є `NkShawa-Ripple.exe`, `bridge.py`, `requirements.txt`, `Guide.md`, `licenses/flag-icons.txt` і `runtime`.
 3. Запусти програму, відкрий меню треку, студію й налаштування. Для перевірки входу після перезапуску вибери **Перевірити з’єднання** в меню акаунта.
 4. Не додавай до архіву дані з `%LOCALAPPDATA%\NkShawa`, власні каталоги музики, профіль браузера або робочі файли студії.
 

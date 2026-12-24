@@ -1,0 +1,332 @@
+//! Live speech radio stays separate from the on-demand deck, queue and prefetcher.
+use super::*;
+use std::{sync::mpsc::RecvTimeoutError, thread};
+use windows::{
+    core::HSTRING,
+    Foundation::Uri,
+    Media::Playback::{MediaPlayer, MediaPlayerState},
+    Win32::System::WinRT::{RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED},
+};
+
+enum Control {
+    Volume(f32),
+    Stop,
+}
+
+#[derive(Default)]
+pub(super) struct Broadcast {
+    search: u64,
+    session: u64,
+    waiting: Option<Instant>,
+    tuning: Option<Instant>,
+    tx: Option<Sender<Control>>,
+}
+
+impl Broadcast {
+    pub(super) fn volume(&self, v: f32) {
+        if let Some(tx) = &self.tx {
+            let _ = tx.send(Control::Volume(v));
+        }
+    }
+    pub(super) fn stop(&mut self, w: &App) {
+        self.session += 1;
+        self.tuning = None;
+        if let Some(tx) = self.tx.take() {
+            let _ = tx.send(Control::Stop);
+        }
+        w.set_live_station(Default::default());
+        w.set_live_loading(false);
+    }
+    pub(super) fn tick(&mut self, w: &App) {
+        if self
+            .waiting
+            .is_some_and(|t| t.elapsed() > Duration::from_secs(26))
+        {
+            self.waiting = None;
+            self.search += 1;
+            w.set_stations_busy(false);
+            w.set_radio_error("Radio directory unavailable. Try again.".into());
+        }
+        if self
+            .tuning
+            .is_some_and(|t| t.elapsed() > Duration::from_secs(24))
+        {
+            self.fail(w);
+        }
+    }
+    fn fail(&mut self, w: &App) {
+        self.stop(w);
+        w.set_radio_error("Station unavailable. Try another station.".into());
+        if !w.get_mini() {
+            w.set_radio_open(true);
+        }
+    }
+}
+
+pub(super) fn station_query(q: &str) -> bool {
+    q.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|word| {
+            matches!(
+                word,
+                "radio"
+                    | "радіо"
+                    | "радио"
+                    | "радыё"
+                    | "radyo"
+                    | "radió"
+                    | "rádio"
+                    | "rādīo"
+                    | "radios"
+                    | "fm"
+                    | "радіостанція"
+                    | "радіостанції"
+                    | "радіостанцію"
+                    | "радіостанцiя"
+                    | "radiostation"
+                    | "bbc"
+                    | "npr"
+            ) || word.starts_with("радіостанц")
+                || word
+                    .strip_suffix("fm")
+                    .is_some_and(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
+        })
+}
+
+impl Player {
+    pub(super) fn search_stations(&mut self, w: &App) {
+        if w.get_mini() {
+            self.act(w, "mini", 0);
+        }
+        w.set_radio_open(true);
+        self.broadcast.search += 1;
+        w.set_radio_error("".into());
+        w.set_stations(Default::default());
+        if self.net.is_none() {
+            w.set_stations_busy(false);
+            w.set_radio_error("Radio directory unavailable. Try again.".into());
+            return;
+        }
+        self.broadcast.waiting = Some(Instant::now());
+        w.set_stations_busy(true);
+        let q = w
+            .get_station_query()
+            .trim()
+            .chars()
+            .take(96)
+            .collect::<String>();
+        self.send(
+            w,
+            json!({"op":"stations","seq":self.broadcast.search,"query":q}),
+        );
+    }
+    pub(super) fn tune_station(&mut self, w: &App, index: usize) {
+        let Some(station) = w.get_stations().row_data(index) else {
+            return;
+        };
+        if station.id == w.get_live_station().id {
+            self.broadcast.stop(w);
+            return;
+        }
+        if !station.playable || w.get_stations_busy() {
+            return;
+        }
+        self.stop(w);
+        self.advance = false;
+        self.radio += 1;
+        w.set_radio_error("".into());
+        w.set_live_loading(true);
+        w.set_live_station(station.clone());
+        self.broadcast.tuning = Some(Instant::now());
+        self.send(
+            w,
+            json!({"op":"tune","seq":self.broadcast.session,"id":station.id.as_str()}),
+        );
+    }
+    pub(super) fn broadcast_response(&mut self, w: &App, k: &str, seq: u64, err: bool, v: &Value) {
+        if k == "stations" {
+            if seq != self.broadcast.search {
+                return;
+            }
+            self.broadcast.waiting = None;
+            w.set_stations_busy(false);
+            if err {
+                w.set_radio_error("Radio directory unavailable. Try again.".into());
+                return;
+            }
+            let rows: Vec<_> = v["rows"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .take(65)
+                .map(|r| RadioStation {
+                    id: strval(r, "id").into(),
+                    name: strval(r, "name").into(),
+                    description: strval(r, "description").into(),
+                    country: strval(r, "country").into(),
+                    playable: r["playable"] == true,
+                })
+                .collect();
+            w.set_stations(ModelRc::new(VecModel::from(rows)));
+            return;
+        }
+        if seq != self.broadcast.session || w.get_live_station().id.is_empty() {
+            return;
+        }
+        if err {
+            self.broadcast.fail(w);
+            return;
+        }
+        if k == "on-air" {
+            self.broadcast.tuning = None;
+            w.set_live_loading(false);
+            return;
+        }
+        let address = strval(v, "uri");
+        if !(address.starts_with("https://") || address.starts_with("http://")) {
+            self.broadcast.fail(w);
+            return;
+        }
+        let (tx, rx) = channel();
+        self.broadcast.tx = Some(tx);
+        let status = self.post.clone();
+        let uri = address.to_owned();
+        let volume = w.get_volume();
+        thread::spawn(move || {
+            let result = play_live(&uri, volume, seq, &status, rx);
+            if result.is_err() {
+                let _ = status.send(json!({"op":"error","task":"tune","seq":seq}));
+            }
+        });
+    }
+}
+
+// Initialize WinRT on a dedicated thread. The UI never waits on DNS, a codec or a socket.
+fn play_live(
+    uri: &str,
+    volume: f32,
+    seq: u64,
+    status: &Sender<Value>,
+    rx: Receiver<Control>,
+) -> Result<(), ()> {
+    struct Apartment;
+    impl Drop for Apartment {
+        fn drop(&mut self) {
+            unsafe { RoUninitialize() }
+        }
+    }
+    unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.map_err(|_| ())?;
+    let _apartment = Apartment;
+    let player = MediaPlayer::new().map_err(|_| ())?;
+    let run = || {
+        let source = Uri::CreateUri(&HSTRING::from(uri)).map_err(|_| ())?;
+        player.SetAutoPlay(false).map_err(|_| ())?;
+        player.SetVolume(volume as f64).map_err(|_| ())?;
+        player.SetUriSource(&source).map_err(|_| ())?;
+        let mut announced = false;
+        let mut last = Instant::now();
+        loop {
+            match rx.try_recv() {
+                Ok(Control::Stop) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    return Ok(())
+                }
+                Ok(Control::Volume(v)) => player.SetVolume(v as f64).map_err(|_| ())?,
+                Err(std::sync::mpsc::TryRecvError::Empty) => break,
+            }
+        }
+        player.Play().map_err(|_| ())?;
+        loop {
+            match rx.recv_timeout(Duration::from_millis(220)) {
+                Ok(Control::Volume(v)) => player.SetVolume(v as f64).map_err(|_| ())?,
+                Ok(Control::Stop) | Err(RecvTimeoutError::Disconnected) => return Ok(()),
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+            let state = player.CurrentState().map_err(|_| ())?;
+            if state == MediaPlayerState::Playing {
+                last = Instant::now();
+                if !announced {
+                    announced = true;
+                    status
+                        .send(json!({"op":"on-air","seq":seq}))
+                        .map_err(|_| ())?;
+                }
+            } else if last.elapsed() > Duration::from_secs(18)
+                || (last.elapsed() > Duration::from_secs(4)
+                    && matches!(state, MediaPlayerState::Stopped | MediaPlayerState::Closed))
+            {
+                return Err(());
+            }
+        }
+    };
+    let result = run();
+    let _ = player.Pause();
+    let _ = player.Close();
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn route_station_names() {
+        for name in [
+            "Українське радіо",
+            "BBC Radio 4",
+            "JAZZ FM",
+            "Радыё Свабода",
+            "Radyo",
+        ] {
+            assert!(station_query(name));
+        }
+        for name in ["Imagine", "Земля", "Радість", "Radiohead"] {
+            assert!(!station_query(name));
+        }
+    }
+
+    // Exercise WinRT using a loopback-only WAV filled entirely with zero samples.
+    #[test]
+    #[ignore = "requires a Windows media device"]
+    fn silent_local_station() {
+        use std::io::{Read, Write};
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/empty.wav", server.local_addr().unwrap());
+        let mut wav = b"RIFF".to_vec();
+        let n = 16_000u32 * 12;
+        wav.extend_from_slice(&(n + 36).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        for i in [1u16, 1] {
+            wav.extend(i.to_le_bytes())
+        }
+        for i in [8000u32, 16000] {
+            wav.extend(i.to_le_bytes())
+        }
+        for i in [2u16, 16] {
+            wav.extend(i.to_le_bytes())
+        }
+        wav.extend_from_slice(b"data");
+        wav.extend(n.to_le_bytes());
+        wav.resize(44 + n as usize, 0);
+        thread::spawn(move || {
+            for stream in server.incoming().take(8) {
+                let Ok(mut stream) = stream else { break };
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
+                let mut buf = [0u8; 4096];
+                let Ok(n) = stream.read(&mut buf) else {
+                    continue;
+                };
+                let _=write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: audio/wav\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",wav.len());
+                if !buf[..n].starts_with(b"HEAD") {
+                    let _ = stream.write_all(&wav);
+                }
+            }
+        });
+        let (tx, rx) = channel();
+        let (status, events) = channel();
+        let handle = thread::spawn(move || play_live(&url, 0., 7, &status, rx));
+        let event = events.recv_timeout(Duration::from_secs(12));
+        let _ = tx.send(Control::Stop);
+        assert!(handle.join().unwrap().is_ok());
+        assert_eq!(event.unwrap(), json!({"op":"on-air","seq":7}));
+    }
+}

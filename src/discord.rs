@@ -18,6 +18,9 @@ const DEFAULT_ID: &str = "886578863147192350";
 #[serde(rename_all = "camelCase", default)]
 pub struct DiscordPayload {
     enabled: bool,
+    pause_label: String,
+    artist_label: String,
+    track_label: String,
     title: String,
     artist: String,
     album: Option<String>,
@@ -112,7 +115,7 @@ fn activity(p: &DiscordPayload, now: i64) -> Option<Value> {
     } else {
         &artist
     };
-    let mut a = json!({"name":"NkShawa","type":2,"details":clean(&p.title),"state":if p.paused{clean(&format!("Пауза · {by}"))}else{by.into()}});
+    let mut a = json!({"name":"NkShawa","type":2,"details":clean(&p.title),"state":if p.paused{clean(&format!("{} · {by}",p.pause_label))}else{by.into()}});
     if !p.paused {
         if let (Some(t), Some(d)) = (p.current_sec, p.duration_sec) {
             if (1.0..=86400.0).contains(&d) && (0.0..d).contains(&t) {
@@ -124,10 +127,10 @@ fn activity(p: &DiscordPayload, now: i64) -> Option<Value> {
     if !p.local {
         let mut b = vec![];
         if let Some(url) = p.track_url.as_deref().and_then(|v| link(v, false)) {
-            b.push(json!({"url":url,"label":"Слухати у YouTube Music"}));
+            b.push(json!({"url":url,"label":p.track_label}));
         }
         if let Some(url) = p.artist_url.as_deref().and_then(|v| link(v, true)) {
-            b.push(json!({"url":url,"label":"Виконавець"}));
+            b.push(json!({"url":url,"label":p.artist_label}));
         }
         if !b.is_empty() {
             a["buttons"] = json!(b)

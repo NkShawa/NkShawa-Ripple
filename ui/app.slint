@@ -1,3 +1,10 @@
+export struct RadioStation { id:string, name:string, country:string, description:string, playable:bool }
+export struct LanguageOption { code:string, native-name:string, english:string, flag:image }
+export global Words {
+    in-out property <string> code:"en";
+    pure callback lookup(string,string)->string;
+    pure public function t(key:string)->string {return lookup(code,key);}
+}
 export struct RowMotion { offset:float, velocity:float, pace:float }
 export struct Shelf { title:string, first:int, count:int }
 export struct Row {
@@ -141,7 +148,7 @@ component Btn inherits Rectangle {
     HorizontalLayout {
         alignment:center; spacing:8px;
         if root.graphic: Image {width:root.size;height:root.height;source:root.glyph;image-fit:contain;colorize:root.fg;}
-        if root.caption!="": Text {text:root.caption;vertical-alignment:center;color:root.fg;font-size:15px;font-weight:root.strong ? 680 : 560;}
+        if root.caption!="": Text {text:root.caption;max-width:max(20px,root.width - (root.graphic ? 44px : 14px));overflow:elide;vertical-alignment:center;color:root.fg;font-size:15px;font-weight:root.strong ? 680 : 560;}
     }
     tap:=Click {enabled:!root.disabled;clicked=>{root.hit();}}
 }
@@ -151,7 +158,7 @@ component RatingButton inherits Btn {
     in property <bool> checked;
     active:checked;
     disabled:pending;
-    hint:cloud ? (pending ? "Оновлення лайка…" : checked ? "Зняти лайк у YouTube Music" : "Поставити лайк у YouTube Music") : "Обране NkShawa";
+    hint:cloud ? (pending ? Words.t("Updating like…") : checked ? Words.t("Unlike on YouTube Music") : Words.t("Like on YouTube Music")) : Words.t("NkShawa favorites");
     glyph:pending ? @image-url("../assets/ring.svg") : !cloud ? @image-url("../assets/heart.svg") : checked ? @image-url("../assets/thumb-on.svg") : @image-url("../assets/thumb.svg");
     if pending:Image{
         source:@image-url("../assets/ring.svg");width:22px;height:22px;
@@ -202,14 +209,14 @@ component Track inherits Rectangle {
         background:transparent;
         x:parent.height + 9px;width:max(50px,parent.width - self.x - (root.editing ? 148px : 107px));height:parent.height;
         Label{x:0;width:parent.width;height:parent.height*0.53;y:2px;vertical-alignment:bottom;text:root.item.title;color:root.bright ? #201b27 : Skin.ink;font-size:root.dense ? 16px : 18px;font-weight:640;}
-        Hint{x:0;width:parent.width;y:parent.height*0.53 + 4px;height:parent.height*0.40;vertical-alignment:TextVerticalAlignment.top;text:(root.item.badge=="link" ? "Каталог  ·  " : "") + root.item.by;color:root.bright ? #625a66 : Skin.sub;font-size:root.dense ? 13px : 14px;}
+        Hint{x:0;width:parent.width;y:parent.height*0.53 + 4px;height:parent.height*0.40;vertical-alignment:TextVerticalAlignment.top;text:(root.item.badge=="link" ? Words.t("Catalog  ·  ") : "") + root.item.by;color:root.bright ? #625a66 : Skin.sub;font-size:root.dense ? 13px : 14px;}
     }
     clicker:=Click {clicked=>{root.pick();}}
     if !editing: Hint {x:parent.width - 103px;width:49px;height:parent.height;text:root.item.duration;horizontal-alignment:right;color:root.bright ? #585060 : Skin.sub;}
-    if !editing: Btn {x:parent.width - 49px;y:(parent.height - self.height)/2;height:38px;width:38px;plain:true;active:root.bright;glyph:root.queue ? @image-url("../assets/play.svg") : root.item.collection ? @image-url("../assets/right.svg") : @image-url("../assets/more.svg");size:17px;hint:root.queue ? "Слухати" : root.item.collection ? "Відкрити" : "У чергу";hit=>{if(root.queue){root.pick();}else{if(root.item.collection){root.pick();}else{root.op("actions");}}}}
+    if !editing: Btn {x:parent.width - 49px;y:(parent.height - self.height)/2;height:38px;width:38px;plain:true;active:root.bright;glyph:root.queue ? @image-url("../assets/play.svg") : root.item.collection ? @image-url("../assets/right.svg") : @image-url("../assets/more.svg");size:17px;hint:root.queue ? Words.t("Play") : root.item.collection ? Words.t("Open") : Words.t("Queue");hit=>{if(root.queue){root.pick();}else{if(root.item.collection){root.pick();}else{root.op("actions");}}}}
     if editing: HorizontalLayout {
         x:parent.width - 137px;width:123px;height:parent.height;alignment:center;spacing:1px;
-        for ic[i] in [@image-url("../assets/up.svg"),@image-url("../assets/down.svg"),@image-url("../assets/cross.svg")]: Btn{width:40px;height:parent.height;glyph:ic;plain:true;active:root.bright;hint:i==0 ? "Вище" : i==1 ? "Нижче" : "Прибрати";hit=>{root.op(i==0 ? "up" : i==1 ? "down" : "remove");}}
+        for ic[i] in [@image-url("../assets/up.svg"),@image-url("../assets/down.svg"),@image-url("../assets/cross.svg")]: Btn{width:40px;height:parent.height;glyph:ic;plain:true;active:root.bright;hint:i==0 ? Words.t("Move up") : i==1 ? Words.t("Move down") : Words.t("Remove");hit=>{root.op(i==0 ? "up" : i==1 ? "down" : "remove");}}
     }
 }
 component Option inherits Rectangle {
@@ -253,6 +260,33 @@ export component App inherits Window {
     min-width:mini ? 356px : 960px;min-height:mini ? 510px : 650px;
     preferred-width:1460px; preferred-height:890px;
     default-font-family:"Segoe UI";background:Skin.base;
+    in-out property <bool> radio-open;
+    in-out property <bool> stations-busy;
+    in-out property <bool> live-loading;
+    in-out property <RadioStation> live-station;
+    in-out property <[RadioStation]> stations;
+    in-out property <string> station-query;
+    in-out property <string> result-query;
+    in-out property <string> radio-error;
+    in-out property <int> station-scroll;
+    function dismiss-radio(){root.radio-open=false;focus.focus();}
+    in-out property <int> welcome: -1;
+    in-out property <bool> only-language;
+    in-out property <bool> connecting-welcome;
+    in-out property <[LanguageOption]> languages;
+    in-out property <string> language-name;
+    callback language-filter(string);
+    callback select-language(string);
+    function end-login() {
+        if root.connecting-welcome {root.connecting-welcome=false;if !root.logged-in {root.login-cancel();}}
+    }
+    function finish-welcome() {
+        root.end-login();root.welcome=-1;root.only-language=false;
+        root.language-filter("");root.act("welcome-done",0);focus.focus();
+    }
+    function show-languages(picker:bool) {
+        root.language-filter("");root.only-language=picker;root.welcome=picker ? 0 : 2;
+    }
     in-out property <bool> has-tracks;
     in-out property <bool> playable;
     in-out property <bool> light <=> Skin.light;
@@ -280,7 +314,7 @@ export component App inherits Window {
     in-out property <bool> login-pane;
     in-out property <bool> auto-mix:true;
     in-out property <bool> local-enabled:false;
-    private property <bool> local-song:local-enabled && origin=="На пристрої";
+    private property <bool> local-song:local-enabled && origin==Words.t("On device");
     in-out property <bool> crossfade;
     in-out property <string> rpc-id;
     in-out property <string> rpc-status;
@@ -507,7 +541,7 @@ export component App inherits Window {
             background:root.peach ? #ffcca7 : root.tint;
             if Skin.glass:Glint{light:root.tab-y/3;}
         }
-        for b[i] in [{n:"Головна",ic:@image-url("../assets/home.svg"),k:1},{n:"Навігація",ic:@image-url("../assets/explore.svg"),k:2},{n:"Бібліотека",ic:@image-url("../assets/library.svg"),k:3},{n:"Плеєр",ic:@image-url("../assets/studio.svg"),k:0}]: Rectangle {
+        for b[i] in [{n:Words.t("Home"),ic:@image-url("../assets/home.svg"),k:1},{n:Words.t("Explore"),ic:@image-url("../assets/explore.svg"),k:2},{n:Words.t("Library"),ic:@image-url("../assets/library.svg"),k:3},{n:Words.t("Player"),ic:@image-url("../assets/studio.svg"),k:0}]: Rectangle {
             x:9px;y:72px + i*48px;width:parent.width - 18px;height:48px;border-radius:24px;
             background:h.has-hover ? Skin.film : transparent;
             animate background{duration:Skin.fast;}
@@ -518,13 +552,13 @@ export component App inherits Window {
         Rectangle{x:16px;y:287px;height:1px;width:parent.width - 32px;background:root.light ? #dedde1 : #303030;}
         if root.folded<0.58:Rectangle {
             opacity:clamp(1 - root.folded*2,0,1);x:13px;y:308px;width:parent.width - 26px;height:parent.height - self.y;
-            Btn{x:6px;y:0;width:parent.width - 12px;height:38px;glyph:@image-url("../assets/plus.svg");caption:"Новий плейлист";background:root.light ? #eeeaf4 : #251e34;hit=>{root.new-title="";root.renaming=false;root.deleting=false;root.making=true;}}
+            Btn{x:6px;y:0;width:parent.width - 12px;height:38px;glyph:@image-url("../assets/plus.svg");caption:Words.t("New playlist");background:root.light ? #eeeaf4 : #251e34;hit=>{root.new-title="";root.renaming=false;root.deleting=false;root.making=true;}}
             pins-list:=SmoothScroll{
                 y:55px;height:parent.height - 55px;content-height:max(self.height,(root.pins.length + root.mixes.length + 4)*58px);
                 for n[i] in root.pins.length + root.mixes.length + 4:Rectangle {
                     y:i*58px;width:pins-list.width;height:56px;border-radius:8px;background:ph.has-hover ? Skin.film : transparent;
-                    Label{x:10px;width:parent.width - 20px;y:6px;height:23px;font-size:14px;font-weight:620;text:i==0 ? "Обране" : i==1 ? "Історія" : i==2 ? "Музика, яка сподобалася" : i==3 ? "Виконавці" : i - 4 < root.mixes.length ? root.mixes[i - 4] : root.pins[i - 4 - root.mixes.length];}
-                    Hint{x:10px;width:parent.width - 20px;y:30px;height:20px;font-size:12px;text:i==0 ? "У NkShawa" : i==1 ? "YouTube Music" : i<=3 ? "YouTube Music" : i - 4 < root.mixes.length ? "Мій плейлист" : "Плейлист";}
+                    Label{x:10px;width:parent.width - 20px;y:6px;height:23px;font-size:14px;font-weight:620;text:i==0 ? Words.t("Favorites") : i==1 ? Words.t("History") : i==2 ? Words.t("Liked music") : i==3 ? Words.t("Artists") : i - 4 < root.mixes.length ? root.mixes[i - 4] : root.pins[i - 4 - root.mixes.length];}
+                    Hint{x:10px;width:parent.width - 20px;y:30px;height:20px;font-size:12px;text:i==0 ? Words.t("In NkShawa") : i==1 ? "YouTube Music" : i<=3 ? "YouTube Music" : i - 4 < root.mixes.length ? Words.t("My playlist") : Words.t("Playlist");}
                     ph:=Click{clicked=>{root.start-size=42px;root.target-x=self.absolute-position.x/1px;root.target-y=self.absolute-position.y/1px;if(i<4){root.act(i==0 ? "saved" : i==1 ? "history" : i==2 ? "likes" : "artists",0);}else if(i - 4 < root.mixes.length){root.act("mylist",i - 4);}else{root.act("pin",i - 4 - root.mixes.length);}}}
                 }
             }
@@ -533,6 +567,14 @@ export component App inherits Window {
     focus:=FocusScope{
         width:1px;height:1px;
         key-pressed(event)=>{
+            if root.radio-open {
+                if event.text==Key.Escape {root.dismiss-radio();}
+                return accept;
+            }
+            if root.welcome>=0{
+                if event.text==Key.Escape && (root.only-language || root.welcome>1) {root.finish-welcome();}
+                return accept;
+            }
             if root.gallery>=0{
                 if event.text==Key.Escape {root.gallery=-1;}
                 if event.text==Key.LeftArrow {root.gallery=max(0,root.gallery - 1);}
@@ -580,7 +622,7 @@ export component App inherits Window {
         x:0;y:root.browse ? 11px : 0px;width:root.width;height:66px;
 
 
-        Btn{x:root.browse ? 26px : 15px;width:42px;height:42px;plain:true;glyph:root.browse ? @image-url("../assets/menu.svg") : @image-url("../assets/left.svg");hint:"Меню";hit=>{if(root.browse){root.collapsed=!root.collapsed;}else{if(root.page==0 && !root.can-return){root.go(1);}else{root.act("back",0);}}}}
+        Btn{x:root.browse ? 26px : 15px;width:42px;height:42px;plain:true;glyph:root.browse ? @image-url("../assets/menu.svg") : @image-url("../assets/left.svg");hint:Words.t("Menu");hit=>{if(root.browse){root.collapsed=!root.collapsed;}else{if(root.page==0 && !root.can-return){root.go(1);}else{root.act("back",0);}}}}
         if !root.browse || !root.collapsed:Rectangle{
             x:72px;width:155px;height:44px;
             Image{x:0;width:36px;height:36px;source:@image-url("../assets/icon.png");}
@@ -595,18 +637,20 @@ export component App inherits Window {
             visible:(root.page!=0 || root.cue=="") && !(root.page==8 && root.message!="");
             property <int> pulse:root.search-pulse;
             changed pulse=>{field.focus();field.select-all();}
-            x:root.browse ? root.left : 250px;width:min(480px,parent.width - self.x - 228px);height:46px;border-radius:25px;border-color:root.light ? #c9c5d6 : #ffffff38;
+            x:root.browse ? root.left : 250px;width:min(480px,parent.width - self.x - 359px);height:46px;border-radius:25px;border-color:root.light ? #c9c5d6 : #ffffff38;
             background:field.has-focus ? Skin.over : root.light ? #ffffffaa : #ffffff22;
             Image{x:17px;width:19px;height:19px;source:@image-url("../assets/search.svg");colorize:Skin.ink;}
-            if field.text=="": Hint {x:48px;width:parent.width - 78px;text:"Шукати пісні, альбоми й виконавців";font-size:16px;}
+            if field.text=="": Hint {x:48px;width:parent.width - 78px;text:Words.t("Search songs, artists or stations");font-size:16px;}
             field:=TextInput{x:48px;width:parent.width - 125px;height:parent.height;color:Skin.ink;font-size:16px;single-line:true;vertical-alignment:center;text <=> root.query;accepted=>{focus.focus();root.act("search",0);} key-pressed(event)=>{if event.text==Key.Escape {focus.focus();return accept;}return reject;}}
             if root.query!="":Btn{x:parent.width - 76px;width:34px;height:34px;plain:true;size:16px;glyph:@image-url("../assets/cross.svg");hit=>{root.query="";field.focus();}}
-            Btn{x:parent.width - 40px;width:34px;height:34px;plain:true;glyph:root.query=="" ? @image-url("../assets/right.svg") : @image-url("../assets/arrow.svg");hint:"Знайти";hit=>{root.act("search",0);}}
+            Btn{x:parent.width - 40px;width:34px;height:34px;plain:true;glyph:root.query=="" ? @image-url("../assets/right.svg") : @image-url("../assets/arrow.svg");hint:Words.t("Search");hit=>{root.act("search",0);}}
         }
-        if root.browse && root.account-name!="" && root.width>1230px:Hint{x:parent.width - 410px;width:180px;horizontal-alignment:right;text:root.account-name;}
-        Btn{x:parent.width - 216px;plain:true;glyph:@image-url("../assets/studio.svg");hint:"Студія";active:root.page==8;hit=>{root.studio("studio",0,0);}}
-        Btn{x:parent.width - 166px;plain:true;glyph:@image-url("../assets/queue.svg");hint:"Черга";hit=>{root.act("queue",0);}}
-        Btn{x:parent.width - 115px;plain:true;glyph:root.light ? @image-url("../assets/moon.svg") : @image-url("../assets/sun.svg");hint:"Тема";hit=>{root.act("theme",0);}}
+        if search.visible:Btn{x:search.x + search.width + 9px;width:119px;height:46px;glyph:@image-url("../assets/broadcast.svg");
+            caption:Words.t("Radio");active:root.live-station.id!="";hit=>{focus.focus();root.station-query=root.query;root.act("stations",0);}}
+        if root.browse && root.account-name!="" && root.width>1390px:Hint{x:parent.width - 410px;width:180px;horizontal-alignment:right;text:root.account-name;}
+        Btn{x:parent.width - 216px;plain:true;glyph:@image-url("../assets/studio.svg");hint:Words.t("Studio");active:root.page==8;hit=>{root.studio("studio",0,0);}}
+        Btn{x:parent.width - 166px;plain:true;glyph:@image-url("../assets/queue.svg");hint:Words.t("Queue");hit=>{root.act("queue",0);}}
+        Btn{x:parent.width - 115px;plain:true;glyph:root.light ? @image-url("../assets/moon.svg") : @image-url("../assets/sun.svg");hint:Words.t("Theme");hit=>{root.act("theme",0);}}
         Rectangle{x:parent.width - 63px;width:44px;height:44px;border-radius:22px;
             background:orbit.has-hover ? Skin.over : transparent;
             Image{width:orbit.has-hover ? 38px : 32px;height:self.width;source:@image-url("../assets/ring.svg");
@@ -615,7 +659,7 @@ export component App inherits Window {
                 animate transform-rotation{duration:root.sheet>0 ? 0ms : Skin.fast;}
                 animate transform-scale{duration:Skin.flow;easing:cubic-bezier(0.22,1.16,0.33,1);}
                 animate width{duration:Skin.fast;}}
-            orbit:=Click{accessible-role:button;accessible-label:"Налаштування";accessible-action-default=>{root.act("settings",0);}clicked=>{root.act("settings",0);}}
+            orbit:=Click{accessible-role:button;accessible-label:Words.t("Settings");accessible-action-default=>{root.act("settings",0);}clicked=>{root.act("settings",0);}}
         }
     }
 
@@ -758,7 +802,7 @@ export component App inherits Window {
                 background:hit.has-hover ? #050609b8 : #17131e75;
                 HorizontalLayout {alignment:center;spacing:10px;
                     Image {width:19px;height:parent.height;image-fit:contain;source:root.buffering ? @image-url("../assets/ring.svg") : root.local-enabled && root.song.badge=="link" ? @image-url("../assets/folder.svg") : root.playing ? @image-url("../assets/pause.svg") : @image-url("../assets/play.svg");}
-                    Text {text:root.buffering ? "Відкриваю" : root.playing ? "Пауза" : root.local-enabled && root.song.badge=="link" ? "Обрати файл" : "Слухати";color:white;font-size:hero.width<315px ? 13px : 16px;font-weight:630;vertical-alignment:center;}
+                    Text {text:root.buffering ? Words.t("Opening") : root.playing ? Words.t("Pause") : root.local-enabled && root.song.badge=="link" ? Words.t("Choose file") : Words.t("Play");color:white;font-size:hero.width<315px ? 13px : 16px;font-weight:630;vertical-alignment:center;}
                 }
                 hit:=Click{clicked=>{root.play();}}
             }
@@ -768,7 +812,7 @@ export component App inherits Window {
                 width:83px;height:44px;opacity:max(0,1 - 2.9*root.bubble);
                 Rectangle{x:0px;width:83px;border-radius:22px;background:hover.has-hover ? #1a1624d0 : #16141c94;
                     border-width:1px;border-color:#ffffff26;backdrop-blur:Skin.glass ? 8px : 0px;
-                    Text{text:"Деталі";horizontal-alignment:center;vertical-alignment:center;color:white;font-weight:610;font-size:14px;}}
+                    Text{text:Words.t("Details");horizontal-alignment:center;vertical-alignment:center;color:white;font-weight:610;font-size:14px;}}
 
                 hover:=Click{enabled:!root.details;clicked=>{root.toggle-details();}}
             }
@@ -790,15 +834,15 @@ export component App inherits Window {
                 Rectangle{
                     width:hero.width*0.78;height:hero.height*0.51;
                     opacity:clamp((root.bubble - 0.42)*1.73,0,1);transform-scale:0.70 + root.bubble*0.30;
-                    Text{x:0;width:parent.width - (!root.local-enabled || root.origin=="На пристрої" ? 46px : 90px);text:root.origin + "    ·    " + root.time-end;vertical-alignment:center;color:#ffdcc3;font-size:14px;height:parent.height*0.18;y:0px;overflow:elide;}
+                    Text{x:0;width:parent.width - (!root.local-enabled || root.origin==Words.t("On device") ? 46px : 90px);text:root.origin + "    ·    " + root.time-end;vertical-alignment:center;color:#ffdcc3;font-size:14px;height:parent.height*0.18;y:0px;overflow:elide;}
                     Text{x:0;width:parent.width;y:parent.height*0.2;height:parent.height*0.22;text:root.song.title;color:white;vertical-alignment:center;font-weight:700;font-size:clamp(hero.width*0.06,22px,38px);overflow:elide;}
                     Text{x:0;width:parent.width;y:parent.height*0.43;height:parent.height*0.265;text:root.song.by + (root.song.extra=="" ? "" : "\n"+root.song.extra);vertical-alignment:center;color:#ebe5ea;font-size:clamp(hero.width*0.033,14px,19px);overflow:elide;}
-                    if root.local-enabled && root.origin!="На пристрої":Btn{x:parent.width - 85px;y:0;width:38px;height:38px;glyph:@image-url("../assets/folder.svg");active:true;hint:"Змінити аудіофайл";hit=>{root.act("bind",0);}}
+                    if root.local-enabled && root.origin!=Words.t("On device"):Btn{x:parent.width - 85px;y:0;width:38px;height:38px;glyph:@image-url("../assets/folder.svg");active:true;hint:Words.t("Change audio file");hit=>{root.act("bind",0);}}
                     Btn{x:parent.width - 40px;y:0;width:38px;height:38px;glyph:@image-url("../assets/cross.svg");active:true;hit=>{root.toggle-details();}}
                     HorizontalLayout {y:parent.height*0.72;height:min(50px,hero.height*0.12);spacing:8px;
-                        Btn {width:parent.width - 2*parent.height - 16px;height:parent.height;active:true;glyph:@image-url("../assets/search.svg");caption:hero.width<365px ? "Пошук" : "Виконавець";hit=>{root.act("artist",0);}}
-                        Btn {width:self.height;height:parent.height;active:true;glyph:@image-url("../assets/lyrics.svg");hint:"Текст";hit=>{root.act("lyrics",0);}}
-                        Btn {width:self.height;height:parent.height;active:true;glyph:@image-url("../assets/queue.svg");hint:"Радіо";hit=>{root.act("mix",0);}}
+                        Btn {width:parent.width - 2*parent.height - 16px;height:parent.height;active:true;glyph:@image-url("../assets/search.svg");caption:hero.width<365px ? Words.t("Search") : Words.t("Artist");hit=>{root.act("artist",0);}}
+                        Btn {width:self.height;height:parent.height;active:true;glyph:@image-url("../assets/lyrics.svg");hint:Words.t("Lyrics");hit=>{root.act("lyrics",0);}}
+                        Btn {width:self.height;height:parent.height;active:true;glyph:@image-url("../assets/queue.svg");hint:Words.t("Radio");hit=>{root.act("mix",0);}}
                     }
                 }
             }
@@ -810,12 +854,12 @@ export component App inherits Window {
         opacity:root.visibility-q*Skin.ease(Skin.part(root.arrival,root.leaving ? 0.205 : 0.09,root.leaving ? 0.34 : 0.41));
         transform-scale:0.92 + 0.08*root.visibility-q;
         y:root.top + (root.room - self.height)/2;height:min(root.room - 14px,root.art-size + 24px);
-        Label{x:0;y:1px;height:55px;width:parent.width - 200px;font-size:clamp(root.width*0.028,27px,44px);letter-spacing:-1.35px;font-weight:710;text:"Далі в черзі";}
-        Btn{x:parent.width - 199px;y:6px;glyph:@image-url("../assets/shuffle.svg");hint:"Перемішати";active:root.shuffle;hit=>{root.act("shuffle",0);}}
-        Btn{x:parent.width - 148px;y:6px;glyph:@image-url("../assets/refresh.svg");hint:"Радіо";hit=>{root.act("mix",0);}}
-        Btn{x:parent.width - 96px;y:6px;width:96px;caption:root.editing ? "Готово" : "Змінити";active:root.editing;hit=>{root.editing=!root.editing;}}
-        Hint{x:1px;y:56px;height:27px;width:parent.width;text:root.editing ? "Змінюй порядок стрілками або прибирай пісні" : root.queue.length + " у списку   ·   " + root.origin;}
-        if root.queue.length==0 && !root.busy:Btn{x:0px;y:115px;width:205px;glyph:@image-url("../assets/plus.svg");caption:"Додати пісні";hit=>{root.go(1);}}
+        Label{x:0;y:1px;height:55px;width:parent.width - 200px;font-size:clamp(root.width*0.028,27px,44px);letter-spacing:-1.35px;font-weight:710;text:Words.t("Up next");}
+        Btn{x:parent.width - 199px;y:6px;glyph:@image-url("../assets/shuffle.svg");hint:Words.t("Shuffle");active:root.shuffle;hit=>{root.act("shuffle",0);}}
+        Btn{x:parent.width - 148px;y:6px;glyph:@image-url("../assets/refresh.svg");hint:Words.t("Radio");hit=>{root.act("mix",0);}}
+        Btn{x:parent.width - 96px;y:6px;width:96px;caption:root.editing ? Words.t("Done") : Words.t("Edit");active:root.editing;hit=>{root.editing=!root.editing;}}
+        Hint{x:1px;y:56px;height:27px;width:parent.width;text:root.editing ? Words.t("Use the arrows to reorder songs or remove them") : root.queue.length + Words.t(" in queue   ·   ") + root.origin;}
+        if root.queue.length==0 && !root.busy:Btn{x:0px;y:115px;width:205px;glyph:@image-url("../assets/plus.svg");caption:Words.t("Add songs");hit=>{root.go(1);}}
         rail:=SmoothScroll {
             x:0px;y:100px;width:parent.width;height:max(150px,parent.height - 100px);
             content-height:max(self.height,root.queue.length * root.row-height + 18px);
@@ -913,19 +957,19 @@ export component App inherits Window {
                     }
                     Rectangle{x:clamp(parent.width*0.055,22px,37px);y:0;width:art-card.x - self.x - 12px;height:parent.height;
                         Image{x:0;y:parent.height*0.105;width:19px;height:19px;source:@image-url("../assets/studio.svg");colorize:root.light ? #754ba5 : #e0ceff;}
-                        Text{x:26px;y:parent.height*0.105;height:20px;width:parent.width - 26px;text:root.playing ? "ЗАРАЗ ГРАЄ" : "ПРОДОВЖИТИ";color:root.light ? #633c85 : #ebdaff;letter-spacing:1.55px;font-size:12px;font-weight:700;vertical-alignment:center;}
+                        Text{x:26px;y:parent.height*0.105;height:20px;width:parent.width - 26px;text:root.playing ? Words.t("NOW PLAYING") : Words.t("CONTINUE");color:root.light ? #633c85 : #ebdaff;letter-spacing:1.55px;font-size:12px;font-weight:700;vertical-alignment:center;}
                         Label{opacity:root.caption-in;x:0;y:parent.height*0.225 + 15px*(1 - root.text-slide);height:parent.height*0.253;width:parent.width;font-size:clamp(hero-box.height*0.174,30px,46px);font-weight:740;letter-spacing:-1.1px;text:root.song.title;}
                         Hint{opacity:root.caption-in;x:1px;y:parent.height*0.48 + 12px*(1 - root.text-slide);height:24px;width:parent.width;font-size:16px;text:root.song.by;}
                         Click{clicked=>{root.expand-player(art-card.absolute-position.x,art-card.absolute-position.y,art-card.width);}}
-                        Btn{x:0px;y:parent.height - 68px;width:140px;height:46px;active:true;glyph:root.playing ? @image-url("../assets/pause.svg") : @image-url("../assets/play.svg");caption:root.playing ? "Пауза" : "Слухати";hit=>{root.play();}}
+                        Btn{x:0px;y:parent.height - 68px;width:140px;height:46px;active:true;glyph:root.playing ? @image-url("../assets/pause.svg") : @image-url("../assets/play.svg");caption:root.playing ? Words.t("Pause") : Words.t("Play");hit=>{root.play();}}
                         RatingButton{x:150px;y:parent.height - 68px;width:46px;height:46px;cloud:root.cloud-track;pending:root.rating-busy;checked:root.liked;hit=>{root.act("like",0);}}
-                        Btn{x:206px;y:parent.height - 68px;width:46px;height:46px;glyph:@image-url("../assets/arrow.svg");hint:"Плеєр";hit=>{root.expand-player(art-card.absolute-position.x,art-card.absolute-position.y,art-card.width);}}
+                        Btn{x:206px;y:parent.height - 68px;width:46px;height:46px;glyph:@image-url("../assets/arrow.svg");hint:Words.t("Player");hit=>{root.expand-player(art-card.absolute-position.x,art-card.absolute-position.y,art-card.width);}}
                     }
                 }
                 if feed.width>=840px && root.queue.length>0:Rectangle{
                     x:hero-box.width + 25px;width:parent.width - self.x;y:0;height:hero-box.height;
-                    Label{x:5px;y:0px;height:43px;font-size:22px;font-weight:680;text:"Далі в черзі";}
-                    Btn{x:parent.width - 44px;y:1px;plain:true;glyph:@image-url("../assets/arrow.svg");hint:"Уся черга";hit=>{root.queue-visible=true;root.go(0);}}
+                    Label{x:5px;y:0px;height:43px;font-size:22px;font-weight:680;text:Words.t("Up next");}
+                    Btn{x:parent.width - 44px;y:1px;plain:true;glyph:@image-url("../assets/arrow.svg");hint:Words.t("Full queue");hit=>{root.queue-visible=true;root.go(0);}}
                     for z[q] in min(3,root.queue.length):Rectangle{
                         x:0;y:49px + q*((parent.height - 45px)/3);height:(parent.height - 45px)/3 - 5px;width:parent.width;
                         border-radius:self.height/2;background:qhit.has-hover ? Skin.over : Skin.film;
@@ -944,7 +988,7 @@ export component App inherits Window {
             x:0;y:feed.band + 12px;height:48px;width:feed.width - 45px;content-width:max(self.width,choices.preferred-width + 16px);content-height:self.height;
             choices:=HorizontalLayout{
                 x:0;y:4px;height:36px;spacing:12px;alignment:start;
-                for m in ["Енергія","Щоденні поїздки","Відпочинок","Гарний настрій","Тренування","Сумний","Вечірка","Романтика","Зосередження","Сон"]:Rectangle{
+                for m in [Words.t("Energy"),Words.t("Commute"),Words.t("Relax"),Words.t("Good mood"),Words.t("Workout"),Words.t("Sad"),Words.t("Party"),Words.t("Romance"),Words.t("Focus"),Words.t("Sleep")]:Rectangle{
                     width:ml.preferred-width + 25px;height:36px;border-radius:18px;border-color:Skin.line;border-width:1px;
                     background:mh.has-hover ? Skin.over : root.light ? #ffffffbe : #ffffff19;
                     animate background{duration:Skin.fast;}
@@ -955,16 +999,16 @@ export component App inherits Window {
         }
         if root.shelves.length==0:Rectangle{
             y:feed.band + 91px;height:100px;
-            Label{y:4px;height:38px;text:root.busy ? "Завантаження…" : root.message!="" ? root.message : "Немає рекомендацій";}
-            if !root.busy:Btn{y:49px;width:145px;glyph:@image-url("../assets/refresh.svg");caption:"Оновити";hit=>{root.act("refresh",0);}}
+            Label{y:4px;height:38px;text:root.busy ? Words.t("Loading…") : root.message!="" ? Words.t(root.message) : Words.t("No recommendations");}
+            if !root.busy:Btn{y:49px;width:145px;glyph:@image-url("../assets/refresh.svg");caption:Words.t("Refresh");hit=>{root.act("refresh",0);}}
         }
             for shelf[j] in root.shelves:Rectangle{
                 x:0px;y:feed.band + 64px + j*feed.stride;width:feed.width;height:feed.stride - 12px;
                 visible:self.y + feed.content-y > -feed.stride && self.y + feed.content-y < feed.height;
-                Label{x:1px;y:10px;height:40px;width:parent.width - 198px;font-size:29px;font-weight:690;letter-spacing:-0.85px;text:shelf.title;}
-                Btn{x:parent.width - 188px;y:17px;width:84px;height:36px;caption:"Більше";hit=>{root.shelf-index=j;root.shelf-offset=-strip.content-x/1px;root.act("more",j);}}
-                Btn{x:parent.width - 87px;y:17px;width:36px;height:36px;disabled:strip.content-x>=-1px;glyph:@image-url("../assets/left.svg");hint:"Назад";hit=>{strip.content-x=min(0px,strip.content-x + feed.width + 24px);}}
-                Btn{x:parent.width - 36px;y:17px;width:36px;height:36px;disabled:strip.content-width + strip.content-x<=strip.width + 1px;glyph:@image-url("../assets/right.svg");hint:"Далі";hit=>{strip.content-x=max(strip.width - strip.content-width,strip.content-x - feed.width - 24px);}}
+                Label{x:1px;y:10px;height:40px;width:parent.width - 198px;font-size:29px;font-weight:690;letter-spacing:-0.85px;text:Words.t(shelf.title);}
+                Btn{x:parent.width - 188px;y:17px;width:84px;height:36px;caption:Words.t("More");hit=>{root.shelf-index=j;root.shelf-offset=-strip.content-x/1px;root.act("more",j);}}
+                Btn{x:parent.width - 87px;y:17px;width:36px;height:36px;disabled:strip.content-x>=-1px;glyph:@image-url("../assets/left.svg");hint:Words.t("Back");hit=>{strip.content-x=min(0px,strip.content-x + feed.width + 24px);}}
+                Btn{x:parent.width - 36px;y:17px;width:36px;height:36px;disabled:strip.content-width + strip.content-x<=strip.width + 1px;glyph:@image-url("../assets/right.svg");hint:Words.t("Next");hit=>{strip.content-x=max(strip.width - strip.content-width,strip.content-x - feed.width - 24px);}}
                 strip:=Flickable{
                     x:0px;y:63px;width:parent.width;height:feed.tile + 81px;
                     content-height:self.height;content-width:max(self.width,shelf.count*(feed.tile + 24px) - 24px);
@@ -989,7 +1033,7 @@ export component App inherits Window {
                         Label{x:0;y:parent.width + 11px;width:parent.width - 32px;height:22px;font-size:15px;font-weight:650;text:parent.r.title;}
                         Hint{x:0;y:parent.width + 35px;width:parent.width;height:42px;font-size:14px;wrap:word-wrap;vertical-alignment:TextVerticalAlignment.top;color:root.light ? #544f5e : #b0adb5;text:parent.r.by;}
                         tap:=Click{changed has-hover=>{if(self.has-hover){root.pointed=shelf.first + i;}}pointer-event(e)=>{if(e.button==PointerEventButton.right && e.kind==PointerEventKind.down){root.zoom-at(shelf.first + i,self.absolute-position.x,self.absolute-position.y,self.width);}}clicked=>{root.shelf-index=j;root.shelf-offset=-strip.content-x/1px;root.lift-strip(shelf.first + i,shelf.first,shelf.count,feed.tile,strip.content-x,strip.absolute-position.y);root.start-size=feed.tile;root.open(shelf.first + i,self.absolute-position.x/1px,self.absolute-position.y/1px);}}
-                        if !r.collection:Btn{x:parent.width - 31px;y:parent.width + 6px;width:31px;height:31px;plain:true;glyph:@image-url("../assets/more.svg");hint:"Дії з піснею";hit=>{root.act("actions",shelf.first + i);}}
+                        if !r.collection:Btn{x:parent.width - 31px;y:parent.width + 6px;width:31px;height:31px;plain:true;glyph:@image-url("../assets/more.svg");hint:Words.t("Song actions");hit=>{root.act("actions",shelf.first + i);}}
                     }
                 }
             }
@@ -998,7 +1042,7 @@ export component App inherits Window {
     if !root.mini && (root.page>=2 && root.page<=5):Rectangle{
         opacity:root.restore-amount;
         x:root.left;y:root.top + 18px*(1 - root.restore-amount);width:root.span;height:root.room;
-        if root.back:Btn{x:0;y:12px;glyph:@image-url("../assets/left.svg");hint:"Назад";hit=>{root.act("back",0);}}
+        if root.back:Btn{x:0;y:12px;glyph:@image-url("../assets/left.svg");hint:Words.t("Back");hit=>{root.act("back",0);}}
         private property <float> lift:1 - clamp(root.arrival/0.318,0,1);
         private property <float> drift:1 - (root.leaving ? Skin.ease(1 - lift) : Skin.settle(1 - lift));
         if root.page==5:Rectangle{
@@ -1009,14 +1053,14 @@ export component App inherits Window {
             transform-scale-y:1 - sin(parent.drift*360deg)*0.047;
             Picture{item:{title:"",by:"",extra:"",duration:"",art:root.seed,has-art:root.seed.width>0,color-a:#926bcb,color-b:#f287aa,collection:true,badge:"",number:0,chosen:false};}
         }
-        Label {opacity:root.leaving ? Skin.ease(Skin.part(root.arrival,0.318,0.29)) : root.folding && root.fold-album ? Skin.ease(Skin.part(root.fold,0.34,0.4)) : clamp(1 - parent.drift,0,1);x:(root.page==5 ? 83px : 0px)+(root.back ? 58px : 0px);y:4px;height:57px;width:parent.width - self.x - (root.has-tracks ? 250px : 65px);text:root.heading;font-weight:730;letter-spacing:-1.5px;font-size:clamp(root.width*0.028,30px,45px);}
-        if root.has-tracks:Btn{opacity:root.leaving ? Skin.ease(Skin.part(root.arrival,0.318,0.29)) : 1;x:parent.width - 230px;y:12px;width:174px;glyph:root.playable ? @image-url("../assets/play.svg") : @image-url("../assets/plus.svg");active:true;caption:root.playable ? "Слухати все" : "Усе в чергу";hit=>{root.act("all",0);}}
-        Btn{x:parent.width - 44px;y:12px;glyph:root.personal ? @image-url("../assets/more.svg") : @image-url("../assets/refresh.svg");hint:root.personal ? "Змінити плейлист" : "Оновити";hit=>{if(root.personal){root.new-title=root.heading;root.deleting=false;root.renaming=true;root.making=true;}else{root.act("refresh",0);}}}
+        Label {opacity:root.leaving ? Skin.ease(Skin.part(root.arrival,0.318,0.29)) : root.folding && root.fold-album ? Skin.ease(Skin.part(root.fold,0.34,0.4)) : clamp(1 - parent.drift,0,1);x:(root.page==5 ? 83px : 0px)+(root.back ? 58px : 0px);y:4px;height:57px;width:parent.width - self.x - (root.has-tracks ? 250px : 65px);text:root.personal || root.page==5 ? root.heading : Words.t(root.heading);font-weight:730;letter-spacing:-1.5px;font-size:clamp(root.width*0.028,30px,45px);}
+        if root.has-tracks:Btn{opacity:root.leaving ? Skin.ease(Skin.part(root.arrival,0.318,0.29)) : 1;x:parent.width - 230px;y:12px;width:174px;glyph:root.playable ? @image-url("../assets/play.svg") : @image-url("../assets/plus.svg");active:true;caption:root.playable ? Words.t("Play all") : Words.t("Queue all");hit=>{root.act("all",0);}}
+        Btn{x:parent.width - 44px;y:12px;glyph:root.personal ? @image-url("../assets/more.svg") : @image-url("../assets/refresh.svg");hint:root.personal ? Words.t("Edit playlist") : Words.t("Refresh");hit=>{if(root.personal){root.new-title=root.heading;root.deleting=false;root.renaming=true;root.making=true;}else{root.act("refresh",0);}}}
         if root.page==3:HorizontalLayout{
             y:81px;height:40px;spacing:6px;alignment:start;
-            for b in [{k:"library",n:"Усе"},{k:"saved",n:"Обране"},{k:"songs",n:"Пісні"},{k:"likes",n:"Сподобалося"},{k:"uploads",n:"У хмарі"},{k:"history",n:"Історія"}]:Btn{caption:b.n;width:min(124px,(root.span - 32px)/6);height:38px;active:root.filter==b.k;hit=>{root.act(b.k,0);}}
+            for b in [{k:"library",n:Words.t("All")},{k:"saved",n:Words.t("Favorites")},{k:"songs",n:Words.t("Songs")},{k:"likes",n:Words.t("Liked")},{k:"uploads",n:Words.t("Uploads")},{k:"history",n:Words.t("History")}]:Btn{caption:b.n;width:min(124px,(root.span - 32px)/6);height:38px;active:root.filter==b.k;hit=>{root.act(b.k,0);}}
         }
-        if root.songs.length==0:Label {text:root.busy ? "Завантаження…" : root.message!="" ? root.message : root.personal ? "Додавай пісні через меню ⋯ біля назви" : "Тут поки порожньо";horizontal-alignment:center;y:parent.height*0.43;height:40px;}
+        if root.songs.length==0:Label {text:root.busy ? Words.t("Loading…") : root.message!="" ? Words.t(root.message) : root.personal ? Words.t("Use the ⋯ menu next to a song to add it") : Words.t("Nothing here yet");horizontal-alignment:center;y:parent.height*0.43;height:40px;}
         grid:=SmoothScroll{
             x:0px;y:root.page==3 ? 139px : 83px;
             width:parent.width;height:parent.height - self.y;
@@ -1061,9 +1105,9 @@ export component App inherits Window {
                     transform-scale:Skin.motion && cover-hit.pressed ? 0.956 : 1;animate transform-scale{duration:Skin.fast;}
                     width:parent.width;height:self.width;border-radius:root.square ? 6px : min(self.width*0.25,root.rounding*1px);}
                     Label{x:0;width:parent.width - 32px;y:parent.width + 8px;height:25px;text:root.songs[gslot.idx].title;font-size:18px;font-weight:650;}
-                    Hint{x:0;width:parent.width;y:parent.width + 33px;height:22px;text:(root.songs[gslot.idx].badge=="link" ? "Каталог  ·  " : "") + root.songs[gslot.idx].by;}
+                    Hint{x:0;width:parent.width;y:parent.width + 33px;height:22px;text:(root.songs[gslot.idx].badge=="link" ? Words.t("Catalog  ·  ") : "") + root.songs[gslot.idx].by;}
                     cover-hit:=Click {changed has-hover=>{if(self.has-hover){root.pointed=gslot.idx;}}pointer-event(e)=>{if(e.button==PointerEventButton.right && e.kind==PointerEventKind.down){root.zoom-at(gslot.idx,self.absolute-position.x,self.absolute-position.y,self.width);}}clicked=>{root.lift-grid(gslot.idx,grid.columns,grid.cell,grid.stride,grid.gap,grid.content-y,grid.y,false);root.start-size=self.width;root.open(gslot.idx,self.absolute-position.x / 1px,self.absolute-position.y / 1px);}}
-                    if !root.songs[gslot.idx].collection:Btn{x:parent.width - 31px;y:parent.width + 6px;width:31px;height:31px;plain:true;glyph:@image-url("../assets/more.svg");hint:"Дії з піснею";hit=>{root.act("actions",gslot.idx);}}
+                    if !root.songs[gslot.idx].collection:Btn{x:parent.width - 31px;y:parent.width + 6px;width:31px;height:31px;plain:true;glyph:@image-url("../assets/more.svg");hint:Words.t("Song actions");hit=>{root.act("actions",gslot.idx);}}
                 }
                 if !grid.cards:Track{hide-art:root.returning(gslot.idx) || (root.page==5 && parent.step<1 && grid.content-y==0px && gslot.idx<2*ceil(grid.height/grid.stride));item:root.songs[gslot.idx];dense:root.dense;x:0;width:grid.cell - grid.gap;height:parent.height;pick=>{root.lift-grid(gslot.idx,grid.columns,grid.cell,grid.stride,grid.gap,grid.content-y,grid.y,true);root.start-size=self.height - 14px;root.open(gslot.idx,self.absolute-position.x/1px + 7,self.absolute-position.y/1px + 7);}op(s)=>{root.act(s,gslot.idx);}}
                 if !grid.cards && Skin.glass && gslot.fan<1 && gslot.fan>0:Reflection{phase:gslot.fan;radius:gslot.height/2;}
@@ -1105,9 +1149,9 @@ export component App inherits Window {
         Label{x:89px;width:parent.width - 303px;y:0px;height:44px;font-size:28px;font-weight:710;text:root.song.title;}
         Hint{x:89px;width:parent.width - 135px;y:45px;height:22px;text:root.song.by;}
         Btn{x:parent.width - 50px;y:10px;glyph:@image-url("../assets/cross.svg");hit=>{root.go(0);}}
-        Btn{x:parent.width - 205px;y:10px;width:147px;caption:"Редагувати";hit=>{root.desk=2;root.studio("studio",0,0);}}
+        Btn{x:parent.width - 205px;y:10px;width:147px;caption:Words.t("Edit");hit=>{root.desk=2;root.studio("studio",0,0);}}
         Flickable{y:93px;height:parent.height - 96px;content-height:max(self.height,lyric.preferred-height + 42px);
-            lyric:=Text{x:0px;y:0px;width:parent.width - 44px;wrap:word-wrap;font-size:root.large-type ? 39px : 27px;color:Skin.ink;font-weight:600;text:root.lyrics;vertical-alignment:TextVerticalAlignment.top;}
+            lyric:=Text{x:0px;y:0px;width:parent.width - 44px;wrap:word-wrap;font-size:root.large-type ? 39px : 27px;color:Skin.ink;font-weight:600;text:root.lyrics=="Шукаю текст…" || root.lyrics=="Текст поки недоступний." || root.lyrics=="Для цієї пісні немає тексту." || root.lyrics=="Не вдалося отримати текст." ? Words.t(root.lyrics) : root.lyrics;vertical-alignment:TextVerticalAlignment.top;}
         }
     }
     callback show-hud();
@@ -1132,8 +1176,8 @@ export component App inherits Window {
     in-out property <bool> splitting;
     in-out property <bool> undoable;
     in-out property <string> stats;
-    in-out property <string> stem-note:"Hybrid Demucs   ·   Експорт інструменталу у WAV";
-    in-out property <string> dj-note:"YouTube Music  ·  Вибери джерело радіо";
+    in-out property <string> stem-note:Words.t("Hybrid Demucs   ·   Export instrumental WAV");
+    in-out property <string> dj-note:Words.t("YouTube Music  ·  Choose a radio source");
     in-out property <[float]> controls;
     in-out property <[Row]> dj-rows;
     if root.page==8 && !root.mini:desk-panel:=Rectangle{
@@ -1143,7 +1187,7 @@ export component App inherits Window {
         width:min(1240px,root.span);height:root.room;
         y:root.top - (1 - show-panel)*38px;opacity:min(1,show-panel);
         private property <length> aside:clamp(self.width*0.31,260px,360px);
-        Label{x:0;y:0;width:parent.aside;height:58px;text:"Студія";font-size:38px;font-weight:740;letter-spacing:-1px;}
+        Label{x:0;y:0;width:parent.aside;height:58px;text:Words.t("Studio");font-size:38px;font-weight:740;letter-spacing:-1px;}
         tabs:=Rectangle{x:parent.aside + 22px;y:3px;width:parent.width - self.x;height:51px;border-radius:26px;background:Skin.film;border-width:1px;border-color:Skin.line;
             private property <float> lead:root.desk;
             private property <float> trail:root.desk;
@@ -1156,7 +1200,7 @@ export component App inherits Window {
                 width:step*(1 + span);height:41px - 9px*span;border-radius:21px;background:root.peach ? #ffcfad : root.tint;
                 if Skin.glass:Glint{light:clamp(tabs.lead/3,0,1);}
             }
-            for title[k] in ["AI DJ","Звук","Караоке","Огляд"]:Rectangle{
+            for title[k] in ["AI DJ",Words.t("Sound"),Words.t("Karaoke"),Words.t("Browse")]:Rectangle{
                 x:5px + k*self.width;width:(tabs.width - 10px)/4;height:parent.height;
                 Label{text:title;font-weight:660;horizontal-alignment:center;color:abs((tabs.lead + tabs.trail)*0.5 - k)<0.55 ? #201934 : Skin.ink;}
                 Click{clicked=>{root.desk=k;}}
@@ -1169,27 +1213,27 @@ export component App inherits Window {
             Picture{item:root.song;y:18px;width:min(parent.width - 38px,parent.height - 191px);height:self.width;border-radius:self.width*0.15;}
             Label{x:20px;y:parent.height - 164px;width:parent.width - 40px;height:32px;text:root.song.title;color:white;font-size:22px;font-weight:700;}
             Hint{x:20px;y:parent.height - 128px;width:parent.width - 40px;height:23px;text:root.song.by;color:#f0eaff;}
-            Hint{x:20px;y:parent.height - 97px;width:parent.width - 40px;height:22px;text:root.local-song ? root.file-count+" файлів у бібліотеці" : "YouTube Music";color:#d4c4ed;}
-            Btn{x:17px;y:parent.height - 61px;width:parent.width - 84px;height:43px;active:true;caption:"Бібліотека";hit=>{root.act("library",0);}}
-            Btn{x:parent.width - 61px;y:parent.height - 61px;glyph:@image-url("../assets/arrow.svg");active:true;hint:"Тека студії";hit=>{root.studio("dir",0,0);}}
+            Hint{x:20px;y:parent.height - 97px;width:parent.width - 40px;height:22px;text:root.local-song ? root.file-count+Words.t(" files in library") : "YouTube Music";color:#d4c4ed;}
+            Btn{x:17px;y:parent.height - 61px;width:parent.width - 84px;height:43px;active:true;caption:Words.t("Library");hit=>{root.act("library",0);}}
+            Btn{x:parent.width - 61px;y:parent.height - 61px;glyph:@image-url("../assets/arrow.svg");active:true;hint:Words.t("Studio folder");hit=>{root.studio("dir",0,0);}}
         }
-        for name[j] in ["AI DJ","Обробка аудіо","Редактор LRC","Моя статистика"]:Rectangle{
+        for name[j] in ["AI DJ",Words.t("Audio effects"),Words.t("LRC editor"),Words.t("My stats")]:Rectangle{
             visible:j==root.desk || reveal>0.001;
             private property <float> reveal:j==root.desk ? 1 : 0;
             animate reveal{duration:Skin.motion ? 385ms : 0ms;easing:cubic-bezier(0.16,0.87,0.29,1);}
             x:desk-panel.aside + 22px + (1 - reveal)*(j<root.desk ? -34px : 34px);y:73px + (1 - reveal)*12px;
             transform-scale:0.97 + 0.03*reveal;opacity:reveal*reveal;width:desk-panel.width - desk-panel.aside - 22px;height:desk-panel.height - 77px;
             background:Skin.film;border-color:Skin.line;border-width:1px;border-radius:32px;
-            Label{x:24px;y:12px;width:parent.width - 48px;height:41px;text:j==1 && !root.local-enabled ? "Відтворення" : name;font-size:25px;font-weight:700;}
+            Label{x:24px;y:12px;width:parent.width - 48px;height:41px;text:j==1 && !root.local-enabled ? Words.t("Plays") : name;font-size:25px;font-weight:700;}
             if j==0:Rectangle{x:20px;y:58px;width:parent.width - 40px;height:parent.height - 74px;
-                Hint{x:3px;y:0;height:23px;width:parent.width;text:root.dj-note;}
+                Hint{x:3px;y:0;height:23px;width:parent.width;text:Words.t(root.dj-note);}
                 HorizontalLayout{x:0;y:32px;width:parent.width;height:41px;spacing:7px;
-                    for m[i] in ["Спокій","Енергія","Хвиля"]:Btn{width:(parent.width - 21px)/4;height:40px;caption:root.local-song ? m : i==0 ? (root.song.title=="NkShawa" ? "Для тебе" : "За треком") : i==1 ? "З лайків" : "З історії";disabled:root.analyzing;hit=>{root.studio("dj",i,0);}}
-                    Btn{width:(parent.width - 21px)/4;height:40px;caption:"Скасувати";disabled:!root.analyzing;hit=>{root.studio("cancel",0,0);}}
+                    for m[i] in [Words.t("Chill"),Words.t("Energy"),Words.t("Wave")]:Btn{width:(parent.width - 21px)/4;height:40px;caption:root.local-song ? m : i==0 ? (root.song.title=="NkShawa" ? Words.t("For you") : Words.t("By song")) : i==1 ? Words.t("From likes") : Words.t("From history");disabled:root.analyzing;hit=>{root.studio("dj",i,0);}}
+                    Btn{width:(parent.width - 21px)/4;height:40px;caption:Words.t("Cancel");disabled:!root.analyzing;hit=>{root.studio("cancel",0,0);}}
                 }
                 if root.dj-rows.length==0:Rectangle{x:0;y:81px;width:parent.width;height:parent.height - 140px;
                     Image{source:@image-url("../assets/studio.svg");width:49px;height:49px;y:parent.height/2 - 52px;colorize:root.light ? #7554b1 : #d5c3ff;}
-                    Hint{y:parent.height/2 + 6px;height:54px;text:root.local-song ? (root.analyzing ? "Визначаю ритм та енергію…" : "Вибери настрій для добірки") : (root.analyzing ? "Шукаю схожі пісні…" : "Склади радіо за рекомендаціями YouTube Music");horizontal-alignment:center;wrap:word-wrap;}
+                    Hint{y:parent.height/2 + 6px;height:54px;text:root.local-song ? (root.analyzing ? Words.t("Measuring tempo and energy…") : Words.t("Choose a mood for your mix")) : (root.analyzing ? Words.t("Finding similar songs…") : Words.t("Build a mix from YouTube Music recommendations"));horizontal-alignment:center;wrap:word-wrap;}
                 }
                 Flickable{x:0;y:82px;width:parent.width;height:parent.height - 141px;content-height:max(self.height,root.dj-rows.length*58px);
                     for song[i] in root.dj-rows:Rectangle{x:0;y:i*58px;width:parent.width;height:53px;background:Skin.film;border-radius:21px;
@@ -1201,57 +1245,57 @@ export component App inherits Window {
                     }
                 }
                 HorizontalLayout{y:parent.height - 46px;height:45px;spacing:8px;
-                    for a[k] in ["У чергу","Плейлист","Відновити"]:Btn{width:(parent.width - 16px)/3;caption:a;active:k==0;disabled:k==2 ? !root.undoable : root.dj-rows.length==0;hit=>{root.studio(k==0 ? "apply" : k==1 ? "save-mix" : "undo",0,0);}}
+                    for a[k] in [Words.t("Queue"),Words.t("Playlist"),Words.t("Restore")]:Btn{width:(parent.width - 16px)/3;caption:a;active:k==0;disabled:k==2 ? !root.undoable : root.dj-rows.length==0;hit=>{root.studio(k==0 ? "apply" : k==1 ? "save-mix" : "undo",0,0);}}
                 }
             }
             if j==1 && !root.local-enabled:VerticalLayout{x:22px;y:76px;width:parent.width - 44px;spacing:10px;
-                Option{label:"Радіо YouTube Music";note:"Добирати схожі пісні після завершення черги";checked:root.auto-mix;hit=>{root.act("automix",0);}}
-                Option{label:"Повторювати пісню";checked:root.repeat;hit=>{root.act("repeat",0);}}
-                Option{label:"Індикатор рівня";checked:root.meters;hit=>{root.act("meters",0);}}
+                Option{label:Words.t("YouTube Music radio");note:Words.t("Add similar songs when the queue ends");checked:root.auto-mix;hit=>{root.act("automix",0);}}
+                Option{label:Words.t("Repeat song");checked:root.repeat;hit=>{root.act("repeat",0);}}
+                Option{label:Words.t("Level meter");checked:root.meters;hit=>{root.act("meters",0);}}
             }
             if j==1 && root.local-enabled:fx-pane:=SmoothScroll{x:21px;y:58px;width:parent.width - 42px;height:parent.height - 76px;content-height:max(self.height,1208px);
-                Hint{x:3px;y:0;height:23px;width:parent.width;text:"Для власних файлів   ·   Нижче — Demucs та еквалайзер ↓";}
+                Hint{x:3px;y:0;height:23px;width:parent.width;text:Words.t("Your files   ·   Demucs and equalizer below ↓");}
                 HorizontalLayout{y:33px;height:41px;spacing:6px;
-                    for p[i] in ["Скинути","Бас","Голос","Простір","Караоке"]:Btn{width:(fx-pane.width - 24px)/5;height:39px;caption:p;hit=>{root.studio("preset",i,0);}}
+                    for p[i] in [Words.t("Reset"),Words.t("Bass"),Words.t("Voice"),Words.t("Space"),Words.t("Karaoke")]:Btn{width:(fx-pane.width - 24px)/5;height:39px;caption:p;hit=>{root.studio("preset",i,0);}}
                 }
-                for p[i] in ["Низькі","Середні","Високі","Стереобаза","Відлуння","Smart Volume","Прибрати центр","Компресія"]:Rectangle{
+                for p[i] in [Words.t("Lows"),Words.t("Mids"),Words.t("Highs"),Words.t("Stereo width"),Words.t("Echo"),"Smart Volume",Words.t("Remove center"),Words.t("Compression")]:Rectangle{
                     x:0;y:83px + i*44px;height:43px;width:fx-pane.width;
                     Label{x:4px;width:164px;text:p;font-size:15px;}
                     Range{x:166px;width:parent.width - 240px;visible:i!=5;value:root.controls[i];update(v)=>{root.studio("fx",i,v);}}
                     if i!=5:Hint{x:parent.width - 70px;width:64px;horizontal-alignment:right;text:round(root.controls[i]*(i<4 ? 200 : 100))+"%";}
-                    if i==5:Btn{x:parent.width - 98px;width:96px;height:36px;active:root.controls[i]>0;caption:root.controls[i]>0 ? "Увімк." : "Вимк.";hit=>{root.studio("fx",5,1 - root.controls[5]);}}
+                    if i==5:Btn{x:parent.width - 98px;width:96px;height:36px;active:root.controls[i]>0;caption:root.controls[i]>0 ? Words.t("On") : Words.t("Off");hit=>{root.studio("fx",5,1 - root.controls[5]);}}
                 }
-                Btn{x:0;y:444px;height:39px;width:145px;caption:"Кросфейд";active:root.crossfade;hit=>{root.act("fade",0);}}
+                Btn{x:0;y:444px;height:39px;width:145px;caption:Words.t("Crossfade");active:root.crossfade;hit=>{root.act("fade",0);}}
                 Range{x:166px;y:445px;width:parent.width - 240px;value:(root.fade-seconds - 1)/11;update(v)=>{root.studio("length",0,v);}}
-                Hint{x:parent.width - 62px;y:444px;height:39px;width:60px;text:root.fade-seconds+" с";horizontal-alignment:right;}
+                Hint{x:parent.width - 62px;y:444px;height:39px;width:60px;text:root.fade-seconds+Words.t(" s");horizontal-alignment:right;}
                 Label{x:4px;y:505px;height:29px;text:"AI Vocal Remover";font-size:20px;font-weight:650;}
                 Hint{x:4px;y:540px;height:48px;width:parent.width - 8px;text:root.stem-note;wrap:word-wrap;}
-                Btn{x:0;y:596px;width:232px;active:true;caption:"Створити інструментал";disabled:root.splitting;hit=>{root.studio("split",0,0);}}
-                Btn{x:242px;y:596px;width:151px;caption:"Тека студії";hit=>{root.studio("dir",0,0);}}
-                Label{x:4px;y:663px;height:34px;text:"Еквалайзер   ·   10 смуг";font-size:20px;font-weight:650;}
+                Btn{x:0;y:596px;width:232px;active:true;caption:Words.t("Create instrumental");disabled:root.splitting;hit=>{root.studio("split",0,0);}}
+                Btn{x:242px;y:596px;width:151px;caption:Words.t("Studio folder");hit=>{root.studio("dir",0,0);}}
+                Label{x:4px;y:663px;height:34px;text:Words.t("Equalizer   ·   10 bands");font-size:20px;font-weight:650;}
                 for freq[i] in ["31","63","125","250","500","1k","2k","4k","8k","16k"]:Rectangle{
                     x:i*(fx-pane.width/10);width:fx-pane.width/10;y:710px;height:194px;
-                    Hint{y:0;height:22px;text:round((root.controls[8+i] - 0.5)*24)+" дБ";horizontal-alignment:center;font-size:12px;}
+                    Hint{y:0;height:22px;text:round((root.controls[8+i] - 0.5)*24)+Words.t(" dB");horizontal-alignment:center;font-size:12px;}
                     Rectangle{width:6px;height:130px;y:28px;border-radius:3px;background:Skin.line;}
                     Rectangle{width:22px;height:22px;y:17px + (1 - (slide.pressed ? clamp(1 - slide.mouse-y/130px,0,1) : root.controls[8+i]))*130px;border-radius:11px;background:Skin.ink;}
                     slide:=Click{y:28px;height:130px;pointer-event(e)=>{if e.kind==PointerEventKind.up {root.studio("fx",8+i,clamp(1 - self.mouse-y/self.height,0,1));}}}
                     Hint{y:169px;height:23px;text:freq;horizontal-alignment:center;}
                 }
-                for effect[i] in ["Обертання 8D","Теплота","Реверберація"]:Rectangle{
+                for effect[i] in [Words.t("8D rotation"),Words.t("Warmth"),Words.t("Reverb")]:Rectangle{
                     x:0;width:fx-pane.width;y:930px+i*48px;height:44px;
                     Label{x:4px;width:160px;text:effect;}
                     Range{x:166px;width:parent.width - 240px;value:root.controls[18+i];update(v)=>{root.studio("fx",18+i,v);}}
                     Hint{x:parent.width - 70px;width:65px;horizontal-alignment:right;text:round(root.controls[18+i]*100)+"%";}
                 }
-                Btn{x:0;y:1092px;width:208px;caption:"Зберегти пресет";active:true;hit=>{root.studio("save-preset",0,0);}}
-                Btn{x:220px;y:1092px;width:203px;caption:"Мій пресет";hit=>{root.studio("load-preset",0,0);}}
-                Hint{x:0;y:1150px;height:31px;text:"Власні параметри зберігаються у файлі preset.json";}
+                Btn{x:0;y:1092px;width:208px;caption:Words.t("Save preset");active:true;hit=>{root.studio("save-preset",0,0);}}
+                Btn{x:220px;y:1092px;width:203px;caption:Words.t("My preset");hit=>{root.studio("load-preset",0,0);}}
+                Hint{x:0;y:1150px;height:31px;text:Words.t("Custom settings are saved in preset.json");}
             }
-            if j==2:Btn{x:parent.width - 162px;y:12px;width:141px;height:38px;caption:"Поверх вікон";hit=>{root.show-hud();}}
+            if j==2:Btn{x:parent.width - 162px;y:12px;width:141px;height:38px;caption:Words.t("Always on top");hit=>{root.show-hud();}}
             if j==2:Rectangle{x:21px;y:57px;width:parent.width - 42px;height:parent.height - 73px;
-                Hint{x:0;y:0;height:24px;width:parent.width;text:(root.dirty-text ? "•  " : "") + root.edit-title+"   ·   Рядок "+(root.line-no + 1);}
+                Hint{x:0;y:0;height:24px;width:parent.width;text:(root.dirty-text ? "•  " : "") + root.edit-title+Words.t("   ·   Line ")+(root.line-no + 1);}
                 Rectangle{x:0;y:35px;width:parent.width;height:parent.height - 149px;background:root.light ? #ffffff98 : #130f2199;border-radius:22px;
-                    if root.draft=="":Hint{x:16px;y:12px;height:60px;width:parent.width - 32px;wrap:word-wrap;text:"Встав свій текст. На початку кожного рядка натискай «Час рядка».";}
+                    if root.draft=="":Hint{x:16px;y:12px;height:60px;width:parent.width - 32px;wrap:word-wrap;text:Words.t("Paste your lyrics. Press “Time line” at the start of each line.");}
                     Flickable{x:14px;y:12px;width:parent.width - 28px;height:parent.height - 24px;content-height:max(self.height,edit.preferred-height + 16px);
                         edit:=TextInput{x:0;y:0;width:parent.width;height:max(self.preferred-height,parent.height);font-size:17px;color:Skin.ink;wrap:word-wrap;vertical-alignment:TextVerticalAlignment.top;text <=> root.draft;edited=>{root.dirty-text=true;}}
                     }
@@ -1259,24 +1303,25 @@ export component App inherits Window {
                 HorizontalLayout{y:parent.height - 102px;height:42px;spacing:6px;alignment:start;
                     Btn{width:41px;height:41px;caption:"−";hit=>{root.word-no=0;root.line-no=max(0,root.line-no - 1);}}
                     Btn{width:41px;height:41px;caption:"+";hit=>{root.word-no=0;root.line-no+=1;}}
-                    Btn{width:111px;height:41px;caption:"Час рядка";active:true;hit=>{root.studio("stamp",0,0);}}
-                    Btn{width:105px;height:41px;caption:"Слово "+(root.word-no + 1);hit=>{root.studio("word",0,0);}}
-                    Btn{width:134px;height:41px;caption:"Поточний трек";hit=>{root.studio("load",0,0);}}
+                    Btn{width:111px;height:41px;caption:Words.t("Time line");active:true;hit=>{root.studio("stamp",0,0);}}
+                    Btn{width:105px;height:41px;caption:Words.t("Word ")+(root.word-no + 1);hit=>{root.studio("word",0,0);}}
+                    Btn{width:134px;height:41px;caption:Words.t("Current track");hit=>{root.studio("load",0,0);}}
                 }
                 HorizontalLayout{y:parent.height - 46px;height:44px;spacing:7px;
-                    for a[k] in ["Зберегти LRC","Картка SVG","Відкрити теку"]:Btn{width:(parent.width - 14px)/3;caption:a;active:k==0;hit=>{root.studio(k==0 ? "save" : k==1 ? "card" : "dir",0,0);}}
+                    for a[k] in [Words.t("Save LRC"),Words.t("SVG card"),Words.t("Open folder")]:Btn{width:(parent.width - 14px)/3;caption:a;active:k==0;hit=>{root.studio(k==0 ? "save" : k==1 ? "card" : "dir",0,0);}}
                 }
             }
             if j==3:Rectangle{x:22px;y:66px;width:parent.width - 44px;height:parent.height - 80px;
                 HorizontalLayout{height:42px;y:0;spacing:7px;
-                    for d in [7,30,365]:Btn{caption:d+" дн.";width:(parent.width - 14px)/3;active:root.days==d;hit=>{root.studio("stats",d,0);}}
+                    for d in [7,30,365]:Btn{caption:d+Words.t(" days");width:(parent.width - 14px)/3;active:root.days==d;hit=>{root.studio("stats",d,0);}}
                 }
-                Label{x:4px;y:70px;height:parent.height - 109px;width:parent.width - 8px;vertical-alignment:TextVerticalAlignment.top;wrap:word-wrap;font-size:18px;text:root.stats;}
-                Hint{x:4px;y:parent.height - 34px;height:28px;text:"Від початку користування Studio Flow   ·   Дані на цьому ПК";}
+                Label{x:4px;y:70px;height:parent.height - 109px;width:parent.width - 8px;vertical-alignment:TextVerticalAlignment.top;wrap:word-wrap;font-size:18px;text:Words.t(root.stats);}
+                Hint{x:4px;y:parent.height - 34px;height:28px;text:Words.t("Since you first used Studio Flow   ·   On this PC");}
             }
         }
     }
     dock:=Rectangle{
+        visible:root.live-station.id=="";
         x:root.mini ? 10px : root.browse ? 17px : max(25px,root.left - 18px);
         width:root.width - 2*self.x;height:root.mini ? 138px : 85px;y:root.height - self.height - (root.mini ? 9px : root.browse ? 11px : 16px);
         border-radius:root.mini ? 32px : root.browse ? 44px : 54px;border-width:1px;border-color:Skin.line;
@@ -1300,25 +1345,25 @@ export component App inherits Window {
             }
             Picture{x:0;y:0;width:60px;height:60px;item:root.song;opacity:1 - root.caption-out;transform-scale:0.76 + 0.24*root.text-slide;transform-rotation:-5deg*root.pulse;}
             Label{x:76px;width:parent.width - 77px;y:6px + 17px*(1 - root.text-slide);opacity:root.caption-in;height:25px;text:root.song.title;font-size:17px;font-weight:650;}
-            Hint{x:76px;width:parent.width - 77px;y:34px + 12px*(1 - root.text-slide);opacity:root.caption-in;height:20px;text:root.buffering ? "Відкриваю…" : root.song.by;}
+            Hint{x:76px;width:parent.width - 77px;y:34px + 12px*(1 - root.text-slide);opacity:root.caption-in;height:20px;text:root.buffering ? Words.t("Opening…") : root.song.by;}
             Click{clicked=>{root.act("expand",1);}}
         }
         controls:=HorizontalLayout {
             x:root.mini ? (parent.width - self.width)/2 : parent.width*0.26;
             y:root.mini ? 11px : 14px;width:root.mini ? 157px : (dock.slim ? 139px : 168px);height:56px;alignment:center;spacing:dock.slim ? 3px : 8px;
-            Btn{width:42px;height:56px;plain:true;glyph:@image-url("../assets/prev.svg");hint:"Попередня";hit=>{root.act("prev",0);}}
-            Btn{width:55px;height:55px;active:true;glyph:root.playing ? @image-url("../assets/pause.svg") : @image-url("../assets/play.svg");size:24px;hint:"Відтворення";hit=>{root.play();}}
-            Btn{width:42px;height:56px;plain:true;glyph:@image-url("../assets/next.svg");hint:"Далі";hit=>{root.act("next",0);}}
+            Btn{width:42px;height:56px;plain:true;glyph:@image-url("../assets/prev.svg");hint:Words.t("Previous");hit=>{root.act("prev",0);}}
+            Btn{width:55px;height:55px;active:true;glyph:root.playing ? @image-url("../assets/pause.svg") : @image-url("../assets/play.svg");size:24px;hint:Words.t("Plays");hit=>{root.play();}}
+            Btn{width:42px;height:56px;plain:true;glyph:@image-url("../assets/next.svg");hint:Words.t("Next");hit=>{root.act("next",0);}}
         }
         if !root.mini:HorizontalLayout{
             x:parent.width - self.width - 17px;width:dock.slim ? 258px : 375px;height:46px;alignment:end;spacing:dock.slim ? 0px : 5px;
             if root.cloud-track:RatingButton{width:42px;height:42px;cloud:true;checked:root.liked;pending:root.rating-busy;plain:true;hit=>{root.act("like",0);}}
-            Btn {width:42px;plain:true;active:root.repeat;glyph:@image-url("../assets/repeat.svg");hint:"Повторювати";hit=>{root.act("repeat",0);}}
-            Btn {width:42px;plain:true;glyph:@image-url("../assets/lyrics.svg");hint:"Текст";hit=>{root.act("lyrics",0);}}
-            Btn {width:42px;plain:true;glyph:@image-url("../assets/queue.svg");hint:"Черга";hit=>{root.act("queue",0);}}
-            Btn {width:42px;plain:true;glyph:root.volume>0 ? @image-url("../assets/volume.svg") : @image-url("../assets/mute.svg");hint:"Звук";hit=>{root.act("mute",0);}}
+            Btn {width:42px;plain:true;active:root.repeat;glyph:@image-url("../assets/repeat.svg");hint:Words.t("Repeat");hit=>{root.act("repeat",0);}}
+            Btn {width:42px;plain:true;glyph:@image-url("../assets/lyrics.svg");hint:Words.t("Lyrics");hit=>{root.act("lyrics",0);}}
+            Btn {width:42px;plain:true;glyph:@image-url("../assets/queue.svg");hint:Words.t("Queue");hit=>{root.act("queue",0);}}
+            Btn {width:42px;plain:true;glyph:root.volume>0 ? @image-url("../assets/volume.svg") : @image-url("../assets/mute.svg");hint:Words.t("Sound");hit=>{root.act("mute",0);}}
             if !dock.slim:Range{width:87px;height:46px;value:root.volume;update(v)=>{root.gain(v);}}
-            Btn {width:42px;plain:true;glyph:@image-url("../assets/mini.svg");hint:"Мініплеєр";hit=>{root.act("mini",0);}}
+            Btn {width:42px;plain:true;glyph:@image-url("../assets/mini.svg");hint:Words.t("Mini player");hit=>{root.act("mini",0);}}
         }
         if root.mini:Btn{x:parent.width - 59px;y:16px;plain:true;glyph:@image-url("../assets/mini.svg");hit=>{root.act("mini",0);}}
         if root.mini:Btn{x:13px;y:16px;plain:true;glyph:@image-url("../assets/volume.svg");hit=>{root.act("mute",0);}}
@@ -1392,65 +1437,67 @@ export component App inherits Window {
             x:parent.width - panel.width - 18px;y:8px;width:panel.width;height:panel.height;
             transform-origin:{x:self.width,y:0px};
             transform-scale:0.91 + 0.09*panel.glide;
-        Label{x:0;width:parent.width - 68px;text:"Налаштування";opacity:clamp((root.sheet - 0.26)*3,0,1);y:4px;height:55px;font-size:38px;letter-spacing:-1px;font-weight:710;}
+        Label{x:0;width:parent.width - 68px;text:Words.t("Settings");opacity:clamp((root.sheet - 0.26)*3,0,1);y:4px;height:55px;font-size:38px;letter-spacing:-1px;font-weight:710;}
         Btn{opacity:clamp((root.sheet - 0.28)*3,0,1);x:parent.width - 46px;y:6px;glyph:@image-url("../assets/cross.svg");hit=>{root.act("back",0);}}
         options:=SmoothScroll{
             visible:root.sheet>0.245;
-            height:parent.height - 84px;y:74px;width:parent.width;content-height:max(self.height,root.local-enabled ? 1660px : 1410px);
+            height:parent.height - 84px;y:74px;width:parent.width;content-height:max(self.height,root.local-enabled ? 1840px : 1590px);
             private property <length> col-width:(self.width - 32px)/2;
             VerticalLayout{x:0px;y:(1 - panel.glide)*62px;width:options.col-width;spacing:9px;
-                Hint {opacity:panel.rollout(0);height:30px;text:"Вигляд і відтворення";font-size:16px;}
-                Option{reveal:panel.rollout(0);label:"Студія";note:"AI DJ, звук, караоке й статистика";action:true;hit=>{root.studio("studio",0,0);}}
-                Option{reveal:panel.rollout(1);label:"Світла тема";checked:root.light;hit=>{root.act("theme",0);}}
-                Option{reveal:panel.rollout(2);label:"Рух Fluid";note:"Розгортання, переліт і відділення карток";checked:root.motion;hit=>{root.act("motion",0);}}
-                Option{reveal:panel.rollout(3);label:"Матове скло";checked:root.glass;hit=>{root.act("glass",0);}}
-                Option{reveal:panel.rollout(4);label:"OLED";note:"Чорне тло без градієнтів";checked:root.oled;hit=>{root.act("oled",0);}}
-                Option{reveal:panel.rollout(5);label:"Персиковий акцент";checked:root.peach;hit=>{root.act("peach",0);}}
-                Option{reveal:panel.rollout(6);label:"Квадратні обкладинки";checked:root.square;hit=>{root.act("square",0);}}
-                Option{reveal:panel.rollout(7);label:"Черга ліворуч";checked:root.side;hit=>{root.act("side",0);}}
-                Option{reveal:panel.rollout(8);label:"Широка черга";checked:root.wide;hit=>{root.act("wide",0);}}
-                Option{reveal:panel.rollout(9);label:"Компактні списки";checked:root.dense;hit=>{root.act("dense",0);}}
-                Option{reveal:panel.rollout(10);label:"Кросфейд";note:root.local-enabled ? "Тривалість переходу можна змінити у студії" : "Плавний перехід між доступними треками";checked:root.crossfade;hit=>{root.act("fade",0);}}
-                Option{reveal:panel.rollout(10);label:"Продовжувати радіо";note:"Добирати схожі пісні наприкінці черги";checked:root.auto-mix;hit=>{root.act("automix",0);}}
-                Option{reveal:panel.rollout(10);label:"Локальні файли";note:"Сканувати музику на цьому ПК";checked:root.local-enabled;hit=>{root.act("local-toggle",0);}}
-                if root.local-enabled:Option{reveal:panel.rollout(10);label:"Музика на пристрої";action:true;hit=>{root.act("file",0);}}
-                if root.local-enabled:Option{reveal:panel.rollout(10);label:"Підібрати обкладинки";note:"Пошук назв та виконавців у YouTube Music";action:true;hit=>{root.act("match",0);}}
-                if root.local-enabled:Option{reveal:panel.rollout(10);label:"Імпортовані треки";action:true;hit=>{root.act("import",0);}}
-                Option{reveal:panel.rollout(10);label:"Індикатор рівня";checked:root.meters;note:"Плеєр і мініплеєр";hit=>{root.act("meters",0);}}
-                Option{reveal:panel.rollout(10);label:"Імпорт теми";note:"theme.json у теці студії   ·   Формат SimpPear";action:true;hit=>{root.studio("theme-in",0,0);}}
-                Option{reveal:panel.rollout(10);label:"Експорт теми";note:"Оновити theme.json у теці студії";action:true;hit=>{root.studio("theme-out",0,0);}}
-                Option{reveal:panel.rollout(10);label:"Тека студії";action:true;hit=>{root.studio("dir",0,0);}}
-                Hint{opacity:panel.rollout(0);height:37px;text:"Галерея обкладинок    ·    Правий клік або Alt + Enter";}
+                Hint {opacity:panel.rollout(0);height:30px;text:Words.t("Appearance and playback");font-size:16px;}
+                Option{reveal:panel.rollout(0);label:Words.t("Language");note:root.language-name;action:true;hit=>{root.show-languages(true);}}
+                Option{reveal:panel.rollout(0);label:Words.t("Quick tour");note:Words.t("Replay the quick tour");action:true;hit=>{root.show-languages(false);}}
+                Option{reveal:panel.rollout(0);label:Words.t("Studio");note:Words.t("AI DJ, sound, karaoke and stats");action:true;hit=>{root.studio("studio",0,0);}}
+                Option{reveal:panel.rollout(1);label:Words.t("Light theme");checked:root.light;hit=>{root.act("theme",0);}}
+                Option{reveal:panel.rollout(2);label:Words.t("Fluid motion");note:Words.t("Animate covers and cards as they open");checked:root.motion;hit=>{root.act("motion",0);}}
+                Option{reveal:panel.rollout(3);label:Words.t("Frosted glass");checked:root.glass;hit=>{root.act("glass",0);}}
+                Option{reveal:panel.rollout(4);label:"OLED";note:Words.t("Black background without gradients");checked:root.oled;hit=>{root.act("oled",0);}}
+                Option{reveal:panel.rollout(5);label:Words.t("Peach accent");checked:root.peach;hit=>{root.act("peach",0);}}
+                Option{reveal:panel.rollout(6);label:Words.t("Square covers");checked:root.square;hit=>{root.act("square",0);}}
+                Option{reveal:panel.rollout(7);label:Words.t("Queue on the left");checked:root.side;hit=>{root.act("side",0);}}
+                Option{reveal:panel.rollout(8);label:Words.t("Wide queue");checked:root.wide;hit=>{root.act("wide",0);}}
+                Option{reveal:panel.rollout(9);label:Words.t("Compact lists");checked:root.dense;hit=>{root.act("dense",0);}}
+                Option{reveal:panel.rollout(10);label:Words.t("Crossfade");note:root.local-enabled ? Words.t("Change the duration in Studio") : Words.t("Smooth transitions between available tracks");checked:root.crossfade;hit=>{root.act("fade",0);}}
+                Option{reveal:panel.rollout(10);label:Words.t("Continue song radio");note:Words.t("Find similar songs at the end of the queue");checked:root.auto-mix;hit=>{root.act("automix",0);}}
+                Option{reveal:panel.rollout(10);label:Words.t("Local files");note:Words.t("Scan music on this PC");checked:root.local-enabled;hit=>{root.act("local-toggle",0);}}
+                if root.local-enabled:Option{reveal:panel.rollout(10);label:Words.t("Music on device");action:true;hit=>{root.act("file",0);}}
+                if root.local-enabled:Option{reveal:panel.rollout(10);label:Words.t("Find covers");note:Words.t("Search for titles and artists on YouTube Music");action:true;hit=>{root.act("match",0);}}
+                if root.local-enabled:Option{reveal:panel.rollout(10);label:Words.t("Imported tracks");action:true;hit=>{root.act("import",0);}}
+                Option{reveal:panel.rollout(10);label:Words.t("Level meter");checked:root.meters;note:Words.t("Player and mini player");hit=>{root.act("meters",0);}}
+                Option{reveal:panel.rollout(10);label:Words.t("Import theme");note:Words.t("theme.json in Studio   ·   SimpPear format");action:true;hit=>{root.studio("theme-in",0,0);}}
+                Option{reveal:panel.rollout(10);label:Words.t("Export theme");note:Words.t("Update theme.json in Studio");action:true;hit=>{root.studio("theme-out",0,0);}}
+                Option{reveal:panel.rollout(10);label:Words.t("Studio folder");action:true;hit=>{root.studio("dir",0,0);}}
+                Hint{opacity:panel.rollout(0);height:37px;text:Words.t("Cover gallery   ·   Right click or Alt + Enter");}
             }
             VerticalLayout{x:options.col-width + 32px;y:(1 - panel.glide)*24px;width:options.col-width;spacing:9px;
-                Hint{opacity:panel.rollout(0);height:30px;font-size:16px;text:root.minutes>0 ? "Таймер сну   ·   ще " + root.minutes + " хв" : "Таймер сну";}
+                Hint{opacity:panel.rollout(0);height:30px;font-size:16px;text:root.minutes>0 ? Words.t("Sleep timer   ·   Remaining ") + root.minutes + Words.t(" min") : Words.t("Sleep timer");}
                 HorizontalLayout{opacity:panel.rollout(1);height:46px;spacing:6px;
-                    for m in [15,30,60,90,0]:Btn{width:(options.col-width - 24px)/5;caption:m==0 ? "Вимк." : m+" хв";active:root.minutes==m;hit=>{root.act("sleep",m);}}
+                    for m in [15,30,60,90,0]:Btn{width:(options.col-width - 24px)/5;caption:m==0 ? Words.t("Off") : m+Words.t(" min");active:root.minutes==m;hit=>{root.act("sleep",m);}}
                 }
-                Hint {opacity:panel.rollout(0);height:30px;text:"Підключення";font-size:16px;}
+                Hint {opacity:panel.rollout(0);height:30px;text:Words.t("Connections");font-size:16px;}
                 Option{
                     reveal:panel.rollout(0);
-                    label:!root.account-ready ? "Відновлюю вхід…" : root.reconnect ? "Перевірити вхід у Google" : root.logged-in ? "Акаунт YouTube Music" : "Підключити YouTube Music";
-                    note:!root.account-ready ? "YouTube Music" : root.reconnect ? "Сеанс потребує підтвердження" : root.logged-in ? (root.account-name != "" ? root.account-name + "  ·  Лайки й бібліотека" : "Лайки й бібліотека") : "Гостьовий режим  ·  Вхід Google";
+                    label:!root.account-ready ? Words.t("Restoring sign-in…") : root.reconnect ? Words.t("Check Google sign-in") : root.logged-in ? Words.t("YouTube Music account") : Words.t("Connect YouTube Music");
+                    note:!root.account-ready ? "YouTube Music" : root.reconnect ? Words.t("Please confirm your session") : root.logged-in ? (root.account-name != "" ? root.account-name + Words.t("  ·  Likes and library") : Words.t("Likes and library")) : Words.t("Guest mode  ·  Google sign-in");
                     action:true;
                     hit=>{if(root.account-ready){if(root.logged-in){root.account-pane=true;}else{root.login-pane=true;}}}
                 }
-                if root.local-enabled:Option{reveal:panel.rollout(1);label:"Імпорт з Google Takeout";note:"Відкрити теку для CSV та власних аудіофайлів";action:true;hit=>{root.act("folder",0);}}
-                Option{reveal:panel.rollout(2);label:"Discord Rich Presence";checked:root.rpc;note:root.rpc-status;hit=>{root.act("rpc",0);}}
-                Option{reveal:panel.rollout(3);label:"Приховувати на паузі";checked:root.rpc-private;hit=>{root.act("privacy",0);}}
-                Option{reveal:panel.rollout(4);label:"Показувати обкладинку";checked:root.rpc-art;hit=>{root.act("rpcart",0);}}
-                if root.local-enabled:Option{reveal:panel.rollout(5);label:"Показувати локальні треки";checked:root.rpc-local;hit=>{root.act("rpclocal",0);}}
+                if root.local-enabled:Option{reveal:panel.rollout(1);label:Words.t("Import from Google Takeout");note:Words.t("Open the folder for CSV and audio files");action:true;hit=>{root.act("folder",0);}}
+                Option{reveal:panel.rollout(2);label:"Discord Rich Presence";checked:root.rpc;note:Words.t(root.rpc-status);hit=>{root.act("rpc",0);}}
+                Option{reveal:panel.rollout(3);label:Words.t("Hide when paused");checked:root.rpc-private;hit=>{root.act("privacy",0);}}
+                Option{reveal:panel.rollout(4);label:Words.t("Show cover");checked:root.rpc-art;hit=>{root.act("rpcart",0);}}
+                if root.local-enabled:Option{reveal:panel.rollout(5);label:Words.t("Show local tracks");checked:root.rpc-local;hit=>{root.act("rpclocal",0);}}
                 Glass{opacity:panel.rollout(3);height:61px;
-                    if root.rpc-id=="":Hint{x:21px;text:"Власний Discord Application ID";width:parent.width - 106px;}
+                    if root.rpc-id=="":Hint{x:21px;text:Words.t("Custom Discord Application ID");width:parent.width - 106px;}
                     TextInput{x:21px;width:parent.width - 100px;color:Skin.ink;vertical-alignment:center;single-line:true;text <=> root.rpc-id;accepted=>{root.act("saveid",0);}}
-                    Btn{x:parent.width - 53px;glyph:@image-url("../assets/check.svg");hint:"Зберегти";hit=>{root.act("saveid",0);}}
+                    Btn{x:parent.width - 53px;glyph:@image-url("../assets/check.svg");hint:Words.t("Save");hit=>{root.act("saveid",0);}}
                 }
-                Option{reveal:panel.rollout(6);label:"Телефон як пульт";note:root.phone-on ? root.phone : "Приватна Wi-Fi мережа  ·  30 хвилин";checked:root.phone-on;hit=>{root.act("phone",0);}}
-                Hint{opacity:panel.rollout(0);height:30px;font-size:16px;text:"Plugin Store   ·   Вбудовані розширення";}
-                Option{reveal:panel.rollout(7);label:"Великі тексти";note:"Збільшений шрифт на сторінці тексту";checked:root.large-type;hit=>{root.act("large-type",0);}}
-                Option{reveal:panel.rollout(8);label:"Монохром";note:"Чорно-біла обкладинка в плеєрі й мініплеєрі";checked:root.mono;hit=>{root.act("mono",0);}}
-                Option{reveal:panel.rollout(9);label:"Назва треку";note:"Показувати повідомлення на початку пісні";checked:root.notify;hit=>{root.act("notify",0);}}
-                Option{reveal:panel.rollout(10);label:"Перерва";note:"Нагадувати кожні 45 хвилин прослуховування";checked:root.breaks;hit=>{root.act("breaks",0);}}
+                Option{reveal:panel.rollout(6);label:Words.t("Phone remote");note:root.phone-on ? root.phone : Words.t("Private Wi-Fi  ·  30 minutes");checked:root.phone-on;hit=>{root.act("phone",0);}}
+                Hint{opacity:panel.rollout(0);height:30px;font-size:16px;text:Words.t("Plugin Store   ·   Built-in extensions");}
+                Option{reveal:panel.rollout(7);label:Words.t("Large text");note:Words.t("Larger type on the lyrics screen");checked:root.large-type;hit=>{root.act("large-type",0);}}
+                Option{reveal:panel.rollout(8);label:Words.t("Monochrome");note:Words.t("Grayscale covers in both players");checked:root.mono;hit=>{root.act("mono",0);}}
+                Option{reveal:panel.rollout(9);label:Words.t("Track title");note:Words.t("Notify when a song starts");checked:root.notify;hit=>{root.act("notify",0);}}
+                Option{reveal:panel.rollout(10);label:Words.t("Take a break");note:Words.t("Remind me every 45 minutes");checked:root.breaks;hit=>{root.act("breaks",0);}}
             }
         }
     }
@@ -1465,7 +1512,7 @@ export component App inherits Window {
     animate notice-open{duration:Skin.motion ? 280ms : 0ms;easing:ease-out;}
     if root.message!="" && !root.login-pane && !(root.browse && root.songs.length==0):Rectangle{
         opacity:root.notice-open;transform-scale:0.76 + 0.24*Skin.settle(root.notice-open);width:root.page==8 && !root.mini ? min(480px,root.width - 478px) : min(root.width - 28px,620px);x:root.page==8 && !root.mini ? 250px : (root.width - self.width)/2;y:root.page==8 && !root.mini ? 8px : dock.y - 59px;height:49px;background:#fffdfb;border-radius:28px;
-        Text{x:19px;width:parent.width - 58px;text:root.message;overflow:elide;vertical-alignment:center;color:#221d29;font-size:15px;font-weight:600;}
+        Text{x:19px;width:parent.width - 58px;text:Words.t(root.message);overflow:elide;vertical-alignment:center;color:#221d29;font-size:15px;font-weight:600;}
         Btn{x:parent.width - 44px;width:38px;height:38px;active:true;glyph:@image-url("../assets/cross.svg");size:16px;hit=>{root.message="";}}
     }
     if (root.picking>=0 || root.action-open>0) && !mini:Rectangle{
@@ -1486,19 +1533,19 @@ export component App inherits Window {
                 x:17px;y:89px;width:360px;spacing:8px;alignment:start;
                 if root.menu-cloud:Btn{
                     width:360px;height:48px;active:root.menu-liked;disabled:root.menu-busy;
-                    caption:root.menu-busy ? "Оновлюю…" : root.menu-liked ? "Зняти лайк у YouTube Music" : "Подобається в YouTube Music";
+                    caption:root.menu-busy ? Words.t("Updating…") : root.menu-liked ? Words.t("Unlike on YouTube Music") : Words.t("Like on YouTube Music");
                     glyph:root.menu-liked ? @image-url("../assets/thumb-on.svg") : @image-url("../assets/thumb.svg");
                     hit=>{root.act("rate-item",root.picking);root.picking=-1;}
                 }
-                for action in [{k:"nextup",n:"Відтворити наступною",ic:@image-url("../assets/next.svg")},{k:"add",n:"У кінець черги",ic:@image-url("../assets/queue.svg")},{k:"star",n:root.favorite ? "Прибрати з обраного NkShawa" : "В обране NkShawa",ic:@image-url("../assets/heart.svg")},{k:"choose-list",n:"Додати до плейлиста",ic:@image-url("../assets/plus.svg")}]:Btn{
+                for action in [{k:"nextup",n:Words.t("Play next"),ic:@image-url("../assets/next.svg")},{k:"add",n:Words.t("Add to queue"),ic:@image-url("../assets/queue.svg")},{k:"star",n:root.favorite ? Words.t("Remove from NkShawa favorites") : Words.t("Save to NkShawa favorites"),ic:@image-url("../assets/heart.svg")},{k:"choose-list",n:Words.t("Add to playlist"),ic:@image-url("../assets/plus.svg")}]:Btn{
                     width:360px;height:48px;caption:action.n;glyph:action.ic;
                     hit=>{if(action.k=="choose-list"){root.choosing=true;}else{root.act(action.k,root.picking);root.picking=-1;}}
                 }
-                if root.personal:Btn{caption:"Прибрати з плейлиста";width:360px;height:48px;glyph:@image-url("../assets/minus.svg");hit=>{root.act("unlist",root.picking);root.picking=-1;}}
+                if root.personal:Btn{caption:Words.t("Remove from playlist");width:360px;height:48px;glyph:@image-url("../assets/minus.svg");hit=>{root.act("unlist",root.picking);root.picking=-1;}}
             }
             if root.choosing:Rectangle{
                 x:17px;y:89px;width:360px;height:264px;
-                Btn{width:360px;y:0;height:46px;active:true;caption:"Новий плейлист";glyph:@image-url("../assets/plus.svg");hit=>{root.new-title="";root.renaming=false;root.deleting=false;root.making=true;}}
+                Btn{width:360px;y:0;height:46px;active:true;caption:Words.t("New playlist");glyph:@image-url("../assets/plus.svg");hit=>{root.new-title="";root.renaming=false;root.deleting=false;root.making=true;}}
                 Flickable{y:58px;height:200px;content-height:max(self.height,root.mixes.length*53px);
                     for name[i] in root.mixes:Btn{x:0;y:i*53px;width:360px;height:46px;caption:name;hit=>{root.act("append",i);root.picking=-1;}}
                 }
@@ -1512,15 +1559,15 @@ export component App inherits Window {
         Rectangle{
             transform-scale:0.76 + 0.24*Skin.settle(root.title-open);width:418px;height:232px;border-radius:25px;background:root.light ? #fffafd : #241f32;
             Click{}
-            Label{x:24px;y:20px;height:34px;text:root.deleting ? "Видалити плейлист?" : root.renaming ? "Змінити назву" : "Новий плейлист";font-size:23px;font-weight:700;}
-            Hint{x:24px;y:55px;height:22px;text:root.deleting ? "Видалиться лише список у NkShawa" : "Зберігається в NkShawa на цьому ПК";}
+            Label{x:24px;y:20px;height:34px;text:root.deleting ? Words.t("Delete playlist?") : root.renaming ? Words.t("Rename") : Words.t("New playlist");font-size:23px;font-weight:700;}
+            Hint{x:24px;y:55px;height:22px;text:root.deleting ? Words.t("Only the playlist in NkShawa will be deleted") : Words.t("Saved in NkShawa on this PC");}
             Glass{x:24px;y:91px;width:370px;height:46px;border-radius:12px;
-                if title.text=="":Hint{x:14px;text:"Назва плейлиста";}
+                if title.text=="":Hint{x:14px;text:Words.t("Playlist name");}
                 title:=TextInput{enabled:!root.deleting;x:13px;width:342px;height:46px;vertical-alignment:center;color:Skin.ink;single-line:true;text <=> root.new-title;accepted=>{root.act(root.deleting ? "drop-list" : root.renaming ? "rename" : "create",0);}}
             }
-            if root.renaming && !root.deleting:Btn{x:20px;y:159px;width:68px;glyph:@image-url("../assets/minus.svg");hint:"Видалити плейлист";hit=>{root.deleting=true;root.new-title=root.heading;}}
-            Btn{x:103px;y:159px;width:138px;caption:"Скасувати";hit=>{root.making=false;}}
-            Btn{x:251px;y:159px;width:143px;caption:root.deleting ? "Видалити" : root.renaming ? "Зберегти" : "Створити";disabled:root.new-title=="";active:true;hit=>{root.act(root.deleting ? "drop-list" : root.renaming ? "rename" : "create",0);}}
+            if root.renaming && !root.deleting:Btn{x:20px;y:159px;width:68px;glyph:@image-url("../assets/minus.svg");hint:Words.t("Delete playlist");hit=>{root.deleting=true;root.new-title=root.heading;}}
+            Btn{x:103px;y:159px;width:138px;caption:Words.t("Cancel");hit=>{root.making=false;}}
+            Btn{x:251px;y:159px;width:143px;caption:root.deleting ? Words.t("Delete") : root.renaming ? Words.t("Save") : Words.t("Create");disabled:root.new-title=="";active:true;hit=>{root.act(root.deleting ? "drop-list" : root.renaming ? "rename" : "create",0);}}
         }
         if !root.making:TouchArea{}
     }
@@ -1531,12 +1578,12 @@ export component App inherits Window {
             width:472px;height:314px;border-radius:32px;background:Skin.light ? #fff6ee : #242333;
             Click{}
             Label{x:24px;y:20px;height:35px;width:365px;text:root.account-name!="" ? root.account-name : "YouTube Music";font-size:22px;font-weight:700;}
-            Btn{x:parent.width - 64px;y:16px;plain:true;glyph:@image-url("../assets/cross.svg");hint:"Закрити";hit=>{root.account-pane=false;}}
-            Hint{x:24px;y:61px;width:420px;height:50px;wrap:word-wrap;text:root.reconnect ? "Не вдалося підтвердити вхід. Перевір з’єднання або увійди ще раз." : "Лайки синхронізуються з YouTube Music. Від’єднання видалить збережений вхід на цьому комп’ютері.";}
-            Btn{x:24px;y:126px;width:424px;height:46px;active:true;caption:"Перевірити з’єднання";hit=>{root.account-pane=false;root.act("verify-account",0);}}
-            Btn{x:24px;y:184px;width:424px;height:46px;caption:"Увійти повторно";hit=>{root.account-pane=false;root.login-status="";root.login-pane=true;}}
-            Btn{x:24px;y:242px;width:200px;height:46px;caption:"Скасувати";hit=>{root.account-pane=false;}}
-            Btn{x:234px;y:242px;width:214px;height:46px;caption:"Від’єднати Google";hit=>{root.account-pane=false;root.act("logout",0);}}
+            Btn{x:parent.width - 64px;y:16px;plain:true;glyph:@image-url("../assets/cross.svg");hint:Words.t("Close");hit=>{root.account-pane=false;}}
+            Hint{x:24px;y:61px;width:420px;height:50px;wrap:word-wrap;text:root.reconnect ? Words.t("Could not verify your account. Check your connection or sign in again.") : Words.t("Likes sync with YouTube Music. Disconnecting removes the saved sign-in on this PC.");}
+            Btn{x:24px;y:126px;width:424px;height:46px;active:true;caption:Words.t("Check connection");hit=>{root.account-pane=false;root.act("verify-account",0);}}
+            Btn{x:24px;y:184px;width:424px;height:46px;caption:Words.t("Sign in again");hit=>{root.account-pane=false;root.login-status="";root.login-pane=true;}}
+            Btn{x:24px;y:242px;width:200px;height:46px;caption:Words.t("Cancel");hit=>{root.account-pane=false;}}
+            Btn{x:234px;y:242px;width:214px;height:46px;caption:Words.t("Disconnect Google");hit=>{root.account-pane=false;root.act("logout",0);}}
         }
     }
     if root.login-pane || root.login-open>0: Rectangle{
@@ -1546,16 +1593,16 @@ export component App inherits Window {
         Rectangle{
             transform-scale:0.82 + 0.18*Skin.settle(root.login-open);width:560px;height:445px;border-radius:43px;background:Skin.light ? #fff6ee : #242333;
             Click {}
-            Label{x:30px;width:435px;y:24px;height:44px;font-size:25px;text:"YouTube Music  ·  Вхід Google";}
+            Label{x:30px;width:435px;y:24px;height:44px;font-size:25px;text:Words.t("YouTube Music  ·  Google sign-in");}
             Btn{x:parent.width - 67px;y:23px;glyph:@image-url("../assets/cross.svg");hit=>{root.login-pane=false;root.login-cancel();}}
-            Hint{x:30px;y:74px;height:56px;width:500px;wrap:word-wrap;text:"Натисни кнопку нижче, щоб увійти в Google у вікні YouTube Music — бібліотека й вподобані підключаться автоматично.";}
-            Btn{x:30px;y:138px;width:270px;height:48px;active:true;strong:true;caption:"Увійти через Google";hit=>{root.login-browser();}}
-            Hint{x:30px;y:202px;height:24px;width:500px;text:"Або встав Cookie / заголовки з music.youtube.com:";}
+            Hint{x:30px;y:74px;height:56px;width:500px;wrap:word-wrap;text:Words.t("Sign in with Google in the YouTube Music window to connect your library and likes.");}
+            Btn{x:30px;y:138px;width:270px;height:48px;active:true;strong:true;caption:Words.t("Sign in with Google");hit=>{root.login-browser();}}
+            Hint{x:30px;y:202px;height:24px;width:500px;text:Words.t("Or paste cookies or headers from music.youtube.com");}
             Glass{x:30px;y:232px;width:500px;height:46px;
-                if ck.text=="":Hint{x:18px;text:"SAPISID=...; SID=... або заголовки DevTools";}
+                if ck.text=="":Hint{x:18px;text:Words.t("Cookie or DevTools headers");}
                 ck:=TextInput{x:18px;width:464px;color:Skin.ink;single-line:true;vertical-alignment:center;}}
-            Label{x:30px;y:290px;width:500px;height:74px;wrap:word-wrap;font-size:14px;text:root.login-status;}
-            Btn{x:30px;y:374px;width:220px;caption:"Підключити Cookie";hit=>{if(ck.text!=""){root.login-cookie(ck.text);ck.text="";}}}
+            Label{x:30px;y:290px;width:500px;height:74px;wrap:word-wrap;font-size:14px;text:Words.t(root.login-status);}
+            Btn{x:30px;y:374px;width:220px;caption:Words.t("Connect with cookie");hit=>{if(ck.text!=""){root.login-cookie(ck.text);ck.text="";}}}
         }
         if !root.login-pane:TouchArea{}
     }
@@ -1582,15 +1629,198 @@ export component App inherits Window {
         Btn{opacity:parent.blend;x:parent.width - 74px;active:true;disabled:root.gallery==root.songs.length - 1;glyph:@image-url("../assets/right.svg");hit=>{root.gallery+=1;}}
         if root.gallery<0:TouchArea{}
     }
+    // The station browser has its own request, selection and loading state.
+    if root.live-station.id!="" && !root.mini && !root.settings-open:Rectangle {
+        width:min(830px, root.width - 50px);height:72px;y:root.height - 95px;
+        background:Skin.light ? #fffaf5 : #272138;border-radius:36px;
+        border-width:1px;border-color:Skin.line;
+        Click{clicked=>{root.radio-open=true;}}
+        Image{x:22px;width:28px;height:28px;source:@image-url("../assets/broadcast.svg");colorize:Skin.accent;}
+        Label{x:68px;width:parent.width - 375px;y:9px;height:29px;text:root.live-station.name;font-weight:670;}
+        Hint{x:68px;y:36px;height:22px;width:parent.width - 375px;text:root.live-loading ? Words.t("Connecting to station…") : Words.t("On air");}
+        Btn{x:parent.width - 299px;plain:true;glyph:root.volume>0 ? @image-url("../assets/volume.svg") : @image-url("../assets/mute.svg");hit=>{root.act("mute",0);}}
+        Range{x:parent.width - 250px;width:150px;height:50px;value:root.volume;update(v)=>{root.gain(v);}}
+        Btn{x:parent.width - 62px;width:48px;height:48px;glyph:@image-url("../assets/stop.svg");active:true;hint:Words.t("Stop radio");hit=>{root.act("stop-radio",0);}}
+    }
+    if root.live-station.id!="" && root.mini:Btn{x:20px;y:root.height - 90px;width:root.width - 40px;height:60px;caption:root.live-station.name;active:true;glyph:@image-url("../assets/stop.svg");hit=>{root.act("stop-radio",0);}}
+    private property <float> tuner:root.radio-open ? 1 : 0;
+    animate tuner{duration:Skin.motion ? 330ms : 0ms;easing:cubic-bezier(0.23,0.97,0.32,1);}
+    if (root.radio-open || root.tuner>0) && !root.mini:Rectangle {
+        opacity:root.tuner;background:#080616a8;
+        Click{clicked=>{root.dismiss-radio();}}
+        tuner-window:=Rectangle{
+            width:min(890px,root.width - 48px);height:min(730px,root.height - 44px);
+            border-radius:40px;clip:true;
+            border-width:1px;border-color:Skin.line;
+            background:Skin.light ? @linear-gradient(136deg,#f9ede3,#f9f6ff 45%,#efeaff) : @linear-gradient(138deg,#40304c,#211d32 51%,#181c2b);
+            transform-origin:{x:self.width*0.61,y:0px};
+            transform-scale:0.74 + 0.26*Skin.settle(root.tuner);
+            Click{}
+            Rectangle{x:28px;y:24px;width:49px;height:49px;border-radius:18px;background:@linear-gradient(135deg,#ffd3a1,#cdb5ff);
+                Image{source:@image-url("../assets/broadcast.svg");colorize:#22162f;width:30px;height:30px;}
+            }
+            Label{x:91px;y:21px;height:33px;width:parent.width - 195px;font-size:26px;font-weight:720;text:Words.t("Live radio");}
+            Hint{x:91px;y:53px;height:22px;font-size:13px;text:"Radio Browser  ·  " + Words.t("News and talk");}
+            Btn{x:parent.width - 75px;y:24px;plain:true;hint:Words.t("Close");glyph:@image-url("../assets/cross.svg");hit=>{root.dismiss-radio();}}
+            Glass{x:28px;y:94px;width:parent.width - 56px;height:54px;
+                Image{x:19px;width:20px;height:20px;source:@image-url("../assets/search.svg");colorize:Skin.ink;}
+                if root.station-query=="":Hint{x:53px;width:parent.width - 192px;text:Words.t("Find a radio station");}
+                tune-search:=TextInput{x:53px;width:parent.width - 247px;height:parent.height;vertical-alignment:center;single-line:true;
+                    color:Skin.ink;font-size:17px;text <=> root.station-query;
+                    accepted=>{root.act("stations",0);}
+                    key-pressed(e)=>{if e.text==Key.Escape {root.dismiss-radio();return accept;}return reject;}}
+                if root.station-query!="":Btn{x:parent.width - 175px;plain:true;glyph:@image-url("../assets/cross.svg");size:16px;hit=>{root.station-query="";tune-search.focus();root.act("stations",0);}}
+                Btn{x:parent.width - 132px;width:126px;height:42px;active:true;caption:Words.t("Search");hit=>{root.act("stations",0);}}
+            }
+            Label{x:30px;y:159px;width:parent.width - 132px;height:40px;font-size:19px;font-weight:670;
+                text:root.stations-busy ? Words.t("Loading…") : root.radio-error!="" ? Words.t(root.radio-error) : root.stations.length==0 ? Words.t("No stations found") : (root.result-query=="" ? Words.t("Popular stations") : Words.t("Radio stations"))+"   ·   "+root.stations.length;}
+            Btn{x:parent.width - 74px;y:157px;plain:true;glyph:@image-url("../assets/refresh.svg");hint:Words.t("Try again");hit=>{root.act("stations",0);}}
+            if root.stations-busy:Image{width:44px;height:44px;source:@image-url("../assets/ring.svg");transform-rotation:Skin.motion ? 360deg*animation-tick()/1200ms : 0deg;}
+            if !root.stations-busy && root.stations.length==0 && root.radio-error=="":Hint{width:parent.width - 80px;text:Words.t("Try a shorter station name.");horizontal-alignment:center;}
+            channel-list:=SmoothScroll{
+                x:26px;y:207px;width:parent.width - 52px;height:parent.height - 298px;
+                scroll-id:root.station-scroll;content-height:max(self.height,root.stations.length*75px);
+                for row[i] in root.stations:Rectangle{
+                    y:i*75px;width:channel-list.width;height:67px;
+                    private property <bool> selected:root.live-station.id==row.id;
+                    background:selected ? (Skin.light ? #dcc6ff : #6c527f) : tune-hit.has-hover && row.playable ? Skin.over : Skin.film;
+                    border-width:1px;border-color:Skin.line;border-radius:22px;
+                    animate background{duration:Skin.fast;}
+                    Rectangle{x:12px;height:43px;width:43px;border-radius:16px;background:mod(i,3)==0 ? #d7c2ff : mod(i,3)==1 ? #ffc8ac : #b1e0df;
+                        Label{color:#292139;horizontal-alignment:center;font-size:14px;font-weight:770;text:row.country!="" ? row.country : "FM";}
+                    }
+                    Label{x:69px;y:10px;width:parent.width - 260px;height:24px;font-size:17px;font-weight:670;text:row.name;}
+                    Hint{x:69px;y:34px;width:parent.width - 260px;height:22px;font-size:13px;text:row.description;}
+                    if !row.playable:Hint{x:parent.width - 177px;width:159px;text:Words.t("Station details only");horizontal-alignment:right;font-size:13px;wrap:word-wrap;}
+                    tune-hit:=Click{enabled:row.playable;clicked=>{root.act("tune",i);}}
+                    if row.playable:Btn{x:parent.width - 182px;width:170px;height:43px;size:17px;active:parent.selected;
+                        glyph:parent.selected ? @image-url("../assets/stop.svg") : @image-url("../assets/play.svg");
+                        caption:parent.selected ? Words.t("Stop radio") : Words.t("Listen live");hit=>{root.act("tune",i);}}
+                }
+            }
+            Rectangle{x:26px;y:parent.height - 86px;height:84px;width:parent.width - 52px;
+                if root.live-station.id=="":Hint{width:parent.width - 32px;text:Words.t("Live playback is available for supported news and talk stations.");horizontal-alignment:center;wrap:word-wrap;}
+                if root.live-station.id!="":Rectangle{
+                    Image{x:8px;width:24px;height:24px;source:@image-url("../assets/broadcast.svg");colorize:Skin.accent;}
+                    Label{x:48px;y:14px;height:28px;width:parent.width - 340px;text:root.live-station.name;font-weight:700;}
+                    Hint{x:48px;y:42px;height:23px;text:root.live-loading ? Words.t("Connecting to station…") : Words.t("On air");}
+                    Range{x:parent.width - 248px;width:145px;height:42px;value:root.volume;update(v)=>{root.gain(v);}}
+                    Btn{x:parent.width - 64px;active:true;glyph:@image-url("../assets/stop.svg");hint:Words.t("Stop radio");hit=>{root.act("stop-radio",0);}}
+                }
+            }
+        }
+    }
+
+    // Language setup and introduction share the same scene and focus guard.
+    if root.welcome >= 0: Rectangle {
+        background: Skin.light ? #f5f1f4f0 : #0c0917f7;
+        Click {}
+        private property <bool> picker:root.welcome == 0;
+        private property <bool> account:root.welcome == 1;
+        private property <bool> connected:root.logged-in && !root.reconnect;
+        private property <int> step:root.welcome;
+        private property <float> glide:step;
+        animate glide { duration: Skin.flow; easing:cubic-bezier(0.19,0.95,0.25,1.08); }
+        private property <float> phase:clamp(abs(glide - step),0,1);
+        private property <length> span:min(parent.width - 60px, 884px);
+        panel-welcome := Rectangle {
+            width: parent.span; height:min(root.height - 46px, 640px);
+            border-radius:42px; border-width:1px; border-color:Skin.line;
+            background:Skin.light ? @linear-gradient(145deg,#fffcf9,#e5dcff 51%,#f9e2cf) : @linear-gradient(142deg,#36284d,#211e32 48%,#302339);
+            clip:true;
+            private property <int> step:root.welcome;
+            private property <float> phase:parent.phase;
+            Image{x:32px;y:24px;width:40px;height:40px;source:@image-url("../assets/icon.png");}
+            Label{x:82px;y:25px;height:37px;font-size:21px;font-weight:720;text:"NkShawa";}
+            if !root.only-language:HorizontalLayout{
+                x:parent.width - 234px;y:41px;spacing:7px;width:196px;height:6px;
+                for i in 6:Rectangle{
+                    height:6px;border-radius:3px;background:i <= root.welcome ? (Skin.light ? #57418d : #ddc9ff) : Skin.film;
+                    animate background{duration:Skin.fast;}
+                }
+            }
+            if root.only-language:Btn{x:parent.width - 78px;y:21px;plain:true;glyph:@image-url("../assets/cross.svg");hint:Words.t("Close");hit=>{root.finish-welcome();}}
+            if root.welcome==0:Rectangle{
+                x:32px;y:86px;width:parent.width - 64px;height:parent.height - 178px;
+                Label{x:0;y:0;width:parent.width - 286px;height:48px;font-size:30px;font-weight:735;text:Words.t("Choose your language");}
+                Glass{x:parent.width - 273px;y:0;width:273px;height:46px;
+                    Image{x:16px;width:18px;height:18px;source:@image-url("../assets/search.svg");colorize:Skin.ink;}
+                    if language-search.text=="":Hint{x:43px;width:parent.width - 53px;text:Words.t("Find a language");}
+                    language-search:=TextInput{x:43px;width:parent.width - 78px;height:parent.height;single-line:true;vertical-alignment:center;
+                        color:Skin.ink;font-size:15px;edited=>{root.language-filter(self.text);lang-list.content-y=0px;}
+                        key-pressed(e)=>{if e.text==Key.Escape {self.text="";root.language-filter("");focus.focus();return accept;}return reject;}
+                    }
+                    if language-search.text!="":Btn{x:parent.width - 38px;width:34px;height:34px;plain:true;size:15px;glyph:@image-url("../assets/cross.svg");hit=>{language-search.text="";root.language-filter("");lang-list.content-y=0px;}}
+                }
+                lang-list:=SmoothScroll{
+                    y:65px;width:parent.width;height:parent.height - 65px;
+                    content-height:max(self.height,ceil(root.languages.length/3)*77px);
+                    if root.languages.length==0:Hint{horizontal-alignment:center; text:Words.t("No matching languages");}
+                    for l[i] in root.languages:Rectangle{
+                        x:mod(i,3)*(lang-list.width + 10px)/3;
+                        y:floor(i/3)*77px + 2px;width:(lang-list.width - 20px)/3;height:66px;
+                        private property <bool> chosen:l.code==Words.code;
+                        private property <color> paint:chosen ? #241d34 : Skin.ink;
+                        background:chosen ? #e1d4ff : hot.has-hover ? Skin.over : Skin.film;
+                        border-radius:21px;border-width:1px;border-color:chosen ? #eddfff : Skin.line;
+                        animate background {duration:Skin.fast;}
+                        transform-scale:hot.pressed ? 0.97 : 1;
+                        animate transform-scale {duration:Skin.fast;}
+                        Rectangle{x:15px;width:41px;height:30px;border-radius:9px;clip:true;
+                            Image{width:parent.width;height:parent.height;source:l.flag;image-fit:fill;}
+                            Rectangle{border-radius:9px;border-width:1px;border-color:#ffffff67;background:@linear-gradient(160deg,#ffffff35,#ffffff00 50%,#190b270d);}
+                        }
+                        Label{x:67px;y:10px;width:parent.width - 95px;height:24px;color:parent.paint;font-size:16px;font-weight:680;text:l.native-name;}
+                        Hint{x:67px;y:33px;width:parent.width - 82px;height:21px;color:parent.paint;opacity:0.74;font-size:12px;text:l.english;}
+                        if l.code==Words.code:Image{x:parent.width - 30px;width:17px;height:17px;source:@image-url("../assets/check.svg");colorize:parent.paint;}
+                        hot:=Click{accessible-role:button;accessible-label:l.native-name;clicked=>{root.select-language(l.code);}}
+                    }
+                }
+            }
+            if root.welcome>0:Rectangle{
+                y:78px;width:parent.width - 64px;height:parent.height - 174px;
+                private property <int> index:root.welcome;
+                private property <bool> connected:root.logged-in && !root.reconnect;
+                opacity:1 - 0.5*panel-welcome.phase;
+
+                disc:=Rectangle {y:parent.height*0.075;width:112px;height:self.width;border-radius:42px;
+                    transform-rotation:-10deg - 12deg*panel-welcome.phase;
+                    background:@linear-gradient(146deg,#ffdfac,#f9d1c2 39%,#ccb3ff 74%,#abe4f7);
+                    border-color:#ffffff90;border-width:1.6px;
+                    Image{width:54px;height:54px;transform-rotation:10deg;colorize:#241b38;
+                        source:root.welcome==1 ? @image-url("../assets/account.svg") :root.welcome==2 ? @image-url("../assets/search.svg") :root.welcome==3 ? @image-url("../assets/thumb-on.svg") :root.welcome==4 ? @image-url("../assets/studio.svg") : @image-url("../assets/ring.svg");}
+                }
+                Label{y:parent.height*0.39;height:59px;width:parent.width - 25px;
+                    font-size:33px;font-weight:740;horizontal-alignment:center;
+                    text:root.welcome==1 ? (parent.connected ? Words.t("Your library is connected") : Words.t("Connect your library")) : root.welcome==2 ? Words.t("Search and discover") : root.welcome==3 ? Words.t("Likes and favorites") : root.welcome==4 ? Words.t("Queue and studio") : Words.t("Your settings");}
+                Hint{y:parent.height*0.39 + 61px;width:min(630px,parent.width - 46px);height:94px;
+                    font-size:18px;horizontal-alignment:center;wrap:word-wrap;vertical-alignment:TextVerticalAlignment.top;
+                    text:root.welcome==1 ? (parent.connected ? root.account-name : Words.t("Sign in to bring your playlists, history and liked songs to this device.")) : root.welcome==2 ? Words.t("Press Ctrl + K and type a song, artist or station. Pick Radio to browse live broadcasts.") : root.welcome==3 ? Words.t("The thumb syncs with YouTube Music. The heart keeps a favorite on this device.") : root.welcome==4 ? Words.t("Use the song menu to play next. Open Studio for AI DJ, sound and karaoke.") : Words.t("Open the ring to change language, appearance, motion and account settings.");}
+                if root.welcome==1 && (!root.logged-in || root.reconnect):Btn{width:322px;height:49px;y:parent.height - 102px;active:true;disabled:!root.account-ready;
+                    caption:Words.t("Sign in with Google");strong:true;
+                    hit=>{root.connecting-welcome=true;root.login-browser();}}
+                if root.welcome==1 && (!root.logged-in || root.reconnect):Hint{y:parent.height - 46px;width:parent.width - 28px;height:46px;wrap:word-wrap;horizontal-alignment:center;text:root.login-status!="" ? Words.t(root.login-status) : Words.t("You can sign in later in Settings.");}
+            }
+            if root.welcome==0:Hint{x:38px;y:parent.height - 76px;height:50px;width:295px;text:root.language-name;}
+            if root.welcome>0:Btn{x:32px;y:parent.height - 76px;width:158px;height:50px;caption:Words.t("Back");
+                hit=>{root.end-login();root.welcome -= 1;root.language-filter("");}}
+            if root.welcome>=2 && root.welcome<5:Btn{x:parent.width - 468px;y:parent.height - 76px;width:174px;height:50px;plain:true;caption:Words.t("Skip tour");hit=>{root.finish-welcome();}}
+            Btn{x:parent.width - 282px;y:parent.height - 76px;height:50px;width:250px;strong:true;
+                active:root.welcome!=1 || (root.logged-in && !root.reconnect);
+                caption:root.only-language ? Words.t("Done") : root.welcome==1 && (!root.logged-in || root.reconnect) ? Words.t("Continue as guest") : root.welcome==5 ? Words.t("Get started") : Words.t("Continue");
+                hit=>{root.end-login();focus.focus();if root.only-language || root.welcome>=5 {root.finish-welcome();}else {root.welcome+=1;}}
+            }
+        }
+    }
 }
 
 export component CaptionWindow inherits Window{
     in property <string> cue;
     in property <string> song;
-    title:"NkShawa · Караоке";always-on-top:true;
+    title:Words.t("NkShawa · Karaoke");always-on-top:true;
     preferred-width:720px;preferred-height:126px;min-width:360px;min-height:106px;background:#141121;
     Rectangle{x:7px;y:7px;width:parent.width - 14px;height:parent.height - 14px;background:@linear-gradient(130deg,#433464,#231d36);border-radius:29px;border-width:1px;border-color:#ffffff22;
         Hint{x:16px;y:7px;height:25px;width:parent.width - 32px;text:root.song;color:#ded2ff;horizontal-alignment:center;}
-        Label{x:16px;y:35px;height:parent.height - 44px;width:parent.width - 32px;text:root.cue=="" ? "Очікування рядка…" : root.cue;color:white;font-size:clamp(parent.width*0.039,19px,38px);font-weight:650;wrap:word-wrap;horizontal-alignment:center;}
+        Label{x:16px;y:35px;height:parent.height - 44px;width:parent.width - 32px;text:root.cue=="" ? Words.t("Waiting for a line…") : root.cue;color:white;font-size:clamp(parent.width*0.039,19px,38px);font-weight:650;wrap:word-wrap;horizontal-alignment:center;}
     }
 }

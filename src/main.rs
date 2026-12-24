@@ -4,6 +4,8 @@ mod art;
 mod effects;
 mod studio;
 mod ratings;
+mod language;
+mod broadcast;
 mod audio;
 mod bridge;
 mod discord;
@@ -83,6 +85,8 @@ struct Pref {
     flags: Value,
     local_enabled: bool,
     online_defaults: bool,
+    language: String,
+    welcomed: bool,
     saved: Vec<Item>,
     #[serde(skip)] playlists:Vec<(String,Vec<Item>)>,
     #[serde(skip)] recent:Vec<Item>,
@@ -150,6 +154,7 @@ struct View {
     source_row:Option<i32>,
 }
 struct Player {
+    broadcast: broadcast::Broadcast,
     ratings: ratings::Ratings,
     studio:studio::Studio,
     closing:Option<(Instant,f32)>,
@@ -231,6 +236,7 @@ impl Player {
         }
         let t = Instant::now();
         let mut p = Self {
+            broadcast: Default::default(),
             ratings: ratings::Ratings::default(),
             studio:studio::Studio::new(),shift:None,closing:None,
             cfg,
@@ -331,7 +337,7 @@ impl Player {
     fn send(&mut self, w: &App, v: Value) {
         // Test builds can read account metadata, but never send a rating.
         #[cfg(feature="lab")]
-        if v["op"]=="rating" {return;}
+        if v["op"]=="rating" || v["op"]=="tune" {return;}
         if let Some(b) = &self.net {
             b.send(v)
         } else {
@@ -785,6 +791,7 @@ impl Player {
         }
     }
     fn stop(&mut self, w: &App) {
+        self.broadcast.stop(w);
         self.finish_fade(w);
         self.epoch += 1;
         if let Some(d) = self.deck.take() {
@@ -824,6 +831,7 @@ impl Player {
         }
     }
     fn play(&mut self, w: &App) {
+        if !w.get_live_station().id.is_empty() {self.broadcast.stop(w);return;}
         if w.get_buffering() {
             self.stop(w);
             return;
@@ -864,7 +872,7 @@ impl Player {
         if !self.cfg.local_enabled {self.note(w,"Трек недоступний у YouTube Music");return;}
         if !self.dialog {
             self.dialog = true;
-            bridge::choose(t.id, self.post.clone())
+            bridge::choose(t.id, self.post.clone(),language::text(w,"Audio files"),language::text(w,"Link song to file"))
         }
     }
     // Evaluate the same continuous curve as qslot.follow in Slint, once per command.
@@ -980,7 +988,7 @@ impl Player {
             .as_ref()
             .filter(|m| !m.artist_id.is_empty())
             .map(|m| format!("https://music.youtube.com/channel/{}", m.artist_id));
-        self.discord.post(json!({"enabled":true,"title":t.title,"artist":t.artist,"album":t.album,"coverUrl":cover,"trackUrl":link,"artistUrl":artist,"durationSec":self.duration,"currentSec":pos.or_else(||self.deck.as_ref().map(|d|d.pos())),"local":meta.is_none(),"paused":!w.get_playing(),"applicationId":w.get_rpc_id().to_string()}))
+        self.discord.post(json!({"enabled":true,"pauseLabel":language::text(w,"Pause"),"trackLabel":language::text(w,"Listen on YouTube Music"),"artistLabel":language::text(w,"Artist"),"title":t.title,"artist":t.artist,"album":t.album,"coverUrl":cover,"trackUrl":link,"artistUrl":artist,"durationSec":self.duration,"currentSec":pos.or_else(||self.deck.as_ref().map(|d|d.pos())),"local":meta.is_none(),"paused":!w.get_playing(),"applicationId":w.get_rpc_id().to_string()}))
     }
     fn seek(&mut self, w: &App, v: f32) {
         self.finish_fade(w);
@@ -998,6 +1006,7 @@ impl Player {
             self.old_gain = w.get_volume()
         }
         w.set_volume(v);
+        self.broadcast.volume(v);
         if let Some(d) = &self.deck {
             if let Some(tail) = &self.tail {
                 let (a, b) = fade_gains(d.pos()*4./self.studio.length, v);
@@ -1033,6 +1042,17 @@ impl Player {
     fn act(&mut self, w: &App, k: &str, i: usize) {
         if !self.cfg.local_enabled && matches!(k,"file"|"import"|"bind"|"match"|"folder"|"rpclocal"){return}
         match k {
+            "stations" => {
+                w.set_result_query(w.get_station_query());
+                w.set_station_scroll(w.get_station_scroll().wrapping_add(1));
+                self.search_stations(w)
+            }
+            "tune" => self.tune_station(w,i),
+            "stop-radio" => self.broadcast.stop(w),
+            "search" if broadcast::station_query(w.get_query().as_str()) => {
+                w.set_station_query(w.get_query());
+                self.act(w,"stations",0);
+            }
             "local-toggle" => {
                 let on=!self.cfg.local_enabled;
                 if !on {
@@ -1068,7 +1088,7 @@ impl Player {
                 let t = self.current();
                 if t.kind == "song" && !self.dialog {
                     self.dialog = true;
-                    bridge::choose(t.id, self.post.clone())
+                    bridge::choose(t.id, self.post.clone(),language::text(w,"Audio files"),language::text(w,"Link song to file"))
                 }
             }
             "sleep"=>{self.sleep_at=(i>0).then(||Instant::now()+Duration::from_secs(i.min(240) as u64*60));w.set_minutes(i as i32);},
@@ -1336,6 +1356,7 @@ impl Player {
                     self.match_next(w)
                 }
             }
+            "welcome-done" => { self.cfg.welcomed=true; self.cfg.write(w); }
             "verify-account" => self.verify_account(w),
             "logout" => self.send(w, json!({"op":"logout"})),
             "folder" => {
@@ -1345,7 +1366,7 @@ impl Player {
             }
             "phone" => {
                 let on = !w.get_phone_on();
-                match remote::sp_phone(self.commands.clone(), &self.remote, on) {
+                match remote::sp_phone(self.commands.clone(), &self.remote, on, remote::page(w)) {
                     Ok(v) => {
                         w.set_phone_on(on);
                         self.phone_at = Instant::now();
@@ -1466,6 +1487,9 @@ impl Player {
         } else {
             op
         };
+        if matches!(k.as_str(),"stations"|"tune"|"on-air"){
+            self.broadcast_response(w,&k,seq,err,&v);return;
+        }
         let mut rows: Vec<Item> = serde_json::from_value(v["rows"].take()).unwrap_or_default();
         let msg = strval(&v, "msg");
         if !self.cfg.local_enabled {
@@ -1669,7 +1693,7 @@ impl Player {
         if let Some(deadline)=self.sleep_at{
             let left=deadline.saturating_duration_since(Instant::now());
             let minutes=left.as_secs_f32().div_euclid(60.) as i32 + 1;
-            if left.is_zero(){self.sleep_at=None;w.set_minutes(0);if w.get_playing(){self.play(w)}else if w.get_buffering(){self.stop(w)}self.note(w,"Таймер сну завершився")}
+            if left.is_zero(){self.broadcast.stop(w);self.sleep_at=None;w.set_minutes(0);if w.get_playing(){self.play(w)}else if w.get_buffering(){self.stop(w)}self.note(w,"Таймер сну завершився")}
             else if minutes!=w.get_minutes(){w.set_minutes(minutes)}
         }
         for _ in 0..32 {
@@ -1680,7 +1704,8 @@ impl Player {
         }
         for _ in 0..8 {
             match self.inputs.try_recv() {
-                Ok(k) => self.act(w, &k, 0),
+                Ok(k) if w.get_welcome()<0 => self.act(w, &k, 0),
+                Ok(_) => continue,
                 _ => break,
             }
         }
@@ -1750,6 +1775,7 @@ impl Player {
         if self.ui_at.elapsed().as_millis() < 125 {
             return;
         }
+        self.broadcast.tick(w);
         self.expire_ratings(w);
         if w.get_breaks() && w.get_playing(){
             self.listened+=self.ui_at.elapsed().min(Duration::from_secs(1));
@@ -1811,6 +1837,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let w = App::new()?;
     let state = Rc::new(RefCell::new(Player::new(&w)));
     let captions=Rc::new(CaptionWindow::new()?);
+    language::install(&w,&captions,&state.borrow().cfg);
     let show=captions.clone();
     w.on_show_hud(move||{if show.window().is_visible(){let _=show.hide();}else{let _=show.show();}});
     let close=captions.clone();
@@ -1819,6 +1846,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     macro_rules! bind{($on:ident,|$p:ident,$a:ident,$($v:ident),*| $body:expr)=>{{
  let weak=w.as_weak();let c=state.clone();w.$on(move|$($v),*|{if let Some(ref $a)=weak.upgrade(){let mut cell=c.borrow_mut();let $p=&mut *cell;$body}})
  }}}
+    let extra_window=captions.clone();
+    bind!(on_select_language, |p,a,code|p.set_language(a,&extra_window,code.as_str()));
     bind!(on_studio, |p,a,k,i,v|p.studio_cmd(a,k.as_str(),i as usize,v));
     bind!(on_act, |p, a, k, i| p.act(a, k.as_str(), i as usize));
     bind!(on_open, |p, a, i, x, y| p.open(a, i as usize, x, y));
@@ -1879,7 +1908,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         },
     );
     #[cfg(feature = "lab")]
-    let _test = if std::env::var_os("NS_ONLINE_CHECK").is_some(){online_check(&w,state.clone())}else if std::env::var_os("NS_PROFILE").is_some(){profile(&w,state.clone())}else{lab(&w,state.clone())};
+    let _test = if std::env::var_os("NS_WELCOME_CHECK").is_some(){welcome_check(&w)}else if std::env::var_os("NS_ONLINE_CHECK").is_some(){online_check(&w,state.clone())}else if std::env::var_os("NS_PROFILE").is_some(){profile(&w,state.clone())}else{lab(&w,state.clone())};
     w.run()?;
     let mut p = state.borrow_mut();
     p.stop(&w);
@@ -2346,5 +2375,33 @@ fn online_check(w:&App,state:Rc<RefCell<Player>>)->slint::Timer{
             _=>return,
         }
         stage+=1;since=Instant::now();
+    });timer
+}
+
+#[cfg(feature="lab")]
+fn welcome_check(w:&App)->slint::Timer{
+    let timer=slint::Timer::default();
+    let weak=w.as_weak();
+    w.window().set_size(LogicalSize::new(1220.,760.));
+    w.set_welcome(0);
+    let mut stage=0;
+    timer.start(slint::TimerMode::Repeated,Duration::from_millis(880),move||{
+        let Some(w)=weak.upgrade() else{return};
+        if let Ok(buf)=w.window().take_snapshot(){
+            let _=image::save_buffer(bridge::home().join(format!("setup-{stage}.png")),buf.as_bytes(),buf.width(),buf.height(),image::ColorType::Rgba8);
+        }
+        match stage {
+            0=>{assert_eq!(w.global::<Words>().get_code(),"en");assert!(w.get_languages().row_count()>60);w.invoke_select_language("be".into());}
+            1=>{w.invoke_select_language("crh-Latn".into());w.set_welcome(1);}
+            2=>{w.invoke_select_language("en".into());w.set_welcome(2);}
+            3=>{w.invoke_select_language("uk".into());w.set_welcome(5);}
+            4=>{w.set_welcome(-1);w.invoke_select_language("en".into());}
+            5=>w.invoke_act("settings".into(),0),
+            6=>{w.invoke_act("back".into(),0);w.invoke_select_language("de".into());w.window().set_size(LogicalSize::new(965.,660.));w.set_welcome(0);}
+            7=>{w.set_welcome(-1);w.invoke_select_language("en".into());w.set_station_query("Public Radio".into());w.invoke_act("stations".into(),0);}
+            8=>{assert!(w.get_radio_open());w.invoke_select_language("uk".into());}
+            _=>{eprintln!("Setup check passed");let _=slint::quit_event_loop();}
+        }
+        stage+=1;
     });timer
 }

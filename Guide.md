@@ -1,10 +1,28 @@
 # NkShawa Ripple · посібник
 
+## First run
+
+Extract the whole folder and launch **NkShawa-Ripple.exe**. Close the previous version before updating. Select a language, then sign in with Google or choose **Continue as guest**. Use the ring in the top-right corner to change language or replay the tour.
+
+Press **Ctrl + K** and enter a song, artist or station name. For radio, click **Radio** next to the search field to search the station directory. **Listen live** starts a supported news or talk station. Stop the broadcast with the square button. Music stations have directory information only. Radio Browser receives station queries, and the selected provider receives a connection when you listen.
+
 ## З чого почати
 
 Розпакуй **весь архів** у звичайну теку та запусти `NkShawa-Ripple.exe`. Поруч мають бути `bridge.py` та `runtime\python.exe`. Під час оновлення закрий попередню версію й розпакуй нову збірку в іншу теку. Обидві версії використовують один профіль Windows.
 
+Під час першого запуску вибери мову та натисни **Continue**. Якщо програма вже бачить активну сесію YouTube Music, повторно входити не потрібно. Можна продовжити як гість. Пройди короткий огляд або пропусти його. Кільце у правому верхньому куті відкриває налаштування мови й повторний огляд.
+
+Пошук мови приймає її назву рідною мовою, англійською або код. Для білоруської введи `be`. Для кримськотатарської введи `crh`, щоб побачити обидва варіанти письма. Переклади й прапори вбудовані в програму. Частина перекладів машинна, а мова назв у каталозі залежить від сервісу.
+
 Натисни **/**, введи назву пісні або виконавця і натисни **Enter**. Меню **⋯** біля треку дає вибір між наступною позицією та кінцем черги. Для власної збірки вибери **Новий плейлист**, а потім **⋯ → Додати до плейлиста**. Такі плейлисти зберігаються на цьому ПК.
+
+## Радіостанції
+
+1. Натисни **Ctrl + K** і введи **Громадське радіо** або **BBC Radio 4**. Натисни Enter. Для назв без слів «радіо», «radio» чи «FM» натисни **Радіо** поруч із полем пошуку.
+2. Біля доступної розмовної чи новинної станції натисни кнопку прослуховування. Для інших станцій є лише відомості з каталогу. Вибір залежить від міток, які вказали учасники каталогу. Вони можуть помилятися.
+3. Зміни гучність на панелі ефіру. Кнопка з квадратом зупиняє ефір. Якщо станція недоступна, спробуй іншу.
+
+Запити радіопошуку надсилаються до [Radio Browser](https://api.radio-browser.info/). Для цього вхід у Google не потрібен. Під час прослуховування Windows підключається до сервера станції. Для деяких ефірів використовується незашифроване з’єднання HTTP.
 
 <a id="account"></a>
 ## Вхід і лайки

@@ -68,6 +68,7 @@ def main():
     archive = args.out / f"NkShawa-Ripple-{version}-windows-x64.zip"
     runtime = args.runtime.resolve()
     entries = {"NkShawa-Ripple.exe": args.exe, "bridge.py": ROOT / "bridge.py",
+               "licenses/flag-icons.txt": ROOT / "assets/flags/LICENSE.txt",
                "Guide.md": ROOT / "Guide.md", "requirements.txt": ROOT / "requirements.txt"}
     for file in runtime_files(runtime):
         if not file.resolve().is_relative_to(runtime):

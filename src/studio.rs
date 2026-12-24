@@ -245,9 +245,9 @@ impl Studio {
         list.sort_by_key(|a| std::cmp::Reverse(a.1));
         w.set_stats(
             format!(
-                "{count} відтворень   ·   {} пісень   ·   {} виконавців\n\n{}",
-                titles.len(),
-                list.len(),
+                "{count} {}   ·   {} {}   ·   {} {}\n\n{}",
+                language::text(w,"Plays"), titles.len(), language::text(w,"Songs"),
+                list.len(),language::text(w,"Artists"),
                 list.iter()
                     .take(7)
                     .enumerate()

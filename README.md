@@ -1,14 +1,27 @@
 <p align="center"><img src="assets/icon.png" width="88" alt="Логотип NkShawa"></p>
 <h1 align="center">NkShawa · Ripple</h1>
-<p align="center">Музичний плеєр для Windows x64 з українським інтерфейсом</p>
+<p align="center">Native Windows x64 player · 85 language options · YouTube Music &amp; talk radio</p>
 <p align="center">
-  <a href="https://github.com/NkShawa/NkShawa-Ripple/releases/latest"><b>Завантажити для Windows</b></a> ·
+  <a href="https://github.com/NkShawa/NkShawa-Ripple/releases/latest"><b>Download for Windows</b></a> ·
+  <a href="docs/LANGUAGES.md">Languages &amp; flags</a> ·
   <a href="Guide.md">Посібник</a> ·
   <a href="docs/BUILD.md">Збірка з вихідного коду</a> ·
   <a href="CHANGELOG.md">Зміни</a>
 </p>
 
 ![Головна сторінка з поточним треком, чергою та рекомендаціями](docs/home.png)
+
+## Quick start
+
+Download the **windows-x64.zip** file from [Releases](https://github.com/NkShawa/NkShawa-Ripple/releases/latest), extract the entire folder and run **NkShawa-Ripple.exe**. Keep the included Python runtime and `bridge.py` beside it. The Windows build is unsigned. Compare the archive's SHA-256 with `SHA256SUMS.txt` in the same release.
+
+- **Choose your language.** English is selected initially. Search by language name or code. The [85 options](docs/LANGUAGES.md) include Belarusian and both scripts of Crimean Tatar. Some translations are machine-assisted.
+- **Connect your library** in the Google sign-in window or select **Continue as guest**. The quick tour explains search, likes, the queue and Studio. Use the ring in the top right to change language or replay the tour.
+- **Find a station.** Press **Ctrl + K**, enter a name such as **BBC Radio 4**, then press Enter. For names without a radio keyword, click **Radio** next to the search box. The [Radio Browser](https://api.radio-browser.info/) directory lists stations across genres. Select **Listen live** for supported news and talk stations. Other entries show station information only.
+
+NkShawa is an independent client using the unofficial `ytmusicapi` library. Google sign-in opens a browser. Station searches go to Radio Browser separately from the music catalog. Starting a broadcast connects to the station's server, which may use HTTP. Station listings and live availability depend on third parties.
+
+## Українською
 
 У NkShawa можна знайти пісню в YouTube Music, скласти чергу за власними вподобаннями й налаштувати звучання. Інтерфейс написано на Rust і Slint. Вікно плеєра не містить WebView. Для першого входу в Google відкривається окреме вікно браузера.
 
@@ -17,7 +30,16 @@
 1. Завантаж ZIP із позначкою **windows-x64** у [Releases](https://github.com/NkShawa/NkShawa-Ripple/releases/latest). Архів **Source code** містить файли для розробників.
 2. Розпакуй всю теку **NkShawa-Ripple**. Залиш поруч із програмою файл `bridge.py` та теку `runtime`.
 3. Запусти **NkShawa-Ripple.exe**. Python для каталогу вже є в архіві.
-4. Натисни кільце у верхньому правому куті й вибери **Підключити YouTube Music → Увійти через Google**, якщо потрібна особиста бібліотека.
+4. Вибери мову. Спершу вибрано англійську. Введи `uk`, `be` або `crh`, щоб швидко знайти українську, білоруську чи кримськотатарську.
+5. Увійди через Google для доступу до своєї бібліотеки або продовж як гість. Огляд можна пропустити й повторити в налаштуваннях.
+
+![Вибір мови з пошуком, прапорами й перемикачем письма для кримськотатарської](docs/setup.png)
+
+### Радіо
+
+Введи **Громадське радіо** в загальний пошук і натисни Enter. Для довільної назви натисни **Радіо** поруч із пошуком. Без запиту відкриється добірка новинних станцій. Кнопка прослуховування доступна для підтримуваних розмовних та новинних ефірів. Для музичних станцій доступна інформація з каталогу.
+
+![Пошук станцій з країною, мовою, форматом і кнопками прослуховування](docs/radio.png)
 
 ## Як користуватися
 
@@ -50,6 +72,8 @@
 | [src/main.rs](src/main.rs) | Навігація, стан плеєра, черга і переходи |
 | [src/audio.rs](src/audio.rs) та [src/effects.rs](src/effects.rs) | Аудіовихід і обробка звуку |
 | [src/bridge.rs](src/bridge.rs) та [bridge.py](bridge.py) | Дочірній процес каталогу й обмін повідомленнями JSON через стандартні потоки |
+| [src/language.rs](src/language.rs) та [locales](locales) | Вибір мови, переклади, підказки й пошук за назвою |
+| [src/broadcast.rs](src/broadcast.rs) та [tests/test_stations.py](tests/test_stations.py) | Радіокаталог, стан ефіру та перевірка адрес станцій |
 | [src/ratings.rs](src/ratings.rs) | Зіставлення відповідей з треком і сесією, стан кнопки лайка |
 | [src/studio.rs](src/studio.rs) | Добірки, ефекти, караоке, теми та статистика |
 | [src/discord.rs](src/discord.rs) та [src/remote.rs](src/remote.rs) | Статус Discord та локальний пульт |

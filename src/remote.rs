@@ -54,12 +54,44 @@ fn remote_request(raw: &str, host: &str, token: &str) -> Option<&'static str> {
         .into_iter()
         .find(|cmd| path == format!("/{cmd}"))
 }
+pub fn page(w: &super::App) -> String {
+    use super::language::text;
+    use slint::ComponentHandle;
+    let mut html = PAGE.replace(
+        "lang=\"uk\"",
+        &format!("lang=\"{}\"", w.global::<super::Words>().get_code()),
+    );
+    for (label, key) in [
+        ("Код з ПК", "Code from PC"),
+        ("Під’єднатися", "Connect"),
+        ("звуковий рівень", "Volume"),
+        ("Введи код зі студії", "Enter the code from your PC"),
+    ] {
+        let value = text(w, key)
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('"', "&quot;");
+        html = html.replace(label, &value);
+    }
+    for (label, key) in [
+        ("Пульт готовий", "Connected"),
+        ("Команду передано", "Done"),
+        ("Перевір код та з’єднання", "Invalid code"),
+    ] {
+        let value = serde_json::Value::String(text(w, key))
+            .to_string()
+            .replace('<', "\\u003c");
+        html = html.replace(&format!("'{label}'"), &value);
+    }
+    html
+}
 fn serve(
     mut stream: TcpStream,
     app: &std::sync::mpsc::Sender<String>,
     host: &str,
     token: &str,
     live: &AtomicBool,
+    page: &str,
 ) {
     let _ = stream.set_read_timeout(Some(Duration::from_millis(800)));
     let _ = stream.set_write_timeout(Some(Duration::from_millis(800)));
@@ -80,7 +112,7 @@ fn serve(
     }
     let cmd = remote_request(&String::from_utf8_lossy(&input[..n]), host, token);
     let (code, body) = match cmd {
-        Some("page") => ("200 OK", PAGE),
+        Some("page") => ("200 OK", page),
         Some("pair") => ("204 No Content", ""),
         Some(c) => {
             let _ = app.send(c.to_owned());
@@ -95,6 +127,7 @@ pub fn sp_phone(
     app: std::sync::mpsc::Sender<String>,
     state: &Remote,
     enable: bool,
+    html: String,
 ) -> Result<serde_json::Value, String> {
     let mut slot = state.0.lock().map_err(|_| "Пульт зайнятий")?;
     if let Some(live) = slot.take() {
@@ -130,7 +163,7 @@ pub fn sp_phone(
         while live.load(Ordering::Relaxed) && start.elapsed() < Duration::from_secs(1800) {
             if let Ok((stream, std::net::SocketAddr::V4(addr))) = listener.accept() {
                 if addr.ip().is_private() {
-                    serve(stream, &app, &host, &token, &live)
+                    serve(stream, &app, &host, &token, &live, &html)
                 }
             }
             std::thread::sleep(Duration::from_millis(60));
