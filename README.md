@@ -1,88 +1,87 @@
-<p align="center"><img src="assets/icon.png" width="88" alt="Логотип NkShawa"></p>
+<p align="center"><img src="assets/icon.png" width="84" alt="NkShawa"></p>
 <h1 align="center">NkShawa · Ripple</h1>
-<p align="center">Native Windows x64 player · 85 language options · YouTube Music &amp; talk radio</p>
 <p align="center">
-  <a href="https://github.com/NkShawa/NkShawa-Ripple/releases/latest"><b>Download for Windows</b></a> ·
-  <a href="docs/LANGUAGES.md">Languages &amp; flags</a> ·
-  <a href="Guide.md">Посібник</a> ·
-  <a href="docs/BUILD.md">Збірка з вихідного коду</a> ·
-  <a href="CHANGELOG.md">Зміни</a>
+  <a href="README.md" title="English"><img alt="English" src="docs/buttons/en-active.svg" width="120" height="38"></a>
+  <a href="docs/uk/README.md" title="Українська"><img alt="Українська" src="docs/buttons/uk.svg" width="150" height="38"></a>
+</p>
+<p align="center">A native music player for Windows x64, built with Rust and Slint</p>
+<p align="center"><a href="https://github.com/NkShawa/NkShawa-Ripple/releases/latest"><strong>Download for Windows</strong></a></p>
+<p align="center">
+  <a href="Guide.md">User guide</a> ·
+  <a href="docs/BUILD.md">Build</a> ·
+  <a href="CHANGELOG.md">Changelog</a> ·
+  <a href="docs/LANGUAGES.md">Languages</a>
 </p>
 
-![Головна сторінка з поточним треком, чергою та рекомендаціями](docs/home.png)
+![NkShawa home with the current track, queue and recommendations](docs/home.png)
 
-## Quick start
+Search your YouTube Music library, build a queue with AI DJ and adjust the sound in Studio. NkShawa also finds radio stations by name. The player runs in a native window. Google sign-in opens a separate browser window.
 
-Download the **windows-x64.zip** file from [Releases](https://github.com/NkShawa/NkShawa-Ripple/releases/latest), extract the entire folder and run **NkShawa-Ripple.exe**. Keep the included Python runtime and `bridge.py` beside it. The Windows build is unsigned. Compare the archive's SHA-256 with `SHA256SUMS.txt` in the same release.
+## Get started
 
-- **Choose your language.** English is selected initially. Search by language name or code. The [85 options](docs/LANGUAGES.md) include Belarusian and both scripts of Crimean Tatar. Some translations are machine-assisted.
-- **Connect your library** in the Google sign-in window or select **Continue as guest**. The quick tour explains search, likes, the queue and Studio. Use the ring in the top right to change language or replay the tour.
-- **Search both catalogs.** Press **Ctrl + K**, enter a station name like **Байрактар** or **BBC Radio 4**, and press Enter. **All** separates station matches from music. Use the **Music** and **Radio** filters to see one group. Selecting a station opens its entry in the radio directory. **Play all** applies to music only.
-- **Browse radio.** Select **Radio** beside the search box to open the directory directly. The [Radio Browser](https://api.radio-browser.info/) catalog lists stations across genres. Live playback is available for supported news and talk stations. For Radio Bayraktar, select **radiobayraktar.ua ↗** to open the official homepage.
+1. Download the **windows-x64.zip** file and `SHA256SUMS.txt` from the [latest release](https://github.com/NkShawa/NkShawa-Ripple/releases/latest). The build is unsigned. Check the archive against the published SHA-256.
+2. Extract the entire folder and run **NkShawa-Ripple.exe**. Keep `bridge.py` and `runtime` next to the executable. Python is included.
+3. Choose your [interface language](docs/LANGUAGES.md). English is selected by default. Sign in with Google to connect your library or select **Continue as guest**. You can replay the tour and change language from the ring in the top-right corner.
 
-NkShawa is an independent client using the unofficial `ytmusicapi` library. Google sign-in opens a browser. Submitting an ordinary search sends the query to YouTube Music and, for station matches, to Radio Browser. Filters change what you see after the search. Typing alone does not submit a station lookup. The directory receives no Google sign-in headers. Starting a broadcast connects to the station's server, which may use HTTP. Station listings and live availability depend on third parties.
+<details>
+<summary>Preview the language picker</summary>
 
-## Українською
+![Language search with native names, flags and English labels](docs/setup.png)
 
-У NkShawa можна знайти пісню в YouTube Music, скласти чергу за власними вподобаннями й налаштувати звучання. Інтерфейс написано на Rust і Slint. Вікно плеєра не містить WebView. Для першого входу в Google відкривається окреме вікно браузера.
+</details>
 
-## Перший запуск
+## Find music and radio
 
-1. Завантаж ZIP із позначкою **windows-x64** у [Releases](https://github.com/NkShawa/NkShawa-Ripple/releases/latest). Архів **Source code** містить файли для розробників.
-2. Розпакуй всю теку **NkShawa-Ripple**. Залиш поруч із програмою файл `bridge.py` та теку `runtime`.
-3. Запусти **NkShawa-Ripple.exe**. Python для каталогу вже є в архіві.
-4. Вибери мову. Спершу вибрано англійську. Введи `uk`, `be` або `crh`, щоб швидко знайти українську, білоруську чи кримськотатарську.
-5. Увійди через Google для доступу до своєї бібліотеки або продовж як гість. Огляд можна пропустити й повторити в налаштуваннях.
+Press **Ctrl + K**, enter a song, artist or station name and press **Enter**. The **All** view groups station matches above music results. **Music** and **Radio** filter the list. **Play all** only queues music.
 
-![Вибір мови з пошуком, прапорами й перемикачем письма для кримськотатарської](docs/setup.png)
+![Separate station cards and music results in search](docs/search.png)
 
-### Радіо
+Select a station card to open its directory entry. **Listen live** is available for supported news and talk broadcasts. Music stations show directory information. For Radio Bayraktar, the website button opens the station’s homepage.
 
-У звичайному пошуку введи **Байрактар** або **Хіт FM** і натисни Enter. На вкладці **Усе** станції відображаються над музикою. Вкладки **Музика** і **Радіо** мають окремі лічильники. Натисни картку станції для переходу в каталог. Кнопка **Слухати все** працює тільки з музикою.
+<details>
+<summary>Preview the radio directory</summary>
 
-![Окремі групи радіостанцій і музики в загальному пошуку](docs/search.png)
+![Station names, countries, languages and formats in the radio directory](docs/radio.png)
 
-Кнопка **Радіо** поруч із пошуком відкриває каталог станцій напряму. Без запиту відкриється добірка новинних станцій. Кнопка прослуховування доступна для підтримуваних розмовних та новинних ефірів. Для музичних станцій доступна інформація з каталогу. Кнопка **radiobayraktar.ua ↗** відкриває офіційний сайт Радіо Байрактар у браузері.
+</details>
 
-![Пошук станцій з країною, мовою, форматом і кнопками прослуховування](docs/radio.png)
+## Make it yours
 
-## Як користуватися
-
-| Що хочеш зробити | Де шукати |
+| What you want to do | Where to go |
 | --- | --- |
-| Поставити лайк у YouTube Music | Натисни 👍 у плеєрі або в меню треку. Повторне натискання знімає лайк. Результат видно у **Бібліотека → Сподобалося**. |
-| Зберегти пісню лише в програмі | Відкрий **⋯ → В обране NkShawa**. Сердечко працює окремо від лайків Google. |
-| Скласти добірку | **Студія → AI DJ** пропонує треки за поточною піснею, лайками чи історією. Зміни порядок і додай добірку в чергу. |
-| Змінити звучання | **Студія → Звук** містить пресети, еквалайзер і тривалість кросфейду. |
-| Синхронізувати текст | У **Студія → Караоке** розстав часові мітки й збережи LRC. |
-| Змінити вигляд | Натисни кільце. Тут є світла й темна теми, OLED, рух Fluid, матове скло і форма обкладинок. |
-| Керувати на відстані | Увімкни **Телефон як пульт** у приватній Wi-Fi мережі. Discord Rich Presence має окремі налаштування приватності. |
+| Like a song on YouTube Music | Select the thumbs-up in the player. Select it again to remove the like. Check **Library → Liked music**. |
+| Save a favorite on this PC | Use the heart or **⋯ → Save to NkShawa favorites**. It has no effect on your Google likes. |
+| Build a mix | In **Studio → AI DJ**, start from a song, your likes or your history. Reorder the results before replacing the queue. |
+| Adjust the sound | In **Studio → Sound**, choose a preset, edit the equalizer and set the crossfade duration. |
+| Time lyrics | In **Studio → Karaoke**, mark lines and words, then save the result as an LRC file. |
+| Change the look | Open the ring for light, dark and OLED themes, Fluid motion, frosted glass and cover shapes. |
+| Use another device | Enable **Phone remote** on a trusted private network. Discord Rich Presence has its own privacy controls. |
 
-![Студія з добіркою AI DJ та кнопками сортування](docs/studio.png)
+![Studio with an AI DJ selection and queue controls](docs/studio.png)
 
-*Знімки зроблено в тестовій збірці з вигаданими назвами й обкладинками, які намалював сам плеєр.*
+*Screenshots use a demo profile with fictional tracks, stations and generated covers.*
 
-## Що варто знати
+## Accounts and privacy
 
-- Після підтвердження звичайний запит надходить до YouTube Music і до Radio Browser для пошуку станцій. Фільтри змінюють відображення отриманих результатів. [Деталі пошуку](Guide.md#radio).
-- Це незалежний клієнт. Він використовує неофіційну бібліотеку `ytmusicapi`. Доступність каталогу, відтворення, текстів і входу залежить від сервісу та акаунта.
-- Локальне сканування вимкнене за замовчуванням. Профіль живе в `%LOCALAPPDATA%\NkShawa\Native8`, окремо від папки програми.
-- Додаткова функція створення інструменталу потребує власного середовища Python і моделі Hybrid Demucs. Вони не входять до базової збірки. [Як їх підключити](docs/BUILD.md#demucs).
-- Якщо вхід втрачено, відкрий **Налаштування → Акаунт YouTube Music → Перевірити з’єднання**. [Проблеми зі входом і дані профілю](Guide.md#account).
+- NkShawa is an independent client using the unofficial `ytmusicapi` library. Service availability, catalog access and lyrics can vary. See [account recovery](Guide.md#account) if your library disappears.
+- Submitting a search sends the query to YouTube Music and, for station matches, [Radio Browser](https://api.radio-browser.info/). The filters change what you see after submission. [Search and radio privacy](Guide.md#radio)
+- Local file scanning is off by default. The Windows profile lives in `%LOCALAPPDATA%\NkShawa\Native8`. Keep it private.
 
-## Для розробників
+## For developers
 
-| Файли | Призначення |
+[Build and test on Windows](docs/BUILD.md) · [Review a translation](docs/LANGUAGES.md) · [Optional Hybrid Demucs setup](docs/BUILD.md#demucs)
+
+| Source | Responsibility |
 | --- | --- |
-| [ui/app.slint](ui/app.slint) та [assets](assets) | Інтерфейс, рух карток, іконки й ресурси Windows |
-| [src/main.rs](src/main.rs) | Навігація, стан плеєра, черга і переходи |
-| [src/audio.rs](src/audio.rs) та [src/effects.rs](src/effects.rs) | Аудіовихід і обробка звуку |
-| [src/bridge.rs](src/bridge.rs) та [bridge.py](bridge.py) | Дочірній процес каталогу й обмін повідомленнями JSON через стандартні потоки |
-| [src/language.rs](src/language.rs) та [locales](locales) | Вибір мови, переклади, підказки й пошук за назвою |
-| [src/broadcast.rs](src/broadcast.rs) та [tests/test_stations.py](tests/test_stations.py) | Радіокаталог, стан ефіру та перевірка адрес станцій |
-| [src/ratings.rs](src/ratings.rs) | Зіставлення відповідей з треком і сесією, стан кнопки лайка |
-| [src/studio.rs](src/studio.rs) | Добірки, ефекти, караоке, теми та статистика |
-| [src/discord.rs](src/discord.rs) та [src/remote.rs](src/remote.rs) | Статус Discord та локальний пульт |
-| [tests](tests) та [scripts](scripts) | Тести профілю й лайків, пакування Windows-збірки |
+| [ui/app.slint](ui/app.slint) and [assets](assets) | Layout, motion, icons and Windows resources |
+| [src/main.rs](src/main.rs) | Navigation, player state, queue and transitions |
+| [src/audio.rs](src/audio.rs) and [src/effects.rs](src/effects.rs) | Audio output and sound processing |
+| [src/bridge.rs](src/bridge.rs) and [bridge.py](bridge.py) | Catalog worker and JSON messages |
+| [src/language.rs](src/language.rs) and [locales](locales) | Language picker, dictionaries and search |
+| [src/broadcast.rs](src/broadcast.rs) and [tests/test_stations.py](tests/test_stations.py) | Station directory, broadcast state and address checks |
+| [src/ratings.rs](src/ratings.rs) | Like state and matching responses to tracks and sessions |
+| [src/studio.rs](src/studio.rs) | Mixes, sound, karaoke, themes and statistics |
+| [src/discord.rs](src/discord.rs) and [src/remote.rs](src/remote.rs) | Discord presence and local network remote |
+| [tests](tests) and [scripts](scripts) | Automated checks and Windows packaging |
 
-Версії залежностей зафіксовані в [Cargo.lock](Cargo.lock) і [requirements.txt](requirements.txt). [Інструкція зі збірки та тестування](docs/BUILD.md) також пояснює, як підготувати переносний ZIP.
+Dependencies are pinned in [Cargo.lock](Cargo.lock) and [requirements.txt](requirements.txt).

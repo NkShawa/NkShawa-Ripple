@@ -69,7 +69,12 @@ def main():
     runtime = args.runtime.resolve()
     entries = {"NkShawa-Ripple.exe": args.exe, "bridge.py": ROOT / "bridge.py",
                "licenses/flag-icons.txt": ROOT / "assets/flags/LICENSE.txt",
-               "Guide.md": ROOT / "Guide.md", "requirements.txt": ROOT / "requirements.txt"}
+               "Guide.md": ROOT / "Guide.md", "docs/uk/Guide.md": ROOT / "docs/uk/Guide.md",
+               "requirements.txt": ROOT / "requirements.txt"}
+    # Keep relative language links usable when reading the extracted guides offline.
+    for button in ("en", "en-active", "uk", "uk-active"):
+        path = f"docs/buttons/{button}.svg"
+        entries[path] = ROOT / path
     for file in runtime_files(runtime):
         if not file.resolve().is_relative_to(runtime):
             raise SystemExit("Invalid runtime path")

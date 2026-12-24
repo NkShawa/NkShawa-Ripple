@@ -1,42 +1,53 @@
-# Історія версій
+<p align="center">
+  <a href="CHANGELOG.md" title="English"><img alt="English" src="docs/buttons/en-active.svg" width="120" height="38"></a>
+  <a href="docs/uk/CHANGELOG.md" title="Українська"><img alt="Українська" src="docs/buttons/uk.svg" width="150" height="38"></a>
+</p>
+<p align="center">
+  <a href="README.md">Home</a> ·
+  <a href="Guide.md">User guide</a> ·
+  <a href="docs/BUILD.md">Build</a> ·
+  <a href="docs/LANGUAGES.md">Languages</a>
+</p>
 
-## 8.1.2
+# Changelog
 
-- Загальний пошук показує окремі групи станцій та музики з лічильниками й фільтрами. Назву станції можна ввести без слова «радіо».
-- Вибір картки станції відкриває каталог. Радіостанції не потрапляють у чергу музики.
-- Точні збіги відображаються першими. Застарілі відповіді відкидаються, короткочасний кеш зменшує кількість повторних запитів. Недоступність каталогу станцій не блокує результати YouTube Music.
-- Підтверджений текст звичайного пошуку тепер використовується для обох каталогів. [Як працює пошук](Guide.md#radio).
+## [8.1.2 · Ripple](https://github.com/NkShawa/NkShawa-Ripple/releases/tag/v8.1.2)
 
-## 8.1.1
+- Search shows separate music and station groups with filters and result counts. You can search for a station by name without adding “radio”.
+- A station card opens the radio directory. Station matches stay out of the music queue.
+- Exact matches come first. The player ignores late responses and briefly caches recent searches. Music results remain available if the radio directory is offline.
+- Submitted queries are used for both catalogs. [How search works](Guide.md#radio)
 
-- Прибрано неперевірені теги Radio Browser з описів станцій. У списку тепер видно країну, мову, формат і бітрейт.
-- У рядку Радіо Байрактар є кнопка переходу на офіційний сайт. Вона відкриває домашню сторінку станції без автоматичного відтворення.
+## [8.1.1 · Ripple](https://github.com/NkShawa/NkShawa-Ripple/releases/tag/v8.1.1)
+
+- Station listings now show country, language, codec and bitrate. They no longer display unverified community tags from Radio Browser.
+- The Radio Bayraktar entry has a button that opens its official homepage without starting playback.
 
 ## [8.1.0 · Ripple](https://github.com/NkShawa/NkShawa-Ripple/releases/tag/v8.1.0)
 
-- Англійська на першому запуску й [85 мовних варіантів](docs/LANGUAGES.md). Для білоруської використано біло-червоно-білий прапор, для кримськотатарської доступні латиниця та кирилиця з тамгою на блакитному тлі.
-- Вибір мови, необов’язковий вхід у Google та огляд можливостей плеєра. Мову й огляд можна відкрити з налаштувань.
-- Пошук станцій через Radio Browser, дані про ефір і відтворення підтримуваних новинних і розмовних станцій у Windows. Для музичних станцій доступна інформація без відтворення.
-- Тести словників і підстановок, пошуку станцій та запуску й зупинки локального тестового ефіру.
+- English on first launch and [85 language and script options](docs/LANGUAGES.md). Belarusian uses the white-red-white flag. Crimean Tatar is available in Latin and Cyrillic with a golden tamga on blue.
+- Language selection, optional Google sign-in and a quick tour. You can change the language or replay the tour in settings.
+- Radio Browser station search, broadcast information and playback for supported news and talk stations on Windows. Music stations have directory listings.
+- Added tests for dictionaries, placeholders and station search, plus a local test for starting and stopping a broadcast.
 
 ## [8.0.0 · Ripple](https://github.com/NkShawa/NkShawa-Ripple/releases/tag/v8.0.0)
 
-Перша збірка цього репозиторію для Windows x64.
+First Windows x64 release in this repository.
 
-### Бібліотека та вхід
+### Library and sign-in
 
-- Кнопка 👍 у плеєрі, нижній панелі й меню треку змінює оцінку в YouTube Music. Підтвердження прив’язане до пісні, навіть якщо під час запиту вже вибрано іншу.
-- Знято попереднє обмеження списку вподобаних у 250 записів. Локальне обране зберігається окремо.
-- Після тимчасової помилки читання профілю програма повторює спробу. Перевірка з’єднання, повторний вхід і від’єднання Google доступні як окремі дії.
+- The thumbs-up in the player, bottom bar and track menu changes the YouTube Music rating. Confirmation stays tied to the original song even if you switch tracks.
+- Removed the old 250-item limit on liked songs. Favorites on this PC remain separate.
+- The player retries temporary profile read failures. Account settings provide separate actions to check the connection, sign in again and disconnect Google.
 
-### Плеєр і студія
+### Player and Studio
 
-- Інтерфейс Slint із темами, фоном у кольорах обкладинки, анімаціями Fluid, чергою та мініплеєром.
-- AI DJ із добірками за треком, лайками або історією. Студія містить налаштування звуку, кросфейд, редактор LRC і статистику.
-- Discord Rich Presence, пульт для приватної мережі та гарячі клавіші Windows.
+- Slint interface with themes, cover-based backgrounds, Fluid motion, a queue and a mini player.
+- AI DJ mixes based on a song, likes or listening history. Studio includes sound controls, crossfade, an LRC editor and statistics.
+- Discord Rich Presence, a private network remote and Windows shortcuts.
 
-### Збірка
+### Packaging
 
-- Переносний ZIP містить Python для каталогу та посібник українською. Контрольну суму опубліковано окремо.
-- Для додаткового модуля Hybrid Demucs можна вказати Python через `NKSHAWA_STUDIO_PYTHON`. Прив’язку до конкретного диска розробника прибрано.
-- Вихідний код містить тести Rust і Python, ресурси Slint та сценарій пакування.
+- The portable ZIP includes Python for the catalog and a Ukrainian user guide. The release has a separate checksum file.
+- The optional Hybrid Demucs integration accepts a Python path in `NKSHAWA_STUDIO_PYTHON`, removing the dependency on a developer-specific drive.
+- Source includes Rust and Python tests, Slint resources and the Windows packaging script.

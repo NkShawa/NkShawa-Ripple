@@ -1,95 +1,100 @@
-# NkShawa Ripple · посібник
+<p align="center">
+  <a href="Guide.md" title="English"><img alt="English" src="docs/buttons/en-active.svg" width="120" height="38"></a>
+  <a href="docs/uk/Guide.md" title="Українська"><img alt="Українська" src="docs/buttons/uk.svg" width="150" height="38"></a>
+</p>
+<p align="center"><a href="https://github.com/NkShawa/NkShawa-Ripple">NkShawa Ripple · GitHub</a></p>
+
+# NkShawa Ripple user guide
 
 ## First run
 
-Extract the whole folder and launch **NkShawa-Ripple.exe**. Close the previous version before updating. Select a language, then sign in with Google or choose **Continue as guest**. Use the ring in the top-right corner to change language or replay the tour.
+Extract the entire archive and launch `NkShawa-Ripple.exe`. Keep `bridge.py` and `runtime\python.exe` in the same folder structure. When upgrading, close the previous version and extract the update into a separate folder. Both versions use the same Windows profile.
 
-Press **Ctrl + K**, type a song, artist or station name, then press Enter. **All** shows up to two matching station cards above music results. **Music** and **Radio** filter the results. A station card opens its directory entry. You can also open the directory directly with **Radio** next to the search field. **Listen live** starts a supported news or talk station. The square stops playback. The **radiobayraktar.ua ↗** button opens the official homepage in your default browser.
+Choose a language and select **Continue**. Search by native name, English name or code. Try `uk` for Ukrainian, `be` for Belarusian or `crh` for both scripts of Crimean Tatar. Translations and flags are bundled with the app. Some translations are machine-assisted. Catalog titles come from their providers.
 
-General searches are sent to YouTube Music. For station matches, Radio Browser also receives submitted queries of at least two characters, up to 96 characters, except strings with /, a backslash, @ or the www. prefix. The filters act on the results. The app keeps up to 20 station searches in memory for two minutes. The refresh button bypasses that cache. Starting a broadcast connects to the station provider.
+Sign in with Google or choose **Continue as guest**. If your library is already connected, you can continue without signing in again. Use the ring in the top-right corner to change your language or replay the tour.
 
-## З чого почати
-
-Розпакуй **весь архів** у звичайну теку та запусти `NkShawa-Ripple.exe`. Поруч мають бути `bridge.py` та `runtime\python.exe`. Під час оновлення закрий попередню версію й розпакуй нову збірку в іншу теку. Обидві версії використовують один профіль Windows.
-
-Під час першого запуску вибери мову та натисни **Continue**. Якщо програма вже бачить активну сесію YouTube Music, повторно входити не потрібно. Можна продовжити як гість. Пройди короткий огляд або пропусти його. Кільце у правому верхньому куті відкриває налаштування мови й повторний огляд.
-
-Пошук мови приймає її назву рідною мовою, англійською або код. Для білоруської введи `be`. Для кримськотатарської введи `crh`, щоб побачити обидва варіанти письма. Переклади й прапори вбудовані в програму. Частина перекладів машинна, а мова назв у каталозі залежить від сервісу.
-
-Натисни **/**, введи назву пісні або виконавця і натисни **Enter**. Меню **⋯** біля треку дає вибір між наступною позицією та кінцем черги. Для власної збірки вибери **Новий плейлист**, а потім **⋯ → Додати до плейлиста**. Такі плейлисти зберігаються на цьому ПК.
+Press **/**, enter a song or artist, and press **Enter**. Use **⋯ → Play next** or **Add to queue** to choose where the song goes. To make a playlist on this PC, select **New playlist**, then **⋯ → Add to playlist**.
 
 <a id="radio"></a>
-## Радіостанції
+## Search and radio
 
-1. Натисни **Ctrl + K**, введи **Байрактар**, **Хіт FM** чи **BBC Radio 4** і натисни Enter. Додавати слово «радіо» не обов’язково. **Усе** показує до двох карток станцій над музикою. **Радіо** показує весь отриманий список, **Музика** — лише музичні результати. Натисни на картку станції, щоб побачити її в каталозі. Кнопка **Радіо** біля поля пошуку відкриває каталог одразу.
-2. Біля доступної розмовної чи новинної станції натисни кнопку прослуховування. Для інших станцій доступні дані каталогу. У рядку **Радіо Байрактар** натисни **radiobayraktar.ua ↗**, щоб перейти на сайт станції у браузері. Ефір запускається окремо на сайті. Вибір залежить від міток, які вказали учасники каталогу. Вони можуть помилятися.
-3. Зміни гучність на панелі ефіру. Кнопка з квадратом зупиняє ефір. Якщо станція недоступна, спробуй іншу.
+1. Press **Ctrl + K**, enter a name such as **BBC Radio 4** and press Enter. You can omit the word “radio” when searching for a station by name. **All** shows up to two station cards above the music results. When only stations match, you see the full list.
+2. Use **Music** or **Radio** to focus on one group. Select a station card to open its entry, or choose **Radio** next to the search box to go straight to the directory. **Play all** only queues music.
+3. Select **Listen live** for a supported news or talk station. Other entries show directory information. The **radiobayraktar.ua ↗** button opens the station’s website. Playback there is a separate action. Directory tags are contributed by users and may be inaccurate.
+4. Adjust the volume on the broadcast bar. The square button stops the broadcast. If a station is unavailable, try another one.
 
-Звичайний пошук надсилає підтверджений запит до YouTube Music і, для підбору станцій, до [Radio Browser](https://api.radio-browser.info/). Фільтри змінюють лише відображення результатів. Для станцій береться до 96 символів. Запити коротші за два символи або з `/`, `\`, `@` чи початком `www.` у загальному пошуку пропускають радіокаталог. До 20 останніх результатів пошуку станцій залишаються в пам’яті для повторного використання впродовж двох хвилин. Кнопка оновлення запитує свіжі дані. Для цього вхід у Google не потрібен. Під час прослуховування Windows підключається до сервера станції. Для деяких ефірів використовується незашифроване з’єднання HTTP.
+### Where your query goes
+
+Submitting a search sends the query to YouTube Music and checks [Radio Browser](https://api.radio-browser.info/) for station matches. Typing alone does not request station matches. The filters change the results shown on screen.
+
+Station lookups in general search use up to 96 characters. The app skips queries under two characters and strings containing `/`, `\` or `@` or starting with `www.`. It reuses station results from up to 20 recent searches for two minutes. Select **Refresh** to bypass the cache.
+
+Radio Browser does not need your Google account. Listening connects Windows to the station’s server. Some stations use unencrypted HTTP.
 
 <a id="account"></a>
-## Вхід і лайки
+## Sign-in and likes
 
-1. Відкрий налаштування кільцем угорі праворуч.
-2. Вибери **Підключити YouTube Music → Увійти через Google**. Заверши вхід у вікні Google. Плеєр зберігає сесію в профілі Windows.
-3. Перевір розділ **Бібліотека → Сподобалося**. Під час завантаження списку на кнопці 👍 видно кільце.
-4. Натисни 👍 у плеєрі або **⋯ → Подобається в YouTube Music** у списку. Кнопка змінить стан після перевірки списку в сервісі. Щоб зняти лайк, натисни її ще раз.
+1. Open the ring in the top-right corner.
+2. Select **Connect YouTube Music → Sign in with Google**. Follow the prompts in the Google window. NkShawa stores the session in your Windows profile.
+3. Open **Library → Liked music**. A ring on the thumbs-up button indicates the list is loading.
+4. Select the thumbs-up in the player or **⋯ → Like on YouTube Music** in a list. The button updates after NkShawa checks your library. Select it again to remove the like.
 
-**Обране NkShawa** зі значком серця працює окремо. Пісні, які вже були в обраному, не отримають лайків автоматично.
+The heart saves a track to **NkShawa favorites** on this PC. Existing favorites are never automatically liked on YouTube Music.
 
-### Якщо зникла бібліотека
+### If your library disappears
 
-- Дочекайся завершення відновлення входу, перевір мережу й натисни **Налаштування → Акаунт YouTube Music → Перевірити з’єднання**. Програма перечитає сесію та оновить лайки.
-- Якщо Google більше не приймає сесію, вибери **Увійти повторно**. Попередній вхід можна залишити до успішного підключення нового.
-- **Від’єднати Google** видаляє збережений вхід із цього профілю NkShawa. Лайки в самому YouTube Music зберігаються.
-- Якщо з’явилася помилка підтвердження лайка, спершу онови **Сподобалося**. Сервіс міг прийняти зміну до розриву зв’язку.
+- Wait for sign-in to finish restoring. Check your network, then use **Settings → YouTube Music account → Check connection** to reload your session and likes.
+- If Google no longer accepts the session, choose **Sign in again**. You can keep the previous session until the new one connects.
+- **Disconnect Google** removes the saved login from this Windows profile. Your YouTube Music likes remain in your account.
+- If the app cannot confirm a like, refresh **Liked music** before trying again. The service may have received the change before the connection dropped.
 
-## Плеєр і студія
+## Player and Studio
 
-**Черга.** Щоб добірка продовжувалася після останнього треку, увімкни **Продовжувати радіо**. Для переходів між треками активуй **Кросфейд**. Тривалість від 1 до 12 секунд задається в **Студія → Звук**. Перехід потребує підготовленого наступного треку. Для коротких записів і повтору одного треку він може не спрацювати.
+**Queue.** Enable **Continue song radio** for more tracks after the queue ends. For smoother transitions, enable **Crossfade** and choose 1–12 seconds in **Studio → Sound**. Crossfade requires the next track to be ready. It may be skipped for very short recordings or when repeating one song.
 
-**AI DJ.** Натисни кнопку зі звуковою хвилею біля пошуку. Вибери **За треком**, **З лайків** або **З історії**. Два останні режими потребують входу. Упорядкуй результат стрілками. **У чергу** замінить поточний список, а **Відновити** поверне попередній у межах сеансу. Під час роботи з власними файлами доступна оцінка темпу й енергії записів.
+**AI DJ.** Open Studio using the waveform button next to search. Select **By song**, **From likes** or **From history**. The last two require sign-in. Use the arrows to reorder results. **Queue** replaces the current queue, and **Restore** brings it back during this session. Local recordings also support tempo and energy analysis.
 
-**Звук.** Почни з пресета та зміни потрібні частоти. Власні параметри можна зберегти в `preset.json`. Пресет караоке послаблює центр стереозапису й може приглушити частину інструментів. Окреме створення інструменталу для власного файлу потребує додаткової моделі та середовища Python.
+**Sound.** Choose a preset and adjust individual frequencies. Save your settings to `preset.json`. The karaoke preset reduces the center of the stereo mix and may also suppress instruments. Creating an instrumental from your own recording requires an additional model and Python environment.
 
-**Караоке.** Відкрий **Поточний трек**, введи текст рядками. Під час прослуховування натискай **Час рядка** або **Слово** на початку відповідного фрагмента. Переміщуйся між рядками кнопками **−** та **+**. Натисни **Зберегти LRC**, потім **Відкрити теку**. Текст і часові мітки залишаться на комп’ютері.
+**Karaoke.** Select **Current track** and enter the lyrics line by line. As you listen, press **Time line** or **Word** at the start of each line or word. Use **−** and **+** to move between lines. Select **Save LRC**, then **Open folder**. The text and timestamps stay on your computer.
 
-**Вигляд.** У налаштуваннях є **Рух Fluid**, **Матове скло**, світла тема та режим OLED. Для меншої кількості ефектів вимкни рух або скло. Для перенесення кольорів між профілями експортуй `theme.json` і збережи копію з теки студії.
+**Appearance.** The ring opens settings for **Fluid motion**, **Frosted glass**, light and dark themes and OLED mode. Turn off motion or glass to reduce effects. Export `theme.json` from the Studio folder to reuse colors in another profile.
 
-## Клавіатура
+## Keyboard shortcuts
 
-| Клавіші | Дія |
+| Keys | Action |
 | --- | --- |
-| `/` або `Ctrl + K` | Перейти до пошуку |
-| `Пробіл` | Пауза або відтворення |
-| `Esc` | Закрити верхню панель або повернутися назад |
-| `Alt + M` | Згорнути до мініплеєра чи повернути повне вікно |
-| `Alt + Enter` | Відкрити галерею для картки під вказівником |
-| `←` та `→` | Гортати обкладинки в галереї |
-| `Ctrl + Alt + Пробіл` | Пауза або відтворення з іншої програми |
-| `Ctrl + Alt + ← / →` | Попередній або наступний трек |
-| `Ctrl + Alt + ↑ / ↓` | Гучність |
-| `Ctrl + Alt + M` | Мініплеєр з іншої програми |
+| `/` or `Ctrl + K` | Focus search |
+| `Space` | Play or pause |
+| `Esc` | Close the top panel or go back |
+| `Alt + M` | Toggle the mini player |
+| `Alt + Enter` | Open the gallery for the card under the pointer |
+| `←` or `→` | Browse covers in the gallery |
+| `Ctrl + Alt + Space` | Play or pause from another app |
+| `Ctrl + Alt + ← / →` | Previous or next track |
+| `Ctrl + Alt + ↑ / ↓` | Adjust volume |
+| `Ctrl + Alt + M` | Toggle the mini player from another app |
 
-Системні комбінації працюють, якщо Windows дозволила їх зареєструвати й вони вільні.
+Global shortcuts work when Windows can register the combination and another application has not claimed it.
 
-## Підключення і приватність
+## Connections and privacy
 
-- **Discord Rich Presence** публікує відомості про поточний трек у статусі Discord, якщо інтеграцію ввімкнено. У налаштуваннях можна приховати локальні записи, обкладинки або статус на паузі.
-- **Телефон як пульт** працює в приватній мережі IPv4. Підключи обидва пристрої до однієї довіреної мережі. Відкрий на телефоні показану адресу та введи код. Сеанс триває до 30 хвилин. Пульт працює через HTTP. Не публікуй код або адресу.
-- **Локальні файли** вимкнені за замовчуванням. Якщо їх увімкнути, сканування охопить музичну теку користувача та каталоги імпорту. **Підібрати обкладинки** передає назви й виконавців у пошук YouTube Music.
+- **Discord Rich Presence** can display the current track in Discord. You can hide local tracks, artwork or paused playback.
+- **Phone remote** works on a private IPv4 network. Connect both devices to the same trusted network, open the displayed address on your phone and enter the code. The session lasts up to 30 minutes and uses HTTP. Keep the code and address private.
+- **Local files** are off by default. Enabling them scans your Music and import folders. Matching covers sends track titles and artists to YouTube Music search.
 
-## Файли профілю
+## Profile files
 
-Введи `%LOCALAPPDATA%\NkShawa\Native8` в адресний рядок Провідника.
+Enter `%LOCALAPPDATA%\NkShawa\Native8` in the File Explorer address bar.
 
-| Файл або тека | Що містить |
+| File or folder | Contents |
 | --- | --- |
-| `google.bin` | Дані входу, захищені засобами Windows DPAPI |
-| `AuthBrowser` | Окремий профіль вікна входу |
-| `state.json`, `studio-library.json` | Налаштування, черга, власні списки й історія |
-| `catalog.sqlite3`, `Covers`, `AudioCache` | Кеш каталогу, обкладинок і звуку |
-| `Studio` | Тексти, параметри звуку, статистика, теми й експорт |
-| `Import` | Власні файли для імпорту |
+| `google.bin` | Sign-in data protected by Windows DPAPI |
+| `AuthBrowser` | Dedicated browser profile for sign-in |
+| `state.json`, `studio-library.json` | Settings, queue, personal playlists and history |
+| `catalog.sqlite3`, `Covers`, `AudioCache` | Catalog, artwork and audio caches |
+| `Studio` | Lyrics, sound settings, statistics, themes and exports |
+| `Import` | Personal files for import |
 
-Не надсилай профіль, cookies, заголовки запитів чи коди пульта у звітах про помилки. Для діагностики достатньо версії NkShawa, версії Windows, опису кроків і тексту помилки без особистих даних.
+When reporting a problem, include your NkShawa version, Windows version, steps to reproduce it and the error text with personal details removed. Keep your profile, cookies, request headers and remote codes private.

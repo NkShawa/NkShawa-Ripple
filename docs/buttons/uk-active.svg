@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="150" height="38" viewBox="0 0 150 38" role="img" aria-label="Українська">
+  <title>Українська</title>
+  <!-- Flag geometry from flag-icons, (c) Panayiotis Lipiridis. See assets/flags/LICENSE.txt. -->
+  <defs>
+    <linearGradient id="glass" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#eddfff"/>
+      <stop offset="1" stop-color="#cbc1f6"/>
+    </linearGradient>
+    <clipPath id="flag"><rect x="14" y="10" width="24" height="18" rx="4"/></clipPath>
+  </defs>
+  <rect x=".5" y=".5" width="149" height="37" rx="18.5" fill="url(#glass)" stroke="#aa92dd"/>
+  <g clip-path="url(#flag)">
+    <g transform="translate(14 10) scale(.0375)">
+      <g fill-rule="evenodd" stroke-width="1pt">
+    <path fill="#0057b8" d="M0 0h640v240H0z"/>
+    <path fill="gold" d="M0 240h640v240H0z"/>
+  </g>
+    </g>
+  </g>
+  <rect x="14" y="10" width="24" height="18" rx="4" fill="none" stroke="white" stroke-opacity=".3"/>
+  <text x="47" y="24" font-family="Segoe UI,DejaVu Sans,Arial,sans-serif" font-weight="bold" font-size="14" fill="#251d38">Українська</text>
+</svg>

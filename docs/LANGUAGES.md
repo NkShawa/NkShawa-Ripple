@@ -1,6 +1,15 @@
-# Interface languages
+<p align="center">
+  <a href="LANGUAGES.md" title="English"><img alt="English" src="buttons/en-active.svg" width="120" height="38"></a>
+  <a href="uk/LANGUAGES.md" title="Українська"><img alt="Українська" src="buttons/uk.svg" width="150" height="38"></a>
+</p>
+<p align="center">
+  <a href="../README.md">Home</a> ·
+  <a href="../Guide.md">User guide</a> ·
+  <a href="BUILD.md">Build</a> ·
+  <a href="../CHANGELOG.md">Changelog</a>
+</p>
 
-[Home](../README.md) · [Build instructions](BUILD.md) · [Language registry](../locales/languages.tsv)
+# Interface languages
 
 NkShawa Ripple 8.1 includes **85 language and script options**. English is the initial selection and the fallback for unknown locale codes. Use the ring in the top-right corner to select another language. Type a native name, an English name or a code in the search box. The choice is saved on this PC. No translation service is called at runtime.
 
@@ -19,6 +28,8 @@ Most flags come from [flag-icons](https://github.com/lipis/flag-icons) by Panayi
 3. Rebuild the app. The build embeds dictionaries and SVGs. Run `cargo test --release --locked dictionaries_and_flags` and check setup, search, account, radio and Studio at the smallest supported window size.
 
 ## Available options
+
+[Language registry](../locales/languages.tsv)
 
 | Flag | Language | English name | Dictionary |
 | --- | --- | --- | --- |

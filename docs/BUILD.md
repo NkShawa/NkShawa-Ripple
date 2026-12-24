@@ -1,18 +1,27 @@
-# Збірка NkShawa Ripple для Windows x64
+<p align="center">
+  <a href="BUILD.md" title="English"><img alt="English" src="buttons/en-active.svg" width="120" height="38"></a>
+  <a href="uk/BUILD.md" title="Українська"><img alt="Українська" src="buttons/uk.svg" width="150" height="38"></a>
+</p>
+<p align="center">
+  <a href="../README.md">Home</a> ·
+  <a href="../Guide.md">User guide</a> ·
+  <a href="../CHANGELOG.md">Changelog</a> ·
+  <a href="LANGUAGES.md">Languages</a>
+</p>
 
-[На головну](../README.md) · [Посібник](../Guide.md)
+# Build NkShawa Ripple for Windows x64
 
-Вихідний код містить інтерфейс Slint, Rust-плеєр, локальний модуль каталогу, ресурси й тести. Зібраний застосунок і середовище Python є в [архіві релізу](https://github.com/NkShawa/NkShawa-Ripple/releases/latest).
+The repository includes the Slint interface, Rust player, Python catalog worker, assets and tests. To run the app without building it, download the [Windows release](https://github.com/NkShawa/NkShawa-Ripple/releases/latest).
 
-## 1. Підготуй інструменти
+## 1. Prepare the tools
 
-- Git, PowerShell і стабільний Rust x64 із Cargo.
-- Для MSVC потрібні Visual Studio Build Tools з компонентами C++ та Windows SDK. Для GNU потрібні MinGW-w64, GCC, `windres` і `ar` у PATH. Збірка цього релізу виконана з Rust 1.100.0 для `x86_64-pc-windows-gnu`.
-- Для створення власного каталогу `runtime` потрібні CPython 3.15 x64, pip і чистий Windows embeddable package для тієї ж версії. Реліз використовує CPython 3.15.2. Якщо є готовий архів релізу, можна взяти з нього всю теку `runtime` й пропустити крок 3.
+- Install Git, PowerShell and stable 64-bit Rust with Cargo.
+- For MSVC, install Visual Studio Build Tools with the C++ components and Windows SDK. For GNU, put MinGW-w64, GCC, `windres` and `ar` on PATH. Version 8.1.2 was built with Rust 1.100.0 for `x86_64-pc-windows-gnu`.
+- For a fresh runtime, use CPython 3.15 x64, pip and the matching Windows embeddable package. The release uses CPython 3.15.2. If you have the release archive, copy its entire `runtime` folder and skip step 3.
 
-## 2. Збери виконуваний файл
+## 2. Build the executable
 
-Команди нижче виконуються у PowerShell.
+Run these commands in PowerShell.
 
 ```powershell
 git clone https://github.com/NkShawa/NkShawa-Ripple.git
@@ -20,11 +29,11 @@ Set-Location NkShawa-Ripple
 cargo build --release --locked
 ```
 
-Без перевизначення цільової теки Cargo результат з’явиться у `target\release\NkShawa.exe`. Файл `build.rs` компілює Slint і вбудовує іконку та маніфест Windows. Усі шляхи до локальних тулчейнів мають залишатися поза Git.
+By default, Cargo writes `target\release\NkShawa.exe`. The build script compiles the Slint interface and embeds the dictionaries, flags, application icon and Windows manifest. Keep local toolchain paths out of version control.
 
-## 3. Підготуй Python для каталогу
+## 3. Prepare the catalog runtime
 
-Розпакуй чистий архів CPython Embedded у `runtime` в корені проєкту. Переконайся, що `runtime\python.exe` лежить без додаткового рівня вкладеності. У наведених командах `py -3.15` запускає повне середовище з pip.
+Extract a clean copy of CPython Embedded into `runtime` at the project root. Verify that `runtime\python.exe` is directly inside that folder. In the following commands, `py -3.15` runs the full Python installation with pip.
 
 ```powershell
 @('python315.zip', '.', 'packages') | Set-Content -Encoding ascii runtime\python315._pth
@@ -32,9 +41,9 @@ py -3.15 -m pip install --no-compile --no-deps --target runtime\packages -r requ
 .\runtime\python.exe -I -B -X utf8 -c "import requests, mutagen, ytmusicapi, yt_dlp"
 ```
 
-Для повторної збірки використовуй чисту теку, щоб не змішувати файли різних версій. Список залежностей відповідає версіям у переносному архіві.
+Use a clean directory for each new runtime to avoid mixing package versions. The pinned dependencies match the portable release.
 
-## 4. Тести й пакування
+## 4. Run tests and package the build
 
 ```powershell
 cargo test --release --locked
@@ -44,32 +53,38 @@ Get-FileHash -Algorithm SHA256 dist\*.zip
 Get-Content dist\SHA256SUMS.txt
 ```
 
-Сценарій `scripts/package.py` перевіряє структуру Python та версії пакетів, збирає ZIP і перевіряє його цілісність. Назва збірки береться з `Cargo.toml`. Якщо змінна `CARGO_TARGET_DIR` установлена, передай фактичний шлях до EXE через `--exe`.
+`scripts/package.py` checks the runtime layout and package versions, creates a ZIP and verifies its integrity. It reads the release version from `Cargo.toml`. If you set `CARGO_TARGET_DIR`, pass the actual executable path to `--exe`.
 
-Тести Python створюють тимчасовий профіль і підміняють клієнт сервісу. Вони перевіряють додавання і зняття лайка, затримку підтвердження, перемикання акаунтів, недоступність файлу сесії та помилки мережі без записів у справжній акаунт.
+The Python tests use temporary profiles and simulated catalog responses. They cover likes and unlikes, delayed confirmation, account changes, locked session files and network failures without writing to a real account. Station tests cover exact matches, prefixes, stale results, caching, address filtering and separation of station metadata from music. Rust tests check dictionary keys, placeholders and flag assets for all [interface languages](LANGUAGES.md).
 
-Тести радіокаталогу використовують штучні відповіді. Для звичайного пошуку окремо перевіряють точні збіги, запити з префіксом «радіо», кеш, застарілі відповіді та розділення даних музики й станцій. Вони перевіряють пошук, відбір станцій, застарілі відповіді й фільтрацію адрес. Тест Rust перевіряє ключі, змінні підстановки та наявність прапорів для всіх [мовних варіантів](LANGUAGES.md).
+Three Rust tests are skipped by default.
 
-Три тести Rust пропущено за замовчуванням. Для перевірки радіоплеєра Windows виконай `cargo test --release --locked silent_local_station -- --ignored`. Тест використовує локальний сервер з потоком тиші. Для `silent_transport` знадобиться змінна `NK_TEST_FILE` зі шляхом до власного аудіофайлу довше восьми секунд. Для `desktop_ready` потрібен запущений Discord Desktop. Прапорець Cargo `lab` вмикає сценарії перевірки інтерфейсу і блокує справжні запити на зміну лайків. Не використовуй його у збірці для повсякденного запуску.
+| Test | How to run it |
+| --- | --- |
+| `silent_local_station` | Run `cargo test --release --locked silent_local_station -- --ignored` with a Windows media device. The test uses silence from a loopback server. |
+| `silent_transport` | Set `NK_TEST_FILE` to one of your own audio files longer than eight seconds. |
+| `desktop_ready` | Start Discord Desktop first. |
 
-## 5. Перевір готовий архів
+The optional `lab` feature enables UI checks and blocks real rating changes. Leave it off for release builds.
 
-1. Звір SHA-256 із `SHA256SUMS.txt`. Розпакуй ZIP у порожню теку.
-2. Переконайся, що в корені є `NkShawa-Ripple.exe`, `bridge.py`, `requirements.txt`, `Guide.md`, `licenses/flag-icons.txt` і `runtime`.
-3. Запусти програму, відкрий меню треку, студію й налаштування. Для перевірки входу після перезапуску вибери **Перевірити з’єднання** в меню акаунта.
-4. Не додавай до архіву дані з `%LOCALAPPDATA%\NkShawa`, власні каталоги музики, профіль браузера або робочі файли студії.
+## 5. Verify the portable ZIP
+
+1. Compare the SHA-256 with `SHA256SUMS.txt` and extract the ZIP into a new directory.
+2. Check for `NkShawa-Ripple.exe`, `bridge.py`, `requirements.txt`, `Guide.md`, `docs/uk/Guide.md`, `docs/buttons/`, `licenses/flag-icons.txt` and `runtime`.
+3. Open the player, song menu, Studio and settings. After restarting, use **Check connection** in the account menu to verify sign-in.
+4. Keep `%LOCALAPPDATA%\NkShawa`, personal music, browser profiles and Studio project files out of the archive.
 
 <a id="demucs"></a>
-## Додатковий модуль Hybrid Demucs
+## Optional Hybrid Demucs setup
 
-Потрібен лише для створення інструменталу з власного запису. Використовуй сумісне середовище Python 3.11 або новіше з `av`, `numpy`, `torch` і `torchaudio`, у якому доступна функція `torchaudio.models.hdemucs_high`.
+This module creates an instrumental from your own recording. The rest of the player works without it. Use a compatible Python 3.11 or later environment with `av`, `numpy`, `torch` and `torchaudio` that provides `torchaudio.models.hdemucs_high`.
 
-- Встанови середовище в `studio-runtime\Scripts\python.exe` відносно EXE або задай змінну `NKSHAWA_STUDIO_PYTHON` з повним шляхом до його `python.exe` перед запуском.
-- Розташуй сумісний файл `hdemucs_high_trained.pt` поруч із програмою. Очікувана SHA-256 у [src/separate.py](../src/separate.py) дорівнює `a004b2790d73ffeaa535db458a1a79b539dfdbafBccc31f275d07e632ebd7816`.
-- Звичайний каталог і плеєр працюють без цього модуля. Модель і пакети для неї не включено в ZIP.
+- Install the environment at `studio-runtime\Scripts\python.exe` relative to the app, or set `NKSHAWA_STUDIO_PYTHON` to the full path of its `python.exe` before launching.
+- Place the compatible `hdemucs_high_trained.pt` file next to the app. The expected SHA-256 in [src/separate.py](../src/separate.py) is `a004b2790d73ffeaa535db458a1a79b539dfdbafBccc31f275d07e632ebd7816`.
+- The ZIP excludes the model and its additional dependencies.
 
-## Структура даних
+## How the player communicates with the catalog
 
-Rust створює дочірній процес `runtime\python.exe -I -B -X utf8 bridge.py`. У кожному рядку стандартних потоків передається один об’єкт JSON у UTF-8. Модуль каталогу працює окремо від потоку інтерфейсу.
+Rust starts `runtime\python.exe -I -B -X utf8 bridge.py` as a child process. Each line on the standard streams contains one UTF-8 JSON object. The catalog worker runs separately from the UI.
 
-Для лайків `ratings` повертає список ідентифікаторів, а `rating` змінює оцінку одного відео. Запити впорядковано в одній черзі. Відповідь звіряється з ідентифікатором треку, номером запиту й ревізією сесії. Після зміни оцінки клієнт перечитує список. За потреби повторюється лише читання. Профіль зберігається у Windows окремо від файлів програми.
+The `ratings` operation returns video IDs, and `rating` changes the rating of one video. Requests use one ordered queue. The app checks the track ID, request number and session revision on each reply. It reads the list again after a rating change and only retries reads. Windows stores profile data separately from the application folder.
