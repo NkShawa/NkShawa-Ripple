@@ -7,6 +7,7 @@ mod ratings;
 mod language;
 mod broadcast;
 mod station_logo;
+mod listening;
 mod audio;
 mod bridge;
 mod discord;
@@ -207,6 +208,7 @@ struct Player {
     busy_at: Instant,
     preview: Option<String>,
     listened: Duration,
+    listening: listening::Listening,
     sleep_at: Option<Instant>,
     dirty: Option<Instant>,
     matching: VecDeque<Item>,
@@ -240,6 +242,7 @@ impl Player {
         let t = Instant::now();
         let mut p = Self {
             broadcast: Default::default(),
+            listening: Default::default(),
             ratings: ratings::Ratings::default(),
             studio:studio::Studio::new(),shift:None,closing:None,
             cfg,
@@ -340,7 +343,7 @@ impl Player {
     fn send(&mut self, w: &App, v: Value) {
         // Test builds can read account metadata, but never send a rating.
         #[cfg(feature="lab")]
-        if v["op"]=="rating" || v["op"]=="tune" {return;}
+        if matches!(strval(&v,"op"), "rating" | "tune" | "scrobble") {return;}
         if let Some(b) = &self.net {
             b.send(v)
         } else {
@@ -468,6 +471,11 @@ impl Player {
         ModelRc::new(VecModel::from(result))
     }
     fn render_queue(&mut self, w: &App) {
+        let total:u64=self.cfg.queue.iter().map(|t|u64::from(t.duration)).sum();
+        let prefix=if self.cfg.queue.iter().any(|t|t.duration==0){"≥ "}else{""};
+        w.set_queue_duration(if total==0 {String::new()}else if total>=3600{
+            format!("{prefix}{}:{:02}:{:02}",total/3600,total/60%60,total%60)
+        }else{format!("{prefix}{}:{:02}",total/60,total%60)}.into());
         w.set_queue(self.rows(true))
     }
     fn render(&mut self, w: &App) {
@@ -488,6 +496,7 @@ impl Player {
         }else{w.set_songs(self.rows(false))}
     }
     fn changed(&mut self, w: &App) {
+        self.discard_undo(w);
         self.original = None;
         w.set_shuffle(false);
         self.render_queue(w);
@@ -787,6 +796,7 @@ impl Player {
         }
         if !w.get_crossfade()
             || w.get_repeat()
+            || w.get_sleep_end()
             || self.duration <= 2.*self.studio.length+1.
             || !(0.24..=self.studio.length).contains(&(self.duration - pos))
         {
@@ -808,6 +818,9 @@ impl Player {
         }
     }
     fn stop(&mut self, w: &App) {
+        self.end_listen();
+        w.set_sleep_end(false);
+        w.set_sleep_ready(false);
         self.broadcast.stop(w);
         self.finish_fade(w);
         self.epoch += 1;
@@ -858,6 +871,7 @@ impl Player {
                 tail.pause(w.get_playing());
             }
             d.pause(w.get_playing());
+            self.reset_listen_cursor();
             w.set_playing(!w.get_playing());
             self.rpc(w, None);
             return;
@@ -932,6 +946,11 @@ impl Player {
         self.shift=Some(Instant::now());
     }
     fn next(&mut self, w: &App, auto: bool) {
+        if auto && w.get_sleep_end() {
+            self.stop(w);
+            self.note(w,"Таймер сну завершився");
+            return;
+        }
         if auto && w.get_repeat() {
             self.stop(w);
             self.play(w);
@@ -984,6 +1003,7 @@ impl Player {
     }
     fn rpc(&self, w: &App, pos: Option<f32>) {
         if !w.get_rpc()
+            || w.get_private_session()
             || w.get_buffering()
             || self.deck.is_none()
             || (!w.get_playing() && w.get_rpc_private())
@@ -1008,6 +1028,7 @@ impl Player {
         self.discord.post(json!({"enabled":true,"pauseLabel":language::text(w,"Pause"),"trackLabel":language::text(w,"Listen on YouTube Music"),"artistLabel":language::text(w,"Artist"),"title":t.title,"artist":t.artist,"album":t.album,"coverUrl":cover,"trackUrl":link,"artistUrl":artist,"durationSec":self.duration,"currentSec":pos.or_else(||self.deck.as_ref().map(|d|d.pos())),"local":meta.is_none(),"paused":!w.get_playing(),"applicationId":w.get_rpc_id().to_string()}))
     }
     fn seek(&mut self, w: &App, v: f32) {
+        self.reset_listen_cursor();
         self.finish_fade(w);
         if let Some(d) = &self.deck {
             let t = v.clamp(0., 1.) * self.duration;
@@ -1083,6 +1104,7 @@ impl Player {
                 if !on {
                     let local=self.path(&self.current()).is_some();
                     if local {self.stop(w);}
+                    self.discard_undo(w);
                     self.cfg.hide_files();
                     self.past.retain(|t|t.kind!="file");
                     self.files.clear();self.index.clear();w.set_file_count(0);
@@ -1116,7 +1138,14 @@ impl Player {
                     bridge::choose(t.id, self.post.clone(),language::text(w,"Audio files"),language::text(w,"Link song to file"))
                 }
             }
-            "sleep"=>{self.sleep_at=(i>0).then(||Instant::now()+Duration::from_secs(i.min(240) as u64*60));w.set_minutes(i as i32);},
+            "clear-queue" | "unique-queue" | "undo-queue" | "save-queue"=> self.queue_tool(w,k),
+            "private-session"=>self.private_mode(w),
+            "sleep-end" if self.deck.is_some() || w.get_buffering()=>{
+                self.sleep_at=None;
+                w.set_minutes(0);
+                w.set_sleep_end(!w.get_sleep_end());
+            }
+            "sleep"=>{w.set_sleep_end(false);self.sleep_at=(i>0).then(||Instant::now()+Duration::from_secs(i.min(240) as u64*60));w.set_minutes(i as i32);},
             "play" | "play-pause" => self.play(w),
             "next" => self.next(w, false),
             "prev" => {
@@ -1187,6 +1216,7 @@ impl Player {
                 self.changed(w)
             }
             "shuffle" => {
+                self.discard_undo(w);
                 if let Some(q) = self.original.take() {
                     self.cfg.queue = q;
                     w.set_shuffle(false)
@@ -1497,6 +1527,7 @@ impl Player {
             let mut q = self.files.clone();
             let t = q.remove(0);
             if self.cfg.queue.is_empty() {
+                self.discard_undo(w);
                 self.cfg.queue = q
             }
             self.cfg.current = Some(t);
@@ -1517,6 +1548,10 @@ impl Player {
         } else {
             op
         };
+        if k=="scrobble" {
+            self.listening_message(w,&v);
+            return;
+        }
         if k == "request_logo" || k == "station_logo" {
             self.logo_event(w, &k, &v);
             return;
@@ -1710,6 +1745,7 @@ impl Player {
                     let mut picks=rows.iter().filter(|t|t.kind=="song" && t.id.len()==11);
                     if let Some(first)=picks.next(){
                         self.cfg.current=Some(first.clone());
+                        self.discard_undo(w);
                         self.cfg.queue=picks.take(24).cloned().collect();
                         self.update_current(w);self.render_queue(w);
                         if !w.get_dirty_text(){self.studio.editor(w,self.current())}
@@ -1752,13 +1788,13 @@ impl Player {
                 Report::Ready(n, d) if n == self.epoch => {
                     w.set_buffering(false);
                     w.set_playing(true);
-                    if w.get_notify(){let track=self.current();self.note(w,&format!("{}  ·  {}",track.artist,track.title));}
-                    self.studio.record(self.current());
-                    let t=self.current();self.cfg.recent.retain(|v|v.id!=t.id); self.cfg.recent.insert(0,t);self.cfg.recent.truncate(48);self.save();
+                    if w.get_notify() && !w.get_private_session(){let track=self.current();self.note(w,&format!("{}  ·  {}",track.artist,track.title));}
                     if d > 0. {
                         self.duration = d;
                         w.set_time_end(clock(d as u32).into())
                     }
+                    w.set_sleep_ready(true);
+                    self.listening_started(w);
                     self.rpc(w, None)
                 }
                 Report::Error(n, e) if n == self.epoch => {
@@ -1814,6 +1850,7 @@ impl Player {
             return;
         }
         self.broadcast.tick(w);
+        self.listening_tick(w);
         self.expire_ratings(w);
         if w.get_breaks() && w.get_playing(){
             self.listened+=self.ui_at.elapsed().min(Duration::from_secs(1));
@@ -1854,7 +1891,9 @@ impl Player {
         }
         if w.get_settings_open() {
             w.set_rpc_status(
-                if !w.get_rpc() {
+                if w.get_private_session() {
+                    "Private session"
+                } else if !w.get_rpc() {
                     "Вимкнено"
                 } else if self.current().kind=="file" && !w.get_rpc_local() {
                     "Цей трек приховано"
@@ -1889,6 +1928,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     w.global::<StationImages>().on_request(move |id| {
         let _ = station_events.send(json!({"op":"request_logo","id":id.as_str()}));
     });
+    bind!(on_scrobble_control, |p,a,action,key,secret|p.listening_control(a,action.as_str(),key.as_str(),secret.as_str()));
     let extra_window=captions.clone();
     bind!(on_select_language, |p,a,code|p.set_language(a,&extra_window,code.as_str()));
     bind!(on_studio, |p,a,k,i,v|p.studio_cmd(a,k.as_str(),i as usize,v));
@@ -1951,7 +1991,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         },
     );
     #[cfg(feature = "lab")]
-    let _test = if std::env::var_os("NS_LOGO_CHECK").is_some(){station_logo::check(&w)}else if std::env::var_os("NS_SEARCH_CHECK").is_some(){search_check(&w)}else if std::env::var_os("NS_WELCOME_CHECK").is_some(){welcome_check(&w)}else if std::env::var_os("NS_ONLINE_CHECK").is_some(){online_check(&w,state.clone())}else if std::env::var_os("NS_PROFILE").is_some(){profile(&w,state.clone())}else{lab(&w,state.clone())};
+    let _test = if std::env::var_os("NS_LISTEN_CHECK").is_some(){listening::check(&w,state.clone())}else if std::env::var_os("NS_LOGO_CHECK").is_some(){station_logo::check(&w)}else if std::env::var_os("NS_SEARCH_CHECK").is_some(){search_check(&w)}else if std::env::var_os("NS_WELCOME_CHECK").is_some(){welcome_check(&w)}else if std::env::var_os("NS_ONLINE_CHECK").is_some(){online_check(&w,state.clone())}else if std::env::var_os("NS_PROFILE").is_some(){profile(&w,state.clone())}else{lab(&w,state.clone())};
     w.run()?;
     let mut p = state.borrow_mut();
     p.stop(&w);

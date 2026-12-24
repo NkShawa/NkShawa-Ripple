@@ -68,6 +68,7 @@ def main():
     archive = args.out / f"NkShawa-Ripple-{version}-windows-x64.zip"
     runtime = args.runtime.resolve()
     entries = {"NkShawa-Ripple.exe": args.exe, "bridge.py": ROOT / "bridge.py",
+               "scrobble.py": ROOT / "scrobble.py",
                "licenses/flag-icons.txt": ROOT / "assets/flags/LICENSE.txt",
                "Guide.md": ROOT / "Guide.md", "docs/uk/Guide.md": ROOT / "docs/uk/Guide.md",
                "requirements.txt": ROOT / "requirements.txt"}

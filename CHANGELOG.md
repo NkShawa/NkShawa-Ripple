@@ -11,6 +11,13 @@
 
 # Changelog
 
+## [8.1.4 · Ripple](https://github.com/NkShawa/NkShawa-Ripple/releases/tag/v8.1.4)
+
+- Connect Last.fm, ListenBrainz or both in Settings. [Setup and privacy](Guide.md#scrobbling)
+- Start a private session to pause scrobbling, Discord presence, local history and listening statistics.
+- Save the queue as a playlist, remove duplicates or clear upcoming songs. Undo the last clear or duplicate removal.
+- The sleep timer can stop playback after the current song. The queue shows the total duration of upcoming songs.
+
 ## [8.1.3 · Ripple](https://github.com/NkShawa/NkShawa-Ripple/releases/tag/v8.1.3)
 
 - Search and the radio directory now show station logos. A radio symbol or country code stays visible when a logo is unavailable.

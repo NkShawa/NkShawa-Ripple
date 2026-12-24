@@ -20,7 +20,7 @@ Search your YouTube Music library, build a queue with AI DJ and adjust the sound
 ## Get started
 
 1. Download the **windows-x64.zip** file and `SHA256SUMS.txt` from the [latest release](https://github.com/NkShawa/NkShawa-Ripple/releases/latest). The build is unsigned. Check the archive against the published SHA-256.
-2. Extract the entire folder and run **NkShawa-Ripple.exe**. Keep `bridge.py` and `runtime` next to the executable. Python is included.
+2. Extract the entire folder and run **NkShawa-Ripple.exe**. Keep `bridge.py`, `scrobble.py` and `runtime` next to the executable. Python is included.
 3. Choose your [interface language](docs/LANGUAGES.md). English is selected by default. Sign in with Google to connect your library or select **Continue as guest**. You can replay the tour and change language from the ring in the top-right corner.
 
 <details>
@@ -53,6 +53,8 @@ Select a station card to open its directory entry. **Listen live** is available 
 | --- | --- |
 | Like a song on YouTube Music | Select the thumbs-up in the player. Select it again to remove the like. Check **Library → Liked music**. |
 | Save a favorite on this PC | Use the heart or **⋯ → Save to NkShawa favorites**. It has no effect on your Google likes. |
+| Track listens | Open **Settings → Scrobbling** to connect [Last.fm or ListenBrainz](Guide.md#scrobbling). |
+| Organize upcoming songs | Under **Up next**, choose **Edit** to save a playlist, remove duplicates, clear the queue or undo the last cleanup. |
 | Build a mix | In **Studio → AI DJ**, start from a song, your likes or your history. Reorder the results before replacing the queue. |
 | Adjust the sound | In **Studio → Sound**, choose a preset, edit the equalizer and set the crossfade duration. |
 | Time lyrics | In **Studio → Karaoke**, mark lines and words, then save the result as an LRC file. |

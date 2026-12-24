@@ -409,6 +409,38 @@ export component App inherits Window {
     in-out property <bool> oled;
     in-out property <bool> peach;
     in-out property <bool> square;
+    in-out property <bool> private-session;
+    in-out property <bool> sleep-end;
+    in-out property <bool> sleep-ready;
+    in-out property <bool> queue-undo;
+    in-out property <bool> queue-saving;
+    in-out property <bool> queue-title-error;
+    in-out property <string> queue-duration;
+    in-out property <bool> listen-pane;
+    in-out property <int> listen-tab;
+    in-out property <bool> scrobbling;
+    in-out property <bool> scrobble-busy;
+    in-out property <int> scrobble-count;
+    in-out property <string> scrobble-status;
+    in-out property <string> fm-user;
+    in-out property <string> brainz-user;
+    in-out property <bool> fm-pending;
+    private property <string> fm-key;
+    private property <string> fm-secret;
+    private property <string> chosen-user:listen-tab==0 ? fm-user : brainz-user;
+    private property <bool> can-link:!scrobble-busy && fm-secret!="" && (listen-tab==1 || fm-key!="");
+    private property <float> listen-open:listen-pane ? 1 : 0;
+    animate listen-open{duration:Skin.fast;easing:ease-out;}
+    callback scrobble-control(string,string,string);
+    function clear-keys(){root.fm-key="";root.fm-secret="";}
+    function close-listen(){root.listen-pane=false;root.clear-keys();focus.focus();}
+    function connect-service(){
+        if root.can-link {
+            root.scrobble-control(root.listen-tab==0 ? "fm-connect" : "lb-connect",root.fm-key,root.fm-secret);
+            root.clear-keys();focus.focus();
+        }
+    }
+    changed making=>{if !making {root.queue-saving=false;root.queue-title-error=false;}}
     in-out property <int> minutes;
     in-out property <image> enlarged;
     in-out property <int> gallery:-1;
@@ -635,6 +667,7 @@ export component App inherits Window {
                 if event.text==Key.RightArrow {root.gallery=min(root.songs.length - 1,root.gallery + 1);}
                 return accept;
             }
+            if root.listen-pane {if event.text==Key.Escape {root.close-listen();}return accept;}
             if event.modifiers.alt && event.text=="m"{root.act("mini",0);return accept;}
             if event.modifiers.alt && event.text==Key.Return && root.pointed>=0{root.zoom(root.pointed);return accept;}
             if (event.text=="/" || (event.modifiers.control && event.text=="k")) && !root.mini {root.focus-search();return accept;}
@@ -659,6 +692,7 @@ export component App inherits Window {
     out property <float> sheet:clamp(from-sheet + (to-sheet - from-sheet)*Skin.ease(panel-t) + tangent*panel-t*(1 - panel-t)*(1 - panel-t),0,1);
     changed panel-t=>{if panel-t>=1 {panel-moving=false;}}
     changed settings-open=>{
+        if root.listen-pane {root.close-listen();}
         root.account-pane=false;
         let v=panel-speed*1ms/panel-time;
         let here=sheet;
@@ -713,6 +747,11 @@ export component App inherits Window {
                 animate transform-rotation{duration:root.sheet>0 ? 0ms : Skin.fast;}
                 animate transform-scale{duration:Skin.flow;easing:cubic-bezier(0.22,1.16,0.33,1);}
                 animate width{duration:Skin.fast;}}
+            if root.private-session:Rectangle{
+                width:16px;height:16px;
+                Rectangle{y:1px;width:9px;height:9px;border-radius:5px;border-width:1.8px;border-color:Skin.ink;}
+                Rectangle{y:7px;width:13px;height:9px;border-radius:3px;background:Skin.ink;}
+            }
             orbit:=Click{accessible-role:button;accessible-label:Words.t("Settings");accessible-action-default=>{root.act("settings",0);}clicked=>{root.act("settings",0);}}
         }
     }
@@ -912,10 +951,17 @@ export component App inherits Window {
         Btn{x:parent.width - 199px;y:6px;glyph:@image-url("../assets/shuffle.svg");hint:Words.t("Shuffle");active:root.shuffle;hit=>{root.act("shuffle",0);}}
         Btn{x:parent.width - 148px;y:6px;glyph:@image-url("../assets/refresh.svg");hint:Words.t("Radio");hit=>{root.act("mix",0);}}
         Btn{x:parent.width - 96px;y:6px;width:96px;caption:root.editing ? Words.t("Done") : Words.t("Edit");active:root.editing;hit=>{root.editing=!root.editing;}}
-        Hint{x:1px;y:56px;height:27px;width:parent.width;text:root.editing ? Words.t("Use the arrows to reorder songs or remove them") : root.queue.length + Words.t(" in queue   ·   ") + root.origin;}
+        if !root.editing:Hint{x:1px;y:56px;height:27px;width:parent.width;text:root.queue.length + Words.t(" in queue   ·   ") + (root.queue-duration!="" ? root.queue-duration + "   ·   " : "") + root.origin;}
+        if root.editing:HorizontalLayout{x:0;y:58px;spacing:5px;width:parent.width;height:37px;
+            Btn{height:37px;width:(parent.width - 15px)*0.28;caption:Words.t("Save");disabled:root.queue.length==0;
+                hit=>{root.new-title="";root.renaming=false;root.deleting=false;root.queue-saving=true;root.making=true;}}
+            Btn{height:37px;width:(parent.width - 15px)*0.31;caption:Words.t("Deduplicate");disabled:root.queue.length<2;hit=>{root.act("unique-queue",0);}}
+            Btn{height:37px;width:(parent.width - 15px)*0.225;caption:Words.t("Clear");disabled:root.queue.length==0;hit=>{root.act("clear-queue",0);}}
+            Btn{height:37px;width:(parent.width - 15px)*0.185;caption:Words.t("Undo");disabled:!root.queue-undo;hit=>{root.act("undo-queue",0);}}
+        }
         if root.queue.length==0 && !root.busy:Btn{x:0px;y:115px;width:205px;glyph:@image-url("../assets/plus.svg");caption:Words.t("Add songs");hit=>{root.go(1);}}
         rail:=SmoothScroll {
-            x:0px;y:100px;width:parent.width;height:max(150px,parent.height - 100px);
+            x:0px;y:root.editing ? 106px : 100px;width:parent.width;height:max(124px,parent.height - self.y);
             content-height:max(self.height,root.queue.length * root.row-height + 18px);
             content-y:-root.queue-start * root.row-height;
             changed content-y=>{root.rail-offset=self.content-y;}
@@ -1540,7 +1586,7 @@ export component App inherits Window {
         Btn{opacity:clamp((root.sheet - 0.28)*3,0,1);x:parent.width - 46px;y:6px;glyph:@image-url("../assets/cross.svg");hit=>{root.act("back",0);}}
         options:=SmoothScroll{
             visible:root.sheet>0.245;
-            height:parent.height - 84px;y:74px;width:parent.width;content-height:max(self.height,root.local-enabled ? 1840px : 1590px);
+            height:parent.height - 84px;y:74px;width:parent.width;content-height:max(self.height,root.local-enabled ? 2030px : 1780px);
             private property <length> col-width:(self.width - 32px)/2;
             VerticalLayout{x:0px;y:(1 - panel.glide)*62px;width:options.col-width;spacing:9px;
                 Hint {opacity:panel.rollout(0);height:30px;text:Words.t("Appearance and playback");font-size:16px;}
@@ -1571,8 +1617,11 @@ export component App inherits Window {
             VerticalLayout{x:options.col-width + 32px;y:(1 - panel.glide)*24px;width:options.col-width;spacing:9px;
                 Hint{opacity:panel.rollout(0);height:30px;font-size:16px;text:root.minutes>0 ? Words.t("Sleep timer   ·   Remaining ") + root.minutes + Words.t(" min") : Words.t("Sleep timer");}
                 HorizontalLayout{opacity:panel.rollout(1);height:46px;spacing:6px;
-                    for m in [15,30,60,90,0]:Btn{width:(options.col-width - 24px)/5;caption:m==0 ? Words.t("Off") : m+Words.t(" min");active:root.minutes==m;hit=>{root.act("sleep",m);}}
+                    for m in [15,30,60,90,0]:Btn{width:(options.col-width - 24px)/5;caption:m==0 ? Words.t("Off") : m+Words.t(" min");active:!root.sleep-end && root.minutes==m;hit=>{root.act("sleep",m);}}
                 }
+                Btn{height:41px;width:options.col-width;opacity:panel.rollout(1);glyph:@image-url("../assets/moon.svg");
+                    caption:Words.t("Stop after this song");disabled:!root.sleep-ready && !root.buffering && !root.sleep-end;
+                    active:root.sleep-end;hit=>{root.act("sleep-end",0);}}
                 Hint {opacity:panel.rollout(0);height:30px;text:Words.t("Connections");font-size:16px;}
                 Option{
                     reveal:panel.rollout(0);
@@ -1581,6 +1630,11 @@ export component App inherits Window {
                     action:true;
                     hit=>{if(root.account-ready){if(root.logged-in){root.account-pane=true;}else{root.login-pane=true;}}}
                 }
+                Option{reveal:panel.rollout(1);label:Words.t("Scrobbling");
+                    note:root.fm-user=="" && root.brainz-user=="" ? "Last.fm  ·  ListenBrainz" : (root.scrobbling ? Words.t("Enabled") : Words.t("Off")) + "   ·   " + (root.fm-user!="" ? "Last.fm" : "ListenBrainz") + (root.fm-user!="" && root.brainz-user!="" ? "  ·  ListenBrainz" : "");
+                    action:true;hit=>{root.listen-tab=root.fm-user=="" && root.brainz-user!="" ? 1 : 0;root.listen-pane=true;focus.focus();}}
+                Option{reveal:panel.rollout(1);label:Words.t("Private session");note:Words.t("Pause scrobbling, Discord and NkShawa history");
+                    checked:root.private-session;hit=>{root.act("private-session",0);}}
                 if root.local-enabled:Option{reveal:panel.rollout(1);label:Words.t("Import from Google Takeout");note:Words.t("Open the folder for CSV and audio files");action:true;hit=>{root.act("folder",0);}}
                 Option{reveal:panel.rollout(2);label:"Discord Rich Presence";checked:root.rpc;note:Words.t(root.rpc-status);hit=>{root.act("rpc",0);}}
                 Option{reveal:panel.rollout(3);label:Words.t("Hide when paused");checked:root.rpc-private;hit=>{root.act("privacy",0);}}
@@ -1658,17 +1712,91 @@ export component App inherits Window {
         Rectangle{
             transform-scale:0.76 + 0.24*Skin.settle(root.title-open);width:418px;height:232px;border-radius:25px;background:root.light ? #fffafd : #241f32;
             Click{}
-            Label{x:24px;y:20px;height:34px;text:root.deleting ? Words.t("Delete playlist?") : root.renaming ? Words.t("Rename") : Words.t("New playlist");font-size:23px;font-weight:700;}
-            Hint{x:24px;y:55px;height:22px;text:root.deleting ? Words.t("Only the playlist in NkShawa will be deleted") : Words.t("Saved in NkShawa on this PC");}
+            Label{x:24px;y:20px;height:34px;text:root.queue-saving ? Words.t("Save queue as playlist") : root.deleting ? Words.t("Delete playlist?") : root.renaming ? Words.t("Rename") : Words.t("New playlist");font-size:23px;font-weight:700;}
+            Hint{x:24px;y:55px;height:22px;text:root.queue-title-error ? Words.t("Choose another playlist name") : root.deleting ? Words.t("Only the playlist in NkShawa will be deleted") : Words.t("Saved in NkShawa on this PC");}
             Glass{x:24px;y:91px;width:370px;height:46px;border-radius:12px;
                 if title.text=="":Hint{x:14px;text:Words.t("Playlist name");}
-                title:=TextInput{enabled:!root.deleting;x:13px;width:342px;height:46px;vertical-alignment:center;color:Skin.ink;single-line:true;text <=> root.new-title;accepted=>{root.act(root.deleting ? "drop-list" : root.renaming ? "rename" : "create",0);}}
+                title:=TextInput{enabled:!root.deleting;x:13px;width:342px;height:46px;vertical-alignment:center;color:Skin.ink;single-line:true;text <=> root.new-title;edited=>{root.queue-title-error=false;}accepted=>{root.act(root.queue-saving ? "save-queue" : root.deleting ? "drop-list" : root.renaming ? "rename" : "create",0);}}
             }
             if root.renaming && !root.deleting:Btn{x:20px;y:159px;width:68px;glyph:@image-url("../assets/minus.svg");hint:Words.t("Delete playlist");hit=>{root.deleting=true;root.new-title=root.heading;}}
             Btn{x:103px;y:159px;width:138px;caption:Words.t("Cancel");hit=>{root.making=false;}}
-            Btn{x:251px;y:159px;width:143px;caption:root.deleting ? Words.t("Delete") : root.renaming ? Words.t("Save") : Words.t("Create");disabled:root.new-title=="";active:true;hit=>{root.act(root.deleting ? "drop-list" : root.renaming ? "rename" : "create",0);}}
+            Btn{x:251px;y:159px;width:143px;caption:root.deleting ? Words.t("Delete") : root.renaming ? Words.t("Save") : Words.t("Create");disabled:root.new-title=="";active:true;hit=>{root.act(root.queue-saving ? "save-queue" : root.deleting ? "drop-list" : root.renaming ? "rename" : "create",0);}}
         }
         if !root.making:TouchArea{}
+    }
+    if root.listen-pane || root.listen-open>0:Rectangle{
+        opacity:root.listen-open;
+        background:#060411aa;
+        Click{clicked=>{root.close-listen();}}
+        Rectangle{
+            width:548px;height:546px;border-radius:36px;
+            transform-origin:{x:self.width*0.78,y:0.34*self.height};
+            transform-scale:0.82 + 0.18*Skin.settle(root.listen-open);
+            background:root.light ? @linear-gradient(145deg,#fff6ed,#efeaff) : @linear-gradient(144deg,#40324c,#262239 55%,#191c30);
+            border-width:1px;border-color:Skin.line;
+            Click{}
+            Rectangle{
+                x:26px;y:26px;width:48px;height:48px;border-radius:17px;
+                background:@linear-gradient(135deg,#ffd19e,#d3b7ff 68%,#a6e8ef);
+                Image{width:25px;height:25px;source:@image-url("../assets/history.svg");colorize:#251832;}
+            }
+            Label{x:88px;width:360px;y:22px;height:34px;font-weight:740;font-size:25px;text:Words.t("Scrobbling");}
+            Hint{x:89px;width:371px;y:54px;height:23px;
+                text:root.private-session ? Words.t("Private session") : root.scrobble-count>0 ? Words.t("Waiting to sync") + "  ·  " + root.scrobble-count : Words.t("Listening history");}
+            Btn{x:482px;y:26px;glyph:@image-url("../assets/cross.svg");plain:true;hint:Words.t("Close");hit=>{root.close-listen();}}
+            Glass{x:26px;y:95px;width:496px;height:52px;
+                Rectangle{width:244px;height:44px;x:4px + 244px*root.listen-tab;border-radius:22px;background:#fffbf8;
+                    animate x{duration:Skin.fast;easing:ease-out;}}
+                for brand[i] in ["Last.fm","ListenBrainz"]:Rectangle{
+                    x:4px + i*244px;width:244px;height:44px;
+                    Label{horizontal-alignment:center;color:root.listen-tab==i ? #211930 : Skin.ink;font-weight:680;
+                        text:brand + ((i==0 ? root.fm-user : root.brainz-user)!="" ? "   ✓" : "");}
+                    Click{clicked=>{root.listen-tab=i;root.scrobble-status="";root.clear-keys();focus.focus();}}
+                }
+            }
+            Hint{x:30px;y:160px;width:488px;height:59px;wrap:word-wrap;font-size:14px;
+                text:Words.t("Share artist, title, album and listening time. A song counts after half its length or four minutes. Radio is excluded.");}
+            if root.chosen-user=="":Rectangle{
+                x:26px;y:229px;width:496px;height:212px;
+                if root.listen-tab==0 && root.fm-pending:Rectangle{
+                    Label{x:6px;y:4px;width:484px;height:44px;font-size:19px;font-weight:690;text:Words.t("Allow NkShawa on Last.fm");}
+                    Hint{x:6px;y:52px;height:59px;width:480px;wrap:word-wrap;text:Words.t("Approve access in the browser, then return here and confirm.");}
+                    Btn{x:0;y:143px;width:207px;caption:Words.t("Cancel");disabled:root.scrobble-busy;hit=>{root.scrobble-control("cancel","","");}}
+                    Btn{x:218px;y:143px;width:278px;active:true;caption:Words.t("Confirm access");disabled:root.scrobble-busy;hit=>{root.scrobble-control("confirm","","");}}
+                }
+                if root.listen-tab==1 || !root.fm-pending:Rectangle{
+                    if root.listen-tab==0:Glass{y:0;width:parent.width;height:49px;border-radius:16px;
+                        if root.fm-key=="":Hint{x:18px;width:445px;text:Words.t("Last.fm API key");}
+                        TextInput{x:18px;width:456px;height:47px;single-line:true;vertical-alignment:center;color:Skin.ink;input-type:password;
+                            text <=> root.fm-key;key-pressed(e)=>{if e.text==Key.Escape {root.close-listen();return accept;}return reject;}}
+                    }
+                    if root.listen-tab==1:Hint{x:6px;width:480px;y:0px;height:55px;wrap:word-wrap;text:Words.t("Copy your user token from ListenBrainz settings.");}
+                    Glass{y:62px;width:parent.width;height:49px;border-radius:16px;
+                        if root.fm-secret=="":Hint{x:18px;width:445px;text:root.listen-tab==0 ? Words.t("Last.fm Shared secret") : Words.t("ListenBrainz token");}
+                        TextInput{x:18px;width:456px;height:47px;single-line:true;vertical-alignment:center;color:Skin.ink;input-type:password;
+                            text <=> root.fm-secret;accepted=>{root.connect-service();}
+                            key-pressed(e)=>{if e.text==Key.Escape {root.close-listen();return accept;}return reject;}}
+                    }
+                    Btn{x:0;y:143px;width:230px;caption:root.listen-tab==0 ? Words.t("Get API keys") + " ↗" : Words.t("Get token") + " ↗";
+                        hit=>{root.scrobble-control(root.listen-tab==0 ? "fm-create" : "lb-settings","","");}}
+                    Btn{x:240px;y:143px;width:256px;active:true;caption:Words.t("Connect");
+                        disabled:!root.can-link;hit=>{root.connect-service();}}
+                }
+            }
+            if root.chosen-user!="":Rectangle{
+                x:26px;y:228px;width:496px;height:211px;
+                Label{x:8px;y:0;height:50px;width:310px;font-weight:690;font-size:20px;text:root.chosen-user;}
+                Btn{x:322px;y:3px;width:174px;caption:Words.t("Disconnect");disabled:root.scrobble-busy;
+                    hit=>{root.scrobble-control(root.listen-tab==0 ? "fm-off" : "lb-off","","");}}
+                Option{y:64px;width:parent.width;label:Words.t("Scrobbling");checked:root.scrobbling;
+                    note:Words.t("All connected services · from the next song");
+                    hit=>{if !root.scrobble-busy {root.scrobble-control("toggle","","");}}}
+                Hint{x:7px;y:140px;width:480px;height:59px;wrap:word-wrap;text:Words.t("Disconnecting removes the saved key and unsent listens for this service.");}
+            }
+            Rectangle{x:26px;y:441px;width:496px;height:1px;background:Skin.line;}
+            Hint{x:32px;y:455px;height:68px;width:484px;wrap:word-wrap;
+                text:root.scrobble-status!="" ? Words.t(root.scrobble-status) : Words.t("Credentials stay protected by your Windows account. Never paste your password.");}
+        }
     }
     if root.account-pane && !root.mini:Rectangle{
         background:#080616ad;

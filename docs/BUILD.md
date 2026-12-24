@@ -70,7 +70,7 @@ The optional `lab` feature enables UI checks and blocks real rating changes. Lea
 ## 5. Verify the portable ZIP
 
 1. Compare the SHA-256 with `SHA256SUMS.txt` and extract the ZIP into a new directory.
-2. Check for `NkShawa-Ripple.exe`, `bridge.py`, `requirements.txt`, `Guide.md`, `docs/uk/Guide.md`, `docs/buttons/`, `licenses/flag-icons.txt` and `runtime`.
+2. Check for `NkShawa-Ripple.exe`, `bridge.py`, `scrobble.py`, `requirements.txt`, `Guide.md`, `docs/uk/Guide.md`, `docs/buttons/`, `licenses/flag-icons.txt` and `runtime`.
 3. Open the player, song menu, Studio and settings. After restarting, use **Check connection** in the account menu to verify sign-in.
 4. Keep `%LOCALAPPDATA%\NkShawa`, personal music, browser profiles and Studio project files out of the archive.
 

@@ -91,12 +91,12 @@ class Http(requests.Session):
         return super().request(*a, **kw)
 
 
-def store(pack=None):
+def store(pack=None, *, scrobble=False):
     # OS user-bound DPAPI protection for credentials. Nothing secret is echoed by IPC.
     class Blob(ctypes.Structure):
         _fields_ = [('size', ctypes.c_uint32), ('ptr', ctypes.c_void_p)]
 
-    p = BASE / 'google.bin'
+    p = BASE / ('listening.bin' if scrobble else 'google.bin')
     if pack is None and not p.exists():
         return None
     b = json.dumps(pack).encode() if pack else p.read_bytes()
@@ -1355,10 +1355,17 @@ def perform(r):
 if __name__ == '__main__':
     images.submit(prune)
     ready()
+    # The embedded interpreter runs with -I, so resolve only the bundled module.
+    import runpy
+    listening = runpy.run_path(str(Path(__file__).with_name('scrobble.py')))['Scrobbler'](
+        lambda data=None: store(data, scrobble=True), emit)
+    listening.submit({'action': 'status'})
     for line in sys.stdin:
         try:
             req = json.loads(line)
-            if req['op'] == 'station_logo':
+            if req['op'] == 'scrobble':
+                listening.submit(req)
+            elif req['op'] == 'station_logo':
                 logo_pool.submit(station_logo, req.get('id'))
             elif req['op'] == 'station_matches':
                 with station_lock:

@@ -8,7 +8,7 @@
 
 ## First run
 
-Extract the entire archive and launch `NkShawa-Ripple.exe`. Keep `bridge.py` and `runtime\python.exe` in the same folder structure. When upgrading, close the previous version and extract the update into a separate folder. Both versions use the same Windows profile.
+Extract the entire archive and launch `NkShawa-Ripple.exe`. Keep `bridge.py`, `scrobble.py` and `runtime\python.exe` in the same folder structure. When upgrading, close the previous version and extract the update into a separate folder. Both versions use the same Windows profile.
 
 Choose a language and select **Continue**. Search by native name, English name or code. Try `uk` for Ukrainian, `be` for Belarusian or `crh` for both scripts of Crimean Tatar. Translations and flags are bundled with the app. Some translations are machine-assisted. Catalog titles come from their providers.
 
@@ -51,7 +51,26 @@ The heart saves a track to **NkShawa favorites** on this PC. Existing favorites 
 - **Disconnect Google** removes the saved login from this Windows profile. Your YouTube Music likes remain in your account.
 - If the app cannot confirm a like, refresh **Liked music** before trying again. The service may have received the change before the connection dropped.
 
+<a id="scrobbling"></a>
+
+## Scrobbling and private sessions
+
+Scrobbling records the songs you play in your music profile. It is off by default. Open the settings ring, choose **Scrobbling** and connect either service or both.
+
+- **ListenBrainz**. Copy your personal token from [ListenBrainz settings](https://listenbrainz.org/settings/), paste it in the token field and choose **Connect**.
+- **Last.fm**. [Create a personal API application](https://www.last.fm/api/account/create) and paste its **API key** and **Shared secret** into NkShawa. Choose **Connect**, grant access in your browser, then return to NkShawa and choose **Confirm access**. Never paste your Last.fm password into the player.
+
+Starting with the next song, connected services receive Now Playing updates. For listening history, NkShawa needs a title, artist and known duration over 30 seconds. Listen for half the track or four minutes, whichever comes first. Pauses and seeking add no time. NkShawa uses [Last.fm’s threshold](https://www.last.fm/api/scrobbling) for [ListenBrainz](https://listenbrainz.readthedocs.io/en/latest/users/api/core.html) too. Radio broadcasts are excluded.
+
+Connected services receive the title, artist, album when available, duration and start time. This includes local songs if enabled. Your listening profile may be public. NkShawa keeps up to 500 unsent entries across both services and retries temporary failures. Disconnecting deletes that service’s keys and pending entries from this PC. Past submissions remain on the service.
+
+**Private session** hides Discord presence and pauses scrobbling, new NkShawa history entries and local listening statistics until you turn it off or restart the app. Look for the lock inside the settings ring. The queue and current song still persist for restoring the player. YouTube Music history settings stay unchanged.
+
 ## Player and Studio
+
+**Up next → Edit**. Choose **Save** to make a playlist on this PC from the remaining queue. **Deduplicate** keeps the first occurrence of each track. **Clear** removes upcoming songs. **Undo** reverses the last clear or duplicate removal until the queue changes again. A ≥ before the duration means some song lengths are unknown.
+
+**Stop after this song**. Select this sleep timer option during playback. It takes precedence over repeat and crossfade. Switching tracks manually cancels it.
 
 **Queue.** Enable **Continue song radio** for more tracks after the queue ends. For smoother transitions, enable **Crossfade** and choose 1–12 seconds in **Studio → Sound**. Crossfade requires the next track to be ready. It may be skipped for very short recordings or when repeating one song.
 
@@ -92,6 +111,7 @@ Enter `%LOCALAPPDATA%\NkShawa\Native8` in the File Explorer address bar.
 
 | File or folder | Contents |
 | --- | --- |
+| `listening.bin` | Scrobbling credentials and pending submissions protected by Windows DPAPI |
 | `google.bin` | Sign-in data protected by Windows DPAPI |
 | `AuthBrowser` | Dedicated browser profile for sign-in |
 | `state.json`, `studio-library.json` | Settings, queue, personal playlists and history |

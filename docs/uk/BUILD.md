@@ -64,7 +64,7 @@ Get-Content dist\SHA256SUMS.txt
 ## 5. Перевір готовий архів
 
 1. Звір SHA-256 із `SHA256SUMS.txt`. Розпакуй ZIP у порожню теку.
-2. Переконайся, що в корені є `NkShawa-Ripple.exe`, `bridge.py`, `requirements.txt`, `Guide.md`, `docs/uk/Guide.md`, `docs/buttons/`, `licenses/flag-icons.txt` і `runtime`.
+2. Переконайся, що в корені є `NkShawa-Ripple.exe`, `bridge.py`, `scrobble.py`, `requirements.txt`, `Guide.md`, `docs/uk/Guide.md`, `docs/buttons/`, `licenses/flag-icons.txt` і `runtime`.
 3. Запусти програму, відкрий меню треку, студію й налаштування. Для перевірки входу після перезапуску вибери **Перевірити з’єднання** в меню акаунта.
 4. Не додавай до архіву дані з `%LOCALAPPDATA%\NkShawa`, власні каталоги музики, профіль браузера або робочі файли студії.
 
