@@ -1957,11 +1957,17 @@ impl Player {
                         w.set_repeat(all);
                     }
                     "gapless"=>{w.set_gapless(!w.get_gapless());if w.get_gapless(){w.set_crossfade(false);self.finish_fade(w)}}
-                    "auto-updates"=>{w.set_auto_updates(!w.get_auto_updates());if w.get_auto_updates(){self.check_updates(w);}}
-                    "check-updates"=>{if w.get_release_state()==3{
-                        let _=Command::new(platform::OPEN).arg(bridge::base().join("Updates")).spawn();
-                        w.set_release_state(0);
-                    }else{self.check_updates(w)}}
+                    "auto-updates"=>{
+                        w.set_auto_updates(!w.get_auto_updates());
+                        if w.get_auto_updates(){self.check_updates(w);}
+                        else if w.get_release_state()==3 {w.set_release_prompt(false);}
+                    }
+                    "check-updates"=>{
+                        w.set_release_prompt(true);
+                        if !matches!(w.get_release_state(),3|6){self.check_updates(w);}
+                    }
+                    "download-update"=>self.update_job(w,"download"),
+                    "apply-update"=>self.update_job(w,"apply"),
                     "frost"=>w.set_frost(!w.get_frost()),
                     "soft-motion"=>w.set_soft_motion(!w.get_soft_motion()),
                     "output"=>self.switch_output(w),
@@ -2050,7 +2056,15 @@ impl Player {
             }
             self.note(w,"Не вдалося з’єднатися. Перевір код і мережу.");return
         }
-        if v["op"]=="release-status"{w.set_release_state(v["status"].as_i64().unwrap_or(4) as i32);return}
+        if v["op"]=="release-status" {
+            let status=v["status"].as_i64().unwrap_or(4) as i32;
+            if status==9 {let _=slint::quit_event_loop();return}
+            w.set_release_number(strval(&v,"number").into());
+            w.set_release_digest(strval(&v,"digest").into());
+            w.set_release_state(status);
+            if (status==3 && w.get_auto_updates()) || status==6 { w.set_release_prompt(true); }
+            return
+        }
         if self.flow_event(w,&v){return}
         if self.media_event(w,&v){return}
         if services::result(self,w,&v) || desktop::result(self,w,&v){return}
@@ -2782,6 +2796,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     #[cfg(feature = "lab")]
     let _test = if std::env::var_os("NS_FILTERS_CHECK").is_some(){filters_check(&w)}else if std::env::var_os("NS_LISTEN_CHECK").is_some(){listening::check(&w,state.clone())}else if std::env::var_os("NS_LOGO_CHECK").is_some(){station_logo::check(&w)}else if std::env::var_os("NS_SEARCH_CHECK").is_some(){search_check(&w)}else if std::env::var_os("NS_WELCOME_CHECK").is_some(){welcome_check(&w)}else if std::env::var_os("NS_ONLINE_CHECK").is_some(){online_check(&w,state.clone())}else if std::env::var_os("NS_PROFILE").is_some(){profile(&w,state.clone())}else{lab(&w,state.clone())};
+    let update_timer=slint::Timer::default();
+    let weak_ui=w.as_weak();
+    let update_state=state.clone();
+    update_timer.start(slint::TimerMode::Repeated,Duration::from_secs(12*3600),move||{
+        if let Some(ui)=weak_ui.upgrade(){
+            if ui.get_auto_updates() && !ui.get_release_prompt() && matches!(ui.get_release_state(),0|2|4){
+                update_state.borrow().check_updates(&ui);
+            }
+        }
+    });
     w.run()?;
     let mut p = state.borrow_mut();
     if std::env::var_os("NS_QUEUE_DIAGNOSTICS").is_some() {

@@ -676,7 +676,19 @@ export component App inherits Window {
     in-out property <bool> gapless:true;
     in-out property <bool> frost <=> Skin.frost;
     in-out property <bool> soft-motion <=> Skin.soft-motion;
-    in-out property <bool> auto-updates;
+    in-out property <bool> auto-updates:true;
+    in-out property <bool> release-prompt;
+    in-out property <string> release-number;
+    in-out property <string> release-digest;
+    private property <string> release-note:release-state==1 ? Words.t("Checking…")
+        : release-state==2 ? Words.t("Up to date")
+        : release-state==3 ? (uk ? "Доступна версія " : "Version available · ")+release-number
+        : release-state==4 ? Words.t("Update unavailable")
+        : release-state==5 ? (uk ? "Завантаження й перевірка…" : "Downloading and verifying…")
+        : release-state==6 ? (dirty-text ? (uk ? "Спершу збережи текст" : "Save your lyrics first") : Words.t("Verified update ready"))
+        : release-state==7 ? (uk ? "Встановлення…" : "Installing…")
+        : release-state==8 ? (uk ? "Для автооновлень потрібен AppImage" : "Use AppImage for automatic updates")
+        : "NkShawa 9.1.0";
     in-out property <int> release-state;
     in-out property <string> output-name;
     in-out property <bool> rpc;
@@ -2572,8 +2584,8 @@ export component App inherits Window {
             private property <length> col-width:(self.width - 32px)/2;
             VerticalLayout{x:0px;y:(1 - panel.glide)*62px;width:options.col-width;spacing:9px;
                 Hint {opacity:panel.rollout(0);height:30px;text:Words.t("Appearance and playback");font-size:16px;}
-                Option{label:Words.t("Automatic updates");note:Words.t("Download on startup · Install manually");checked:root.auto-updates;hit=>{root.act("auto-updates",0);}}
-                Option{label:root.release-state==3 ? Words.t("Open updates folder") : Words.t("Check for updates");action:true;note:root.release-state==1 ? Words.t("Checking…") : root.release-state==2 ? Words.t("Up to date") : root.release-state==3 ? Words.t("Verified update ready") : root.release-state==4 ? Words.t("Update unavailable") : "NkShawa 9.1.0  ·  GitHub";hit=>{root.act("check-updates",0);}}
+                Option{label:Words.t("Automatic updates");note:root.uk ? "Запитувати перед завантаженням" : "Ask before downloading";checked:root.auto-updates;hit=>{root.act("auto-updates",0);}}
+                Option{label:Words.t("Check for updates");action:true;note:root.release-note;hit=>{root.act("check-updates",0);}}
                 Option{label:Words.t("Frosted glass");checked:root.frost;hit=>{root.act("frost",0);}}
                 Option{label:Words.t("Gentle motion");checked:root.soft-motion;hit=>{root.act("soft-motion",0);}}
                 Option{reveal:panel.rollout(0);label:Words.t("Language");note:root.language-name;action:true;hit=>{root.tour-source={cx:self.absolute-position.x + self.width/2,cy:self.absolute-position.y + self.height/2,span:min(82px,self.width)};root.show-languages(true);}}
@@ -3487,6 +3499,28 @@ export component App inherits Window {
             }
         }
         if root.welcome<0:TouchArea{}
+    }
+    update-clock:=Glide{goal:root.release-prompt && !root.mini && root.welcome<0 ? 1 : 0;forward:Skin.flow*0.86;back:Skin.fast;}
+    if update-clock.value>0.001:update-pane:=Rectangle{
+        width:min(495px,root.width - 32px);height:156px;
+        x:(root.width - self.width)/2;y:root.height - self.height - 111px + 28px*(1 - update-clock.value);
+        opacity:clamp(update-clock.value,0,1);transform-scale:0.965 + 0.035*update-clock.value;
+        border-radius:34px;border-color:DockStyle.edge;border-width:1px;
+        background:Skin.light ? @linear-gradient(125deg,#f4f8ff,#e3ebfb) : @linear-gradient(125deg,#23304c,#121626);
+        TouchArea{}
+        Label{x:24px;y:16px;height:30px;width:parent.width - 48px;font-size:21px;font-weight:720;
+            text:"NkShawa"+(root.release-number=="" ? "" : "  ·  "+root.release-number);}
+        Hint{x:24px;y:48px;height:42px;width:parent.width - 48px;wrap:word-wrap;
+            text:root.release-state==3 ? (root.uk ? "Є оновлення. Можеш слухати далі під час завантаження." : "An update is available. Keep listening while it downloads.")
+                : root.release-state==6 && !root.dirty-text ? (root.uk ? "Файл перевірено. Для встановлення плеєр закриється." : "File verified. The player will close to install the update.") : root.release-note;}
+        Btn{x:19px;y:96px;width:parent.width*0.37;plain:true;
+            disabled:root.release-state==7;caption:root.release-state==3 || root.release-state==6 ? (root.uk ? "Пізніше" : "Later") : Words.t("Close");
+            hit=>{root.release-prompt=false;}}
+        if root.release-state==3 || root.release-state==4 || root.release-state==6:Btn{
+            x:parent.width*0.43;y:96px;width:parent.width*0.57 - 19px;frosted:true;active:true;pigment:root.key-light;
+            disabled:root.release-state==6 && root.dirty-text;
+            caption:root.release-state==3 ? (root.uk ? "Оновити" : "Update") : root.release-state==4 ? Words.t("Try again") : (root.uk ? "Встановити й закрити" : "Install and close");
+            hit=>{root.act(root.release-state==3 ? "download-update" : root.release-state==6 ? "apply-update" : "check-updates",0);}}
     }
 }
 
