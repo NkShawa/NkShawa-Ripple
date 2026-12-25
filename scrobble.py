@@ -149,7 +149,11 @@ class Scrobbler:
             self.private.clear()
             return
         if action == 'lb-settings':
-            os.startfile('https://listenbrainz.org/settings/')
+            if os.name == 'nt':
+                os.startfile('https://listenbrainz.org/settings/')
+            else:
+                import webbrowser
+                webbrowser.open('https://listenbrainz.org/settings/')
             return
         if action == 'lb-connect':
             token = req.get('secret', '')

@@ -9,6 +9,14 @@ import unicodedata
 
 
 def pick(folder):
+    if sys.platform.startswith('linux'):
+        import subprocess
+        result = subprocess.run(['zenity', '--file-selection', '--title=NkShawa',
+                                 '--file-filter=*.csv *.json', '--filename=' + str(folder) + '/'],
+                                capture_output=True, text=True)
+        if not result.returncode and result.stdout.strip():
+            return Path(result.stdout.rstrip('\n'))
+        return None
     from ctypes import wintypes as win
 
     class OpenFile(ctypes.Structure):

@@ -13,8 +13,8 @@
   <a href="docs/crh/README.md" title="Qırımtatarca"><img alt="Qırımtatarca" src="docs/buttons/crh.svg" width="137" height="32"></a>
   <a href="docs/tt/README.md" title="Татарча"><img alt="Татарча" src="docs/buttons/tt.svg" width="111" height="32"></a>
 </p>
-<p align="center">A native music player for Windows x64, built with Rust and Slint</p>
-<p align="center"><a href="https://github.com/NkShawa/NkShawa-Ripple/releases/latest"><strong>Download for Windows</strong></a></p>
+<p align="center">A native music player for Windows x64 and Linux x86_64, built with Rust and Slint</p>
+<p align="center"><a href="https://github.com/NkShawa/NkShawa-Ripple/releases/latest"><strong>Download for Windows</strong></a> · <a href="https://github.com/NkShawa/NkShawa-Ripple/releases/download/v9.0.0/NkShawa-Ripple-9.0.0-linux-x86_64.tar.gz"><strong>Linux x86_64 (Ubuntu 24.04)</strong></a></p>
 <p align="center">
   <a href="Guide.md">User guide</a> ·
   <a href="docs/BUILD.md">Build</a> ·
@@ -28,7 +28,9 @@ Search your YouTube Music library, build a queue with AI DJ and adjust the sound
 
 [What changed in 9.0.0](CHANGELOG.md) · [Spotify and Apple Music setup](docs/service-signin.md)
 
-## Get started
+[Linux installation and limitations](docs/LINUX.md)
+
+## Get started on Windows
 
 1. Download the **windows-x64.zip** file and `SHA256SUMS.txt` from the [latest release](https://github.com/NkShawa/NkShawa-Ripple/releases/latest). The build is unsigned. Check the archive against the published SHA-256.
 2. Extract the entire folder and run **NkShawa-Ripple.exe**. Keep `bridge.py`, `scrobble.py` and `runtime` next to the executable. Python is included.

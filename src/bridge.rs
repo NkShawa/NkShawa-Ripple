@@ -2,7 +2,6 @@ use serde_json::{json, Value};
 use crate::platform::CommandExt;
 use std::{
     io::{BufRead, BufReader, Write},
-
     path::PathBuf,
     process::{Child, Command, Stdio},
     sync::mpsc::{channel, Sender},

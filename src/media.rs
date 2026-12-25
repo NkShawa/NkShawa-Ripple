@@ -1,4 +1,5 @@
 use super::*;
+#[cfg(windows)]
 use slint::winit_030::{WinitWindowAccessor,winit::raw_window_handle::{HasWindowHandle,RawWindowHandle}};
 #[cfg(windows)]
 use windows::{
@@ -11,6 +12,7 @@ use windows::{
     Win32::{Foundation::HWND,System::WinRT::{ISystemMediaTransportControlsInterop,RoInitialize,RoUninitialize,RO_INIT_MULTITHREADED}},
 };
 
+#[cfg_attr(not(windows), allow(dead_code))]
 struct State {
     epoch:u64, title:String, artist:String, album:String, cover:String,
     rate:f64,playing:bool, next:bool, position:f32, duration:f32,

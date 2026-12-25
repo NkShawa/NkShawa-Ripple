@@ -1,6 +1,8 @@
 //! Live speech radio stays separate from the on-demand deck, queue and prefetcher.
 use super::*;
-use std::{sync::mpsc::RecvTimeoutError, thread};
+use std::thread;
+#[cfg(windows)]
+use std::sync::mpsc::RecvTimeoutError;
 #[cfg(windows)]
 use windows::{
     core::HSTRING,
@@ -9,6 +11,7 @@ use windows::{
     Win32::System::WinRT::{RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED},
 };
 
+#[cfg_attr(not(windows), allow(dead_code))]
 enum Control {
     Volume(f32),
     Stop,

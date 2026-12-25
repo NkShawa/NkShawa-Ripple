@@ -103,17 +103,21 @@ def store(pack=None, *, scrobble=False):
     if pack is None and not p.exists():
         return None
     b = json.dumps(pack).encode() if pack else p.read_bytes()
-    buf = ctypes.create_string_buffer(b)
-    inp = Blob(len(b), ctypes.addressof(buf))
-    out = Blob()
-    api_crypt = ctypes.windll.crypt32
-    fn = api_crypt.CryptProtectData if pack else api_crypt.CryptUnprotectData
-    if not fn(ctypes.byref(inp), None, None, None, None, 1, ctypes.byref(out)):
-        raise ValueError('profile')
-    try:
-        raw = ctypes.string_at(out.ptr, out.size)
-    finally:
-        ctypes.windll.kernel32.LocalFree(ctypes.c_void_p(out.ptr))
+    if sys.platform.startswith('linux'):
+        from linux_vault import protect
+        raw = protect(b, bool(pack))
+    else:
+        buf = ctypes.create_string_buffer(b)
+        inp = Blob(len(b), ctypes.addressof(buf))
+        out = Blob()
+        api_crypt = ctypes.windll.crypt32
+        fn = api_crypt.CryptProtectData if pack else api_crypt.CryptUnprotectData
+        if not fn(ctypes.byref(inp), None, None, None, None, 1, ctypes.byref(out)):
+            raise ValueError('profile')
+        try:
+            raw = ctypes.string_at(out.ptr, out.size)
+        finally:
+            ctypes.windll.kernel32.LocalFree(ctypes.c_void_p(out.ptr))
     if pack:
         q = p.with_suffix(f'.{os.getpid()}.tmp')
         try:
@@ -185,6 +189,12 @@ def requires_signin(data):
 @contextmanager
 def profile_writer():
     # Serialize sign-in, sign-out and background renewals across app windows.
+    if sys.platform.startswith('linux'):
+        import fcntl
+        with (BASE / 'session.lock').open('a+b') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            yield
+        return
     import msvcrt
     with (BASE / 'session.lock').open('a+b') as lock:
         lock.seek(0)
@@ -1105,6 +1115,9 @@ def maybe_update_ytdlp(force=False):
 # --- SimpMusic-style Google Account Login (Browser Window + Cookie Paste + OAuth) ---
 
 def find_chromium():
+    if sys.platform.startswith('linux'):
+        return next((p for browser in ('google-chrome', 'chromium', 'chromium-browser', 'brave-browser')
+                     if (p := shutil.which(browser))), None)
     candidates = [
         Path(os.environ.get('PROGRAMFILES(X86)', r'C:\Program Files (x86)')) / 'Microsoft/Edge/Application/msedge.exe',
         Path(os.environ.get('PROGRAMFILES', r'C:\Program Files')) / 'Microsoft/Edge/Application/msedge.exe',

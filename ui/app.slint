@@ -533,6 +533,7 @@ export component App inherits Window {
     private property <bool> can-search:name-filter!="" || ((kind-filter==0 || kind-filter==2) && by-filter!="") || (kind-filter==0 && album-filter!="");
     function close-advanced(){root.advanced-open=false;focus.focus();}
     function run-advanced(){if root.can-search {root.act("advanced",0);}}
+    in property <bool> windows-integration:true;
     in-out property <bool> smtc:true;
     in-out property <bool> skip-segments;
     in-out property <bool> replay-gain;
@@ -2352,7 +2353,7 @@ export component App inherits Window {
                     }
                     Btn{x:parent.width - 112px;width:112px;height:44px;caption:Words.t("Apply");hit=>{root.act("color",7);}}
                 }
-                Option{label:Words.t("Close to tray");checked:root.to-tray;hit=>{root.act("tray",0);}}
+                if root.windows-integration:Option{label:Words.t("Close to tray");checked:root.to-tray;hit=>{root.act("tray",0);}}
                 Option{label:Words.t("Click-through lyrics");checked:root.through;hit=>{root.lock-hud();}}
                 Option{label:Words.t("Latin script");checked:root.latin;hit=>{root.act("latin",0);}}
                 Option{label:Words.t("Video background");note:"Backgrounds · MP4 / WebM · FFmpeg";checked:root.cinema;hit=>{root.act("cinema",0);}}
@@ -2369,7 +2370,7 @@ export component App inherits Window {
                     Label{x:13px;y:0px;height:26px;font-weight:670;text:Words.t("Playback speed");}
                     LiquidChoice{x:0;y:31px;width:parent.width;names:root.rates;index:root.rate-slot;choose(i)=>{root.act("rate",i);}}
                 }
-                Option{label:Words.t("Windows media controls");note:Words.t("Lock screen and headset buttons");checked:root.smtc;hit=>{root.act("smtc",0);}}
+                if root.windows-integration:Option{label:Words.t("Windows media controls");note:Words.t("Lock screen and headset buttons");checked:root.smtc;hit=>{root.act("smtc",0);}}
                 Option{label:"SponsorBlock";note:Words.t("Skip intros, outros and non-music sections");checked:root.skip-segments;hit=>{root.act("segments",0);}}
                 if root.local-enabled:Option{label:"ReplayGain";note:Words.t("Use file gain tags on next play");checked:root.replay-gain;hit=>{root.act("replay-gain",0);}}
                 Option{reveal:panel.rollout(10);label:Words.t("Crossfade");note:root.local-enabled ? Words.t("Change the duration in Studio") : Words.t("Smooth transitions between available tracks");checked:root.crossfade;hit=>{root.act("fade",0);}}
@@ -2799,7 +2800,7 @@ export component App inherits Window {
             }
             Rectangle{x:26px;y:441px;width:496px;height:1px;background:Skin.line;}
             Hint{x:32px;y:455px;height:68px;width:484px;wrap:word-wrap;
-                text:root.scrobble-status!="" ? Words.t(root.scrobble-status) : Words.t("Credentials stay protected by your Windows account. Never paste your password.");}
+                text:root.scrobble-status!="" ? Words.t(root.scrobble-status) : root.windows-integration ? Words.t("Credentials stay protected by your Windows account. Never paste your password.") : "Linux · Secret Service";}
         }
     }
     if (root.account-pane || root.account-open>0) && !root.mini:Rectangle{

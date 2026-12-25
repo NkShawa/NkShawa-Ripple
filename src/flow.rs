@@ -3,7 +3,6 @@ use super::*;
 use crate::platform::CommandExt;
 use std::{
     io::{Read, Write},
-
     process::Stdio,
     sync::atomic::{AtomicBool, Ordering},
     thread,

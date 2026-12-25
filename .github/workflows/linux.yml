@@ -14,16 +14,16 @@ jobs:
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '64'
       CARGO_BUILD_JOBS: '3'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - name: System libraries
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y libasound2-dev libxkbcommon-dev libwayland-dev libfontconfig1-dev libgl1-mesa-dri xvfb xauth xdotool python3-venv
+          sudo apt-get install -y libasound2-dev libxkbcommon-dev libxkbcommon-x11-0 libxkbcommon-x11-dev libxcursor1 libxi6 libxrandr2 libwayland-dev libfontconfig1-dev libgl1-mesa-dri xvfb xauth xdotool python3-venv python3-cryptography libsecret-tools imagemagick
           rustup update stable --no-self-update
           rustup default stable
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v5
         with:
           path: |
             ~/.cargo/registry
@@ -32,24 +32,22 @@ jobs:
           restore-keys: linux-x64-${{ hashFiles('Cargo.lock') }}-
       - name: Compile Rust and Slint
         run: cargo build --release --locked
-      - name: Check window on X11
+      - uses: actions/cache/save@v5
+        if: always() && !cancelled()
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: linux-x64-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+      - name: Package and test extracted files
         run: |
-          mkdir -p "$RUNNER_TEMP/profile"
-          export HOME="$RUNNER_TEMP/profile" SLINT_BACKEND=winit-software
-          xvfb-run -a bash -ec '
-            target/release/NkShawa &
-            pid=$!
-            trap "kill $pid || true" EXIT
-            timeout 30 xdotool search --sync --onlyvisible --pid "$pid" --name NkShawa
-            sleep 2
-            kill -0 "$pid"
-          '
-      - name: Package binary
-        run: |
-          ldd target/release/NkShawa
-          tar -C target/release -czf linux-x86_64.tar.gz NkShawa
-      - uses: actions/upload-artifact@v4
+          bash scripts/linux/package.sh
+          bash scripts/linux/smoke.sh dist/*.tar.gz
+      - uses: actions/upload-artifact@v6
         with:
           name: linux-x86_64
-          path: linux-x86_64.tar.gz
+          path: |
+            dist/*.tar.gz
+            dist/*.sha256
+            dist/linux-window.png
           retention-days: 5

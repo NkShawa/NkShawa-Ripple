@@ -2171,6 +2171,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if !desktop::first(){return Ok(())}
     use slint::winit_030::WinitWindowAccessor;
     let w = App::new()?;
+    w.set_windows_integration(cfg!(windows));
     {
         use slint::winit_030::{WinitWindowAccessor,EventResult,winit::event::{WindowEvent,MouseButton,ElementState}};
         let weak=w.as_weak();

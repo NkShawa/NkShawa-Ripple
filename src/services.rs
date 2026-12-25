@@ -2,7 +2,6 @@ use super::*;
 use crate::platform::CommandExt;
 use std::{
     io::{BufRead, BufReader, Write},
-
     process::Stdio,
 };
 

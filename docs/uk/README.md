@@ -13,8 +13,8 @@
   <a href="../crh/README.md" title="Qırımtatarca"><img alt="Qırımtatarca" src="../buttons/crh.svg" width="137" height="32"></a>
   <a href="../tt/README.md" title="Татарча"><img alt="Татарча" src="../buttons/tt.svg" width="111" height="32"></a>
 </p>
-<p align="center">Музичний плеєр для Windows x64 на Rust і Slint</p>
-<p align="center"><a href="https://github.com/NkShawa/NkShawa-Ripple/releases/latest"><strong>Завантажити для Windows</strong></a></p>
+<p align="center">Музичний плеєр для Windows x64 і Linux x86_64 на Rust і Slint</p>
+<p align="center"><a href="https://github.com/NkShawa/NkShawa-Ripple/releases/latest"><strong>Завантажити для Windows</strong></a> · <a href="https://github.com/NkShawa/NkShawa-Ripple/releases/download/v9.0.0/NkShawa-Ripple-9.0.0-linux-x86_64.tar.gz"><strong>Linux x86_64 (Ubuntu 24.04)</strong></a></p>
 <p align="center">
   <a href="Guide.md">Посібник</a> ·
   <a href="BUILD.md">Збірка</a> ·
@@ -28,7 +28,9 @@
 
 [Що змінилося у 9.0.0](CHANGELOG.md) · [Налаштування Spotify та Apple Music](../service-signin.md)
 
-## Перший запуск
+[Запуск Linux-версії та її обмеження](../LINUX.md)
+
+## Перший запуск у Windows
 
 1. Завантаж архів **windows-x64.zip** і файл `SHA256SUMS.txt` зі [сторінки останнього релізу](https://github.com/NkShawa/NkShawa-Ripple/releases/latest). Збірка не має цифрового підпису. Звір SHA-256 архіву з опублікованою контрольною сумою.
 2. Розпакуй усю теку та запусти **NkShawa-Ripple.exe**. Залиш поруч із програмою `bridge.py`, `scrobble.py` та теку `runtime`. Python уже є в архіві.

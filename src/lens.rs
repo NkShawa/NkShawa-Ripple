@@ -1,6 +1,6 @@
 use super::*;
 use crate::platform::CommandExt;
-use std::{io::Write,  process::Stdio};
+use std::{io::Write, process::Stdio};
 
 pub(super) fn request(req: Value) -> Option<Value> {
     let root = bridge::home();

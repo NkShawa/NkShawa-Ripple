@@ -1,6 +1,9 @@
 use super::*;
+#[cfg(windows)]
 use slint::winit_030::WinitWindowAccessor;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
+#[cfg(windows)]
+use std::sync::atomic::Ordering;
 pub static READY: AtomicBool = AtomicBool::new(false);
 #[cfg(windows)]
 mod win_tray {
@@ -219,7 +222,20 @@ pub fn start(w: &App) -> Tray {
 #[cfg(windows)]
 pub use win_tray::{first,start};
 #[cfg(not(windows))]
-pub fn first() -> bool { true }
+pub fn first() -> bool {
+    if cfg!(feature = "lab") { return true; }
+    static INSTANCE: std::sync::OnceLock<std::fs::File> = std::sync::OnceLock::new();
+    let file = match std::fs::OpenOptions::new().create(true).truncate(false)
+        .read(true).write(true).open(bridge::base().join("app.lock")) {
+        Ok(file) => file,
+        Err(err) => { eprintln!("NkShawa lock: {err}"); return false; }
+    };
+    if let Err(err) = file.try_lock() {
+        eprintln!("NkShawa: {err}");
+        return false;
+    }
+    INSTANCE.set(file).is_ok()
+}
 #[cfg(not(windows))]
 pub fn start(_: &App) {}
 pub fn latin(s: &str) -> String {
@@ -287,7 +303,6 @@ pub fn latin(s: &str) -> String {
 use crate::platform::CommandExt;
 use std::{
     io::{Read, Write},
-
     path::PathBuf,
     process::{Child, Stdio},
     sync::{Arc, Mutex},

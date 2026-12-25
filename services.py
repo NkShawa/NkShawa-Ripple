@@ -36,6 +36,9 @@ def emit(**data):
 
 
 def protect(data, encrypt):
+    if sys.platform.startswith('linux'):
+        import linux_vault
+        return linux_vault.protect(data, encrypt)
     class Blob(ctypes.Structure):
         _fields_ = [('size', ctypes.c_uint32), ('ptr', ctypes.c_void_p)]
     src = ctypes.create_string_buffer(data)
