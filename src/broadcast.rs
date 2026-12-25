@@ -1,4 +1,4 @@
-//! Live speech radio stays separate from the on-demand deck, queue and prefetcher.
+//! Live radio stays separate from the on-demand deck, queue and prefetcher.
 use super::*;
 use std::thread;
 #[cfg(windows)]
@@ -24,12 +24,16 @@ pub(super) struct Broadcast {
     match_id: u64,
     matching: Option<Instant>,
     session: u64,
+    feed: crate::ether::Feed,
     waiting: Option<Instant>,
     tuning: Option<Instant>,
     tx: Option<Sender<Control>>,
 }
 
 impl Broadcast {
+    pub(super) fn poll_feed(&mut self,w:&App,post:&Sender<Value>){
+        self.feed.tick(w,self.session,post);
+    }
     pub(super) fn volume(&self, v: f32) {
         if let Some(tx) = &self.tx {
             let _ = tx.send(Control::Volume(v));
@@ -41,6 +45,7 @@ impl Broadcast {
         if let Some(tx) = self.tx.take() {
             let _ = tx.send(Control::Stop);
         }
+        self.feed.clear(w);
         w.set_live_station(Default::default());
         w.set_live_loading(false);
     }
@@ -274,6 +279,12 @@ impl Player {
         w.set_radio_error("".into());
         w.set_live_loading(true);
         w.set_live_station(station.clone());
+        w.set_radio_open(false);
+        w.set_verse_open(false);
+        w.set_editing(false);
+        w.set_details(false);
+        if w.get_page()!=0 { self.nav(w,0); } else { self.animate(w); }
+        w.set_flying(station.logo.clone());
         self.broadcast.tuning = Some(Instant::now());
         self.send(
             w,
@@ -322,7 +333,12 @@ impl Player {
             self.broadcast.fail(w);
             return;
         }
+        if k == "ether" {
+            self.broadcast.feed.update(w,v);
+            return;
+        }
         if k == "on-air" {
+            self.broadcast.feed.begin(w,seq,&self.post);
             self.broadcast.tuning = None;
             w.set_live_loading(false);
             return;
@@ -333,6 +349,7 @@ impl Player {
             return;
         }
         let (tx, rx) = channel();
+        self.broadcast.feed.configure(w,address);
         self.broadcast.tx = Some(tx);
         let status = self.post.clone();
         let uri = address.to_owned();
@@ -373,7 +390,13 @@ fn play_live(
         let source = Uri::CreateUri(&HSTRING::from(uri)).map_err(|_| ())?;
         player.SetAutoPlay(false).map_err(|_| ())?;
         player.SetVolume(volume as f64).map_err(|_| ())?;
-        player.SetUriSource(&source).map_err(|_| ())?;
+        // Observe metadata on the existing playback item, never open another stream.
+        let attached=windows::Media::Core::MediaSource::CreateFromUri(&source)
+            .and_then(|s|windows::Media::Playback::MediaPlaybackItem::Create(&s))
+            .and_then(|item|player.SetSource(&item));
+        if attached.is_err(){player.SetUriSource(&source).map_err(|_| ())?;}
+        let mut last_title=String::new();
+        let mut checked=Instant::now();
         let mut announced = false;
         let mut last = Instant::now();
         loop {
@@ -395,6 +418,15 @@ fn play_live(
             let state = player.CurrentState().map_err(|_| ())?;
             if state == MediaPlayerState::Playing {
                 last = Instant::now();
+                if checked.elapsed()>=Duration::from_secs(1){
+                    checked=Instant::now();
+                    if let Some(title)=crate::ether::icy(&player){
+                        if title!=last_title {
+                            let _=status.send(json!({"op":"ether","seq":seq,"icy":title}));
+                            last_title=title;
+                        }
+                    }
+                }
                 if !announced {
                     announced = true;
                     status

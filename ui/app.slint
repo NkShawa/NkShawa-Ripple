@@ -1,4 +1,5 @@
 export struct ArtistProfile { counts:[string], channel:string, art-key:string, bio:string, listeners:string, fans:string, following:bool, hits:int, albums:int, singles:int, related:int }
+export struct AirEntry { stamp:string, title:string }
 export struct RadioStation { id:string, name:string, country:string, description:string, site:string, playable:bool, logo-key:string, logo:image }
 export global StationImages { callback request(string); }
 export struct LanguageOption { code:string, native-name:string, english:string, flag:image }
@@ -53,7 +54,7 @@ global Skin {
     in-out property <color> chosen:#dac8ff;
     in-out property <bool> colored;
     out property <color> accent: colored ? (light ? chosen.darker(58%) : chosen.brighter(16%)) : light ? #934123 : #ffc192;
-    out property <duration> fast: motion ? (soft-motion ? 172ms : 125ms) : 0ms;
+    out property <duration> fast: motion ? (soft-motion ? 192ms : 155ms) : 0ms;
     out property <duration> flow: motion ? (soft-motion ? 485ms : 365ms) : 0ms;
 }
 component Label inherits Text {
@@ -161,10 +162,11 @@ component LiquidChoice inherits Rectangle {
         if Skin.glass:Glint{light:clamp(0.5 + (root.tail - root.front)*0.65,0,1);opacity:0.92;}
     }
     for label[i] in root.names:Rectangle{
+        private property <float> aside:clamp(1 - abs(abs(root.lane - i) - 1),0,1)*root.stretch;
         x:4px + root.cell*i;width:root.cell;height:parent.height;
         opacity:root.blocked==i ? 0.43 : 1;
         private property <float> selected:root.show*clamp(1 - abs(root.lane - i)*1.5,0,1);
-        Label{width:parent.width;height:parent.height;horizontal-alignment:center;font-size:14px;
+        Label{x:(i<root.lane ? -3px : 3px)*parent.aside;width:parent.width;height:parent.height;horizontal-alignment:center;font-size:14px;
             font-weight:root.index==i ? 750 : 560;text:label;
             color:parent.selected>0.33 ? #241b34 : root.smoked ? #fffdf9 : Skin.ink;
             transform-scale:Skin.motion && choose-hit.pressed ? 0.91 : choose-hit.has-hover && Skin.motion ? 1.045 : 1;
@@ -370,7 +372,7 @@ component RatingButton inherits Btn {
     glyph:pending ? @image-url("../assets/ring.svg") : !cloud ? @image-url("../assets/heart.svg") : checked ? @image-url("../assets/thumb-on.svg") : @image-url("../assets/thumb.svg");
     if pending:Image{
         source:@image-url("../assets/ring.svg");width:22px;height:22px;
-        transform-rotation:Skin.motion ? 360deg*animation-tick()/920ms : 0deg;
+        opacity:Skin.motion ? 0.8 + sin(animation-tick()/1600ms*360deg)*0.18 : 1;
     }
     if checked && Skin.glass:Glint{radius:parent.height/2;light:0.33;}
 }
@@ -387,7 +389,7 @@ component Range inherits Rectangle {
     callback update(float);
     height:35px;
     private property <float> grip:t.pressed ? 1 : t.has-hover ? 0.55 : 0;
-    animate grip{duration:Skin.motion ? (t.pressed ? 90ms : 220ms) : 0ms;easing:cubic-bezier(0.22,1.22,0.28,1);}
+    animate grip{duration:Skin.motion ? (t.pressed ? 150ms : 205ms) : 0ms;easing:cubic-bezier(0.22,1.22,0.28,1);}
     private property <float> fraction: max(0,min(1,t.pressed || t.has-hover ? t.mouse-x / self.width : root.value));
     Rectangle {
         y:(parent.height - self.height)/2; height:5px + root.grip*6px;
@@ -395,8 +397,25 @@ component Range inherits Rectangle {
         Rectangle {x:0;width:parent.width*max(0,min(1,t.pressed ? root.fraction : root.value));border-radius:10px;background:Skin.ink;}
         Rectangle {width:12px + root.grip*11px; height:12px + root.grip*6px; x:(parent.width - self.width)*max(0,min(1,t.pressed ? root.fraction : root.value));y:(parent.height - self.height)/2;background:Skin.ink;border-radius:10px;}
     }
-    out property <bool> tracking:t.pressed;
-    out property <float> cursor:fraction;
+    in property <bool> bubble;
+    in property <float> seconds;
+    private property <float> held;
+    changed fraction=>{if t.pressed{held=fraction;}}
+    bubble-clock:=Glide{goal:root.bubble && t.pressed && (!root.scrub || root.seconds>0) ? 1 : 0;forward:Skin.fast*1.35;back:Skin.fast*1.2;}
+    if bubble-clock.value>0.001:bubble-body:=Rectangle{
+        private property <float> phase:clamp(bubble-clock.value,0,1);
+        private property <float> at:t.pressed ? root.fraction : root.held;
+        private property <int> stamp:floor(at*root.seconds);
+        private property <int> secs:Math.mod(stamp,60);
+        width:root.scrub ? 75px : 62px;height:30px;
+        x:clamp((root.width - 23px)*at + 11.5px - self.width/2,-24px,root.width - self.width + 24px);
+        y:root.height/2 - self.height/2 - 35px*phase;
+        transform-origin:{x:self.width/2,y:self.height};transform-scale:0.46 + phase*0.54;
+        opacity:phase;border-radius:15px;border-width:1px;border-color:DockStyle.edge;
+        background:Skin.light ? @linear-gradient(130deg,#f6faff,#d7e4fb) : @linear-gradient(130deg,#314462,#10192f);
+        Label{horizontal-alignment:center;font-weight:680;font-size:14px;
+            text:root.scrub ? floor(bubble-body.stamp/60)+":"+(bubble-body.secs<10 ? "0" : "")+bubble-body.secs : round(bubble-body.at*100)+"%";}
+    }
     in property <bool> scrub;
     callback preview(float);
     private property <float> last:-1;
@@ -407,7 +426,7 @@ component Range inherits Rectangle {
         moved=>{if self.pressed && !root.scrub {root.preview(root.fraction);}}
         pointer-event(ev)=>{
             if ev.kind==PointerEventKind.down && ev.button==PointerEventButton.left {
-                if root.scrub {root.last=root.fraction;root.update(root.fraction);}else{root.preview(root.fraction);}
+                root.held=root.fraction;if root.scrub {root.last=root.fraction;root.update(root.fraction);}else{root.preview(root.fraction);}
             }
             if ev.kind==PointerEventKind.up && ev.button==PointerEventButton.left {root.update(root.fraction);}
         }
@@ -603,6 +622,15 @@ export component App inherits Window {
     in-out property <bool> stations-busy;
     in-out property <bool> live-loading;
     in-out property <RadioStation> live-station;
+    in-out property <[AirEntry]> air-history;
+    in-out property <string> air-title;
+    in-out property <string> air-elapsed:"0:00";
+    private property <bool> live:live-station.id!="";
+    private property <bool> uk:Words.code=="uk";
+    private property <string> airing:live-loading ? Words.t("Connecting to station…") : air-title!="" ? air-title : live-station.name;
+    private property <float> beacon:live && !live-loading && Skin.motion && !mini && page==0 ? 0.76 + 0.24*sin(animation-tick()/2300ms*360deg) : 1;
+    air-motion:=Glide{goal:root.live ? 1 : 0;forward:Skin.flow*0.88;}
+    private property <float> air-phase:clamp(air-motion.value,0,1);
     in-out property <[RadioStation]> stations;
     in-out property <string> station-query;
     in-out property <string> result-query;
@@ -740,7 +768,7 @@ export component App inherits Window {
     in-out property <Buds> buds;
     changed motion=>{root.retarget();}
     // Wait until the travelling cover is clear of the rail before releasing rows.
-    out property <bool> rail-ready:page==0 && queue-visible && (!Skin.motion || leaving || (travel>=0.78 && queue-phase>=0.54));
+    out property <bool> rail-ready:page==0 && !live && queue-visible && (!Skin.motion || leaving || (travel>=0.78 && queue-phase>=0.54));
     changed rail-ready=>{root.retarget();}
     in-out property <bool> square;
     in-out property <bool> private-session;
@@ -958,7 +986,7 @@ export component App inherits Window {
     private property <length> player-y:top + (room - art-size - preview-space)/2;
     private property <float> visibility-q:queue-alpha*(1 - Skin.ease(Skin.part(split,0,0.57))*(1 - columns));
     // Invert the clock so a visible queue starts at rest on launch.
-    queue-clock:=MotionPhase{opened:!root.queue-visible;enter:Skin.soft-motion ? 580ms : 448ms;exit-time:Skin.soft-motion ? 690ms : 548ms;}
+    queue-clock:=MotionPhase{opened:!root.queue-visible && !root.live;enter:Skin.soft-motion ? 580ms : 448ms;exit-time:Skin.soft-motion ? 690ms : 548ms;}
     private property <float> queue-phase:1 - queue-clock.phase;
     private property <float> queue-alpha:max(Skin.ease(Skin.part(queue-phase,0,0.54)),bud(0));
     pure function bud(rank:int)->float{
@@ -1006,7 +1034,6 @@ export component App inherits Window {
     private property <float> account-open:account-open-clock.phase;
     tour-open-clock:=MotionPhase{opened:welcome>=0;enter:Skin.flow*1.025;exit-time:Skin.flow*0.725;}
     private property <float> tour-open:tour-open-clock.phase;
-    animate tuner {duration:Skin.flow*1.12;easing:cubic-bezier(0.38,0.02,0.22,1);}
     action-open-clock:=MotionPhase{opened:picking>=0;enter:Skin.flow*1.025;exit-time:Skin.flow*0.725;}
     private property <float> action-open:action-open-clock.phase;
     title-open-clock:=MotionPhase{opened:making;enter:Skin.flow*1.025;exit-time:Skin.flow*0.725;}
@@ -1031,7 +1058,7 @@ export component App inherits Window {
     function play(){root.act("play",0);}
     in-out property <color> album-light:#89a4c3;
     in-out property <color> album-shadow:#5b6c94;
-    in-out property <int> dock-seconds;
+    in-out property <float> dock-seconds;
     private property <color> key-light:root.ambient.width>0 ? root.album-light : #89a4c3;
     private property <color> fill-light:root.ambient.width>0 ? root.album-shadow : #5b6c94;
     animate key-light,fill-light {duration:Skin.flow*1.34;easing:cubic-bezier(0.18,0.82,0.22,1);}
@@ -1064,7 +1091,8 @@ export component App inherits Window {
             if Skin.glass:Glint{light:root.tab-y/3;}
         }
         for b[i] in [{n:Words.t("Home"),ic:@image-url("../assets/home.svg"),k:1},{n:Words.t("Explore"),ic:@image-url("../assets/explore.svg"),k:2},{n:Words.t("Library"),ic:@image-url("../assets/library.svg"),k:3},{n:Words.t("Player"),ic:@image-url("../assets/studio.svg"),k:0}]: Rectangle {
-            x:9px;y:72px + i*root.menu-step;width:parent.width - 18px;height:root.menu-step;border-radius:24px;
+            private property <float> pressure:root.spread*clamp(1 - abs(abs(root.tab-y - i) - 1),0,1);
+            x:9px;y:72px + i*root.menu-step + (i<root.tab-y ? -5px : 5px)*pressure;width:parent.width - 18px;height:root.menu-step;border-radius:24px;
             background:h.has-hover ? Skin.film : transparent;
             animate background{duration:Skin.fast;}
             Image{x:17px;width:22px;height:22px;source:b.ic;colorize:abs(root.tab-y - i)<0.54 && root.page!=4 ? #211434 : Skin.ink;}
@@ -1250,10 +1278,12 @@ export component App inherits Window {
                 border-color:@linear-gradient(140deg,#ffdfaeef,#f5e6ff6d 52%,#b5dfffcc);border-width:1.4px;border-radius:19px;
             }
             for name[idx] in root.catalogs:Rectangle{
-                visible:sources.spread || idx==root.catalog;
-                x:sources.spread ? 5px + idx*42px : 5px;width:36px;height:36px;border-radius:18px;
+                private property <float> expansion:clamp((sources.width - 46px)/127px,0,1);
+                visible:expansion>0.01 || idx==root.catalog;
+                opacity:idx==root.catalog ? 1 : expansion;
+                x:5px + idx*42px*expansion;width:36px;height:36px;border-radius:18px;
                 background:pick-source.has-hover ? Skin.film : transparent;
-                Image{width:23px;height:23px;source:root.source-icons[idx];transform-scale:pick-source.has-hover ? 1.12 : 1;animate transform-scale{duration:Skin.fast;}}
+                Image{x:6.5px + clamp(idx - sources.lane,-1,1)*abs(catalog-slide.strain)*2px;width:23px;height:23px;source:root.source-icons[idx];transform-scale:pick-source.has-hover ? 1.12 : 1;animate transform-scale{duration:Skin.fast;}}
                 pick-source:=Click{
                     accessible-role:button;accessible-label:name;
                     clicked=>{
@@ -1278,9 +1308,7 @@ export component App inherits Window {
         Rectangle{x:parent.width - 63px;width:44px;height:44px;border-radius:22px;
             background:orbit.has-hover ? Skin.over : transparent;
             Image{visible:root.sheet<=0;width:orbit.has-hover ? 38px : 32px;height:self.width;source:@image-url("../assets/ring.svg");
-                transform-rotation:root.sheet>0 ? root.sheet*330deg : orbit.has-hover ? 65deg : 0deg;
-                transform-scale:orbit.pressed && Skin.motion ? 0.78 : 1;
-                animate transform-rotation{duration:root.sheet>0 ? 0ms : Skin.fast;}
+                transform-scale:orbit.pressed && Skin.motion ? 0.96 : 1;
                 animate transform-scale{duration:Skin.flow;easing:cubic-bezier(0.22,1.16,0.33,1);}
                 animate width{duration:Skin.fast;}}
             if root.private-session:Rectangle{
@@ -1298,7 +1326,7 @@ export component App inherits Window {
     in-out property <bool> landing-in-dock;
     private property <length> dock-inset:13px;
     private property <length> dock-art:60px;
-    private property <float> travel:root.flying.width>0 ? min(1,root.arrival*1.42) : 1;
+    private property <float> travel:root.flying.width>0 || (live && !mini && root.start-size>0px) ? min(1,root.arrival*1.42) : 1;
     private property <float> dist:1 - Skin.ease(min(1,travel/0.62));
     // Hand off the cover only at identical coordinates and scale.
     private property <float> landed:Skin.ease(Skin.part(travel,0.62,0.12));
@@ -1325,7 +1353,7 @@ export component App inherits Window {
     }
     private property <length> rail-offset;
     private property <length> source-row;
-    out property <float> transfer:shift>0 && Skin.motion ? clamp((animation-tick() - shifted)/max(1ms,Skin.flow*1.32),0,1) : 1;
+    out property <float> transfer:shift>0 && Skin.motion ? clamp((animation-tick() - shifted)/max(1ms,Skin.flow*1.02),0,1) : 1;
     private property <float> glide-track:Skin.settle(transfer);
     // The flying image docks before the high-resolution surface fades in.
     private property <float> transit:rewinding ? 1 - Skin.part(transfer,0,0.75) : transfer;
@@ -1354,7 +1382,7 @@ export component App inherits Window {
     animate finish-list{duration:Skin.motion && interrupted-list==scroll-id ? 95ms : 0ms;easing:ease-out;}
     pure function launch(i:int)->float{
         if root.arrival>=1 {return 1;}
-        let phase=clamp((root.arrival - 0.318 - min(i,3)*0.02222)/0.31,0,1);
+        let phase=clamp((root.arrival - 0.318 - min(i,3)*0.059)/0.31,0,1);
         return phase + (1 - phase)*root.finish-list;
     }
     private property <float> arrival:Skin.motion ? root.sequence : 1;
@@ -1383,7 +1411,7 @@ export component App inherits Window {
         }
         // Outgoing covers are decoration. Keep the destination interactive.
     }
-    if (root.page==0 || root.mini) && (!root.mini || root.live-station.id==""): Rectangle {
+    if root.page==0 || root.mini: Rectangle {
         // The flying thumbnail owns the artwork until it reaches the player.
         // Skip the high-resolution cover, text and blur passes while occluded.
         visible:root.mini || root.landed>0;
@@ -1396,7 +1424,7 @@ export component App inherits Window {
             width:parent.width;
             height:self.width;
             x:0;
-            opacity:root.landed;
+            opacity:root.landed*(1 - root.air-phase);visible:!root.live;
             transform-scale-x:1 - (root.transfer<1 ? root.dock-arc : 0)*0.026 + root.rebound*0.49 - root.squeeze*14px/max(1px,root.art-size);
             transform-scale-y:1 + root.dock-arc*0.012 - root.rebound*0.29 + root.squeeze*10px/max(1px,root.art-size);
             if root.history-art.width>0 && root.fly<1:Image{source:root.history-art;width:parent.width;height:parent.height;image-fit:fill;}
@@ -1487,9 +1515,21 @@ export component App inherits Window {
             }
 
         }
+        if root.live:Rectangle{
+            width:parent.width;height:parent.height;
+            opacity:root.landed;
+            border-radius:self.width*0.138;clip:true;
+            background:@linear-gradient(145deg,#1f3552,#0c1226);
+            StationBadge{width:parent.width*0.58;height:self.width;y:parent.height*0.08;entry:root.live-station;}
+            Label{x:parent.width*0.08;y:parent.height*0.7;height:parent.height*0.12;width:parent.width*0.84;
+                font-size:clamp(parent.width*0.066,18px,38px);font-weight:740;text:root.live-station.name;color:#f6f9ff;}
+            Hint{x:parent.width*0.08;y:parent.height*0.82;width:parent.width*0.84;height:parent.height*0.09;
+                color:#dce8ff;text:root.live-loading ? Words.t("Connecting to station…") : "LIVE   ·   "+root.air-elapsed;}
+            Click{clicked=>{root.act("stations",0);}}
+        }
     }
     // The cover edge and the moving silhouette share the same coordinate system.
-    if root.page==0 && !root.mini && root.split<0.5 && (root.buds.a<1 || root.buds.d<1):Rectangle{
+    if !root.live && root.page==0 && !root.mini && root.split<0.5 && (root.buds.a<1 || root.buds.d<1):Rectangle{
         opacity:(1 - Skin.ease(Skin.part(root.split,0,0.5)))*Skin.ease(Skin.part(root.arrival,0.04,0.13));
         for rank in min(4,max(0,root.queue.length - root.first-bud)):bud-slot:=Rectangle{
             private property <float> t:root.bud(rank);
@@ -1518,6 +1558,32 @@ export component App inherits Window {
         opacity:root.visibility-q*Skin.ease(Skin.part(root.arrival,root.leaving ? 0.205 : 0.09,root.leaving ? 0.34 : 0.41));
         transform-scale:0.92 + 0.08*root.visibility-q;
         y:root.top + (root.room - self.height)/2;height:root.room - 14px;
+        if root.air-phase>0:Rectangle{
+            opacity:root.air-phase;transform-scale:0.985 + 0.015*root.air-phase;
+            Label{x:0;y:0;height:53px;width:parent.width;font-size:clamp(parent.width*0.064,21px,39px);font-weight:720;text:root.uk ? "В ефірі" : "On air";}
+            Rectangle{x:0;y:65px;width:parent.width;height:105px;border-radius:32px;
+                border-width:1px;border-color:DockStyle.edge;
+                background:@linear-gradient(120deg,root.key-light.with-alpha(0.23),Skin.film);
+                Rectangle{x:22px;y:24px;width:10px;height:10px;border-radius:5px;background:#fc596c;opacity:root.beacon;}
+                Label{x:42px;y:16px;width:parent.width - 136px;height:25px;font-weight:650;font-size:14px;
+                    text:root.live-loading ? Words.t("Connecting to station…") : root.uk ? "LIVE   ·   Зараз грає" : "LIVE   ·   Now playing";}
+                Hint{x:parent.width - 96px;y:16px;height:25px;width:75px;horizontal-alignment:right;text:root.air-elapsed;}
+                Label{x:22px;y:46px;height:49px;width:parent.width - 44px;font-size:19px;font-weight:680;wrap:word-wrap;
+                    text:root.air-title!="" ? root.air-title : root.live-station.name;}
+            }
+            Label{x:2px;y:185px;height:40px;font-weight:680;font-size:21px;text:root.uk ? "Нещодавно грало" : "Recently played";}
+            if root.air-history.length==0:Hint{x:3px;y:234px;width:parent.width - 8px;height:62px;wrap:word-wrap;
+                text:root.uk ? "Історія з’явиться, коли станція передасть назви треків." : "History appears when the station sends track titles.";}
+            SmoothScroll{x:0;y:232px;width:parent.width;height:max(1px,parent.height - 232px);
+                content-height:max(self.height,root.air-history.length*62px);
+                for row[i] in root.air-history:Rectangle{x:0;y:i*62px;width:parent.width;height:58px;
+                    Hint{x:2px;width:57px;text:row.stamp;}
+                    Rectangle{x:61px;width:6px;height:6px;border-radius:3px;background:Skin.sub;}
+                    Label{x:83px;width:parent.width - 88px;text:row.title;font-size:16px;font-weight:540;wrap:word-wrap;}
+                }
+            }
+        }
+        Rectangle{visible:root.air-phase<1;opacity:1 - root.air-phase;transform-scale:1 - root.air-phase*0.015;
         Label{x:0;y:1px;height:55px;width:parent.width - (200px - 195px*root.stacked);font-size:clamp(parent.width*0.064,21px,39px);letter-spacing:-1.35px;font-weight:710;text:Words.t("Up next");}
         Btn{x:parent.width - 199px;y:6px + 45px*root.stacked;glyph:@image-url("../assets/shuffle.svg");hint:Words.t("Shuffle");active:root.shuffle;hit=>{root.act("shuffle",0);}}
         Btn{x:parent.width - 148px;y:6px + 45px*root.stacked;glyph:@image-url("../assets/refresh.svg");hint:Words.t("Radio");hit=>{root.act("mix",0);}}
@@ -1593,6 +1659,7 @@ export component App inherits Window {
             }
         }
     }
+        }
     if root.page==0 && !root.mini && root.transfer<0.76 && root.queue-visible:Rectangle{
         private property <float> p:root.dock-progress;
         private property <length> thumb:root.row-height - 24px;
@@ -1619,12 +1686,15 @@ export component App inherits Window {
         opacity:1 - Skin.ease(Skin.part(root.travel,0.73,0.04));
         transform-scale-x:1 + 0.044*sin(root.dist*180deg);
         transform-scale-y:1 - 0.036*sin(root.dist*180deg);
-        Image{width:parent.width;height:parent.height;source:root.flying;image-fit:cover;}
+        if !root.live:Image{width:parent.width;height:parent.height;source:root.flying;image-fit:cover;}
+        if root.live:StationBadge{entry:root.live-station;width:parent.width;height:parent.height;}
         if Skin.glass:Reflection{radius:parent.border-radius;phase:root.travel;}
     }
     if root.page==1 && !root.mini:Rectangle {
         opacity:root.restore-amount;
-        x:root.left;y:root.top + 18px*(1 - root.restore-amount);width:root.span;height:root.room;
+        private property <float> enter-view:root.folding || root.page==5 ? 1 : Skin.ease(Skin.part(root.arrival,0,0.91));
+        transform-scale:0.985 + 0.015*enter-view;
+        x:root.left;y:root.top + 12px*(1 - root.restore-amount*enter-view);width:root.span;height:root.room;
         HorizontalLayout{x:0;y:0;width:parent.width;height:52px;spacing:8px;
             LiquidChoice{width:root.span - 68px - min(193px,root.span*0.24);height:46px;index:-1;
                 names:[Words.t("Personal mixes"),Words.t("Rediscover"),Words.t("From subscriptions")];
@@ -1848,7 +1918,9 @@ export component App inherits Window {
     }
     if !root.mini && !root.artist-view && (root.page>=2 && root.page<=5):Rectangle{
         opacity:root.restore-amount;
-        x:root.left;y:root.top + 18px*(1 - root.restore-amount);width:root.span;height:root.room;
+        private property <float> enter-view:root.folding || root.page==5 ? 1 : Skin.ease(Skin.part(root.arrival,0,0.91));
+        transform-scale:0.985 + 0.015*enter-view;
+        x:root.left;y:root.top + 12px*(1 - root.restore-amount*enter-view);width:root.span;height:root.room;
         if root.back:Btn{x:0;y:12px;glyph:@image-url("../assets/left.svg");hint:Words.t("Back");hit=>{root.act("back",0);}}
         private property <float> lift:1 - clamp(root.arrival/0.318,0,1);
         private property <float> drift:1 - (root.leaving ? Skin.ease(1 - lift) : Skin.settle(1 - lift));
@@ -2082,7 +2154,7 @@ export component App inherits Window {
     }
 
 
-    if !root.mini && root.page==0 && root.split<0.38:Glass{
+    if !root.live && !root.mini && root.page==0 && root.split<0.38:Glass{
         x:root.ax;y:root.player-y + root.art-size + 10px;width:root.art-size;height:62px;
         border-radius:24px;opacity:(1 - Skin.part(root.split,0.04,0.34))*root.landed;
         transform-scale-x:1 - 0.14*root.split;transform-scale-y:1 + root.split*0.22;
@@ -2092,7 +2164,7 @@ export component App inherits Window {
             text:root.cue!="" ? root.cue : root.timed-match && root.timed-lines.length>0 ? root.timed-lines[0] : Words.t("Lyrics");}
         Click{clicked=>{root.act("lyrics",0);}}
     }
-    if !root.mini && root.page==0 && root.split>0.001:verses:=Rectangle{
+    if !root.live && !root.mini && root.page==0 && root.split>0.001:verses:=Rectangle{
         // Keep the small lyric capsule and the text sheet on a single arc.
         private property <float> expand:root.split;
         private property <float> arch:sin(180deg*expand);
@@ -2336,18 +2408,18 @@ export component App inherits Window {
             }
         }
     }
+    // Brief optical settle confined to the incoming title, not the whole window.
+    if root.browse && root.page!=5 && !root.folding && Skin.motion && Skin.glass && root.arrival<0.36 && root.blur-amount>0:Rectangle{
+        x:root.left;y:root.top;width:min(root.span,560px);height:65px;
+        backdrop-blur:1.8px;opacity:0.58*(1 - Skin.ease(root.arrival/0.36));
+    }
     dock:=Rectangle{
-        visible:root.live-station.id=="";
-        // The seek hit area stays fixed against the bottom edge while the shell opens.
         mode:=Glide{goal:root.browse ? 0 : 1;forward:DockStyle.rise;back:DockStyle.fall;}
-        scrubber:=Glide{goal:seek.tracking && !root.mini && root.dock-seconds>0 ? 1 : 0;forward:DockStyle.rise;back:DockStyle.fall;}
-        private property <float> lift:root.mini ? 0 : clamp(scrubber.value,0,1);
-        private property <length> extension:lift*45px;
         private property <float> stage:clamp(mode.value,0,1);
         x:root.mini ? 10px : 17px + stage*(max(25px,root.left - 18px) - 17px);
         private property <length> bottom-gap:root.mini ? 9px : 11px + stage*5px;
-        width:root.width - 2*self.x;height:root.mini ? 138px : 85px + extension;y:root.height - self.height - bottom-gap;
-        border-radius:root.mini ? 32px : 42px - lift*12px - abs(mode.strain)*4px;
+        width:root.width - 2*self.x;height:root.mini ? 138px : 85px;y:root.height - self.height - bottom-gap;
+        border-radius:root.mini ? 32px : 42px - abs(mode.strain)*4px;
         border-width:1px;border-color:DockStyle.edge;
         background:root.light ? @linear-gradient(129deg,#f7fbfff5,#ebf2ffdf 54%,#f9f9ffed) : @linear-gradient(127deg,#19243be8,#0b1225dc 58%,#101932ef);
         backdrop-blur:root.glass ? min(DockStyle.blur,root.blur-amount*1px) : 0px;
@@ -2363,28 +2435,23 @@ export component App inherits Window {
                 background:@linear-gradient(90deg,transparent,#ffffff8c 12%,root.key-light.with-alpha(0.36) 32%,transparent 64%);}
             if root.exchange<1:Reflection{phase:root.exchange;radius:parent.border-radius;}
         }
-        if dock.lift>0:stamp-panel:=Rectangle{
-            x:32px;width:parent.width - 64px;height:38px;y:6px;
-            opacity:Skin.ease(Skin.part(dock.lift,0.22,0.78));
-            transform-scale-y:0.82 + 0.18*dock.lift;
-            private property <int> stamp:round(seek.cursor*root.dock-seconds);
-            private property <int> secs:Math.mod(stamp,60);
-            private property <length> marker-x:clamp(timeline.x + seek.x + seek.width*seek.cursor - self.x,46px,self.width - 46px);
-            Rectangle{x:parent.marker-x - 44px;width:88px;height:31px;border-radius:16px;
-                background:root.key-light.with-alpha(0.21);border-color:DockStyle.edge;border-width:1px;
-                Label{horizontal-alignment:center;text:floor(stamp-panel.stamp/60)+":"+(stamp-panel.secs<10 ? "0" : "")+stamp-panel.secs;font-weight:720;}}
-            Rectangle{height:1px;y:37px;background:@linear-gradient(90deg,transparent,root.key-light.with-alpha(0.55),transparent);}
-        }
         private property <bool> slim:root.width<1200px;
-        if !root.mini:Rectangle {
-            x:root.dock-inset;y:dock.extension + (85px - root.dock-art)/2;width:parent.width*0.244;height:root.dock-art;
+        if root.live && !root.mini:Rectangle{
+            x:root.dock-inset;width:parent.width*0.244;height:60px;
+            StationBadge{x:0;width:60px;height:60px;entry:root.live-station;}
+            Label{x:73px;y:5px;height:26px;width:parent.width - 80px;text:root.airing;font-weight:670;}
+            Hint{x:73px;y:32px;height:22px;width:parent.width - 80px;text:root.live-station.name;}
+            Click{clicked=>{root.target-x=self.absolute-position.x/1px;root.target-y=self.absolute-position.y/1px;root.start-size=60px;root.act("expand",1);}}
+        }
+        if !root.live && !root.mini:Rectangle {
+            x:root.dock-inset;y:(85px - root.dock-art)/2;width:parent.width*0.244;height:root.dock-art;
             if root.caption-out>0:Rectangle{
                 opacity:root.caption-out;y:-14px*(1 - root.caption-out);x:0;
                 Picture{x:0;y:0;width:60px;height:60px;item:root.outgoing;transform-scale:0.84 + root.caption-out*0.16;}
                 Label{x:76px;width:parent.width - 111px;y:6px;height:25px;text:root.outgoing.title;font-size:17px;font-weight:650;}
                 Hint{x:76px;width:parent.width - 111px;y:34px;height:20px;text:root.outgoing.by;}
             }
-            Picture{x:0;y:0;width:60px;height:60px;item:root.song;opacity:1 - root.caption-out;transform-scale:0.76 + 0.24*root.text-slide;transform-rotation:-5deg*root.pulse;}
+            Picture{x:0;y:0;width:60px;height:60px;item:root.song;opacity:1 - root.caption-out;transform-scale:0.76 + 0.24*root.text-slide;}
             Label{x:76px;width:parent.width - 111px;y:6px + 17px*(1 - root.text-slide);opacity:root.caption-in;height:25px;text:root.song.title;font-size:17px;font-weight:650;}
             Hint{x:76px;width:parent.width - 111px;y:34px + 12px*(1 - root.text-slide);opacity:root.caption-in;height:20px;text:root.buffering ? Words.t("Opening…") : (root.song.service=="" ? "" : (dock.slim && root.song.service=="YouTube Music" ? "YT" : root.song.service)+" · ")+root.song.by;}
             Click{clicked=>{root.act("expand",1);}pointer-event(e)=>{if e.kind==PointerEventKind.down && e.button==PointerEventButton.right {root.open-details(self.absolute-position.x + self.width/2,self.absolute-position.y + self.height/2);}}}
@@ -2393,31 +2460,32 @@ export component App inherits Window {
         }
         controls:=HorizontalLayout {
             x:root.mini ? (parent.width - self.width)/2 : parent.width*0.26;
-            y:root.mini ? 11px : 14px + dock.extension;width:root.mini ? 157px : (dock.slim ? 139px : 168px);height:56px;alignment:center;spacing:dock.slim ? 3px : 8px;
-            Btn{width:42px;height:56px;plain:true;glyph:@image-url("../assets/prev.svg");hint:Words.t("Previous");hit=>{root.act("prev",0);}}
-            Btn{width:55px;height:55px;active:true;frosted:true;pigment:root.key-light;glyph:root.playing ? @image-url("../assets/pause.svg") : @image-url("../assets/play.svg");size:24px;hint:Words.t("Plays");hit=>{root.play();}}
-            Btn{width:42px;height:56px;plain:true;glyph:@image-url("../assets/next.svg");hint:Words.t("Next");hit=>{root.act("next",0);}}
+            y:root.mini ? 11px : 14px;width:root.mini ? 157px : (dock.slim ? 139px : 168px);height:56px;alignment:center;spacing:dock.slim ? 3px : 8px;
+            if !root.live:Btn{width:42px;height:56px;plain:true;glyph:@image-url("../assets/prev.svg");hint:Words.t("Previous");hit=>{root.act("prev",0);}}
+            Btn{width:55px;height:55px;active:true;frosted:true;pigment:root.key-light;glyph:root.live ? @image-url("../assets/stop.svg") : root.playing ? @image-url("../assets/pause.svg") : @image-url("../assets/play.svg");size:24px;hint:root.live ? Words.t("Stop radio") : Words.t("Plays");hit=>{if root.live{root.act("stop-radio",0);}else{root.play();}}}
+            if !root.live:Btn{width:42px;height:56px;plain:true;glyph:@image-url("../assets/next.svg");hint:Words.t("Next");hit=>{root.act("next",0);}}
         }
         if !root.mini:HorizontalLayout{
-            x:parent.width - self.width - 17px;y:19.5px + dock.extension;width:dock.slim ? 258px : 375px;height:46px;alignment:end;spacing:dock.slim ? 0px : 5px;
-            if root.cloud-track:RatingButton{frosted:true;pigment:root.fill-light;width:42px;height:42px;cloud:true;checked:root.liked;pending:root.rating-busy;plain:true;hit=>{root.act("like",0);}}
-            Btn {width:42px;plain:true;frosted:true;pigment:root.fill-light;active:root.repeat || root.repeat-all;glyph:@image-url("../assets/repeat.svg");hint:root.repeat ? Words.t("Repeat song") : root.repeat-all ? Words.t("Repeat queue") : Words.t("Repeat");hit=>{root.act("repeat",0);}}
-            Btn {width:42px;plain:true;frosted:true;pigment:root.fill-light;active:root.verse-open && root.page==0;glyph:@image-url("../assets/lyrics.svg");hint:Words.t("Lyrics");hit=>{root.act("lyrics",0);}}
-            Btn {width:42px;plain:true;glyph:@image-url("../assets/queue.svg");hint:Words.t("Queue");hit=>{root.act("queue",0);}}
+            x:parent.width - self.width - 17px;y:19.5px;width:dock.slim ? 258px : 375px;height:46px;alignment:end;spacing:dock.slim ? 0px : 5px;
+            if !root.live && root.cloud-track:RatingButton{frosted:true;pigment:root.fill-light;width:42px;height:42px;cloud:true;checked:root.liked;pending:root.rating-busy;plain:true;hit=>{root.act("like",0);}}
+            if !root.live:Btn {width:42px;plain:true;frosted:true;pigment:root.fill-light;active:root.repeat || root.repeat-all;glyph:@image-url("../assets/repeat.svg");hint:root.repeat ? Words.t("Repeat song") : root.repeat-all ? Words.t("Repeat queue") : Words.t("Repeat");hit=>{root.act("repeat",0);}}
+            if !root.live:Btn {width:42px;plain:true;frosted:true;pigment:root.fill-light;active:root.verse-open && root.page==0;glyph:@image-url("../assets/lyrics.svg");hint:Words.t("Lyrics");hit=>{root.act("lyrics",0);}}
+            Btn {width:42px;plain:true;glyph:root.live ? @image-url("../assets/broadcast.svg") : @image-url("../assets/queue.svg");hint:root.live ? Words.t("Radio") : Words.t("Queue");hit=>{if root.live{root.act("stations",0);}else{root.act("queue",0);}}}
             Btn {width:42px;plain:true;glyph:root.volume>0 ? @image-url("../assets/volume.svg") : @image-url("../assets/mute.svg");hint:Words.t("Sound");hit=>{root.act("mute",0);}}
-            if !dock.slim:Range{width:87px;height:46px;value:root.volume;preview(v)=>{root.gain(v);}update(v)=>{root.gain(v);}}
+            if !dock.slim || root.live:Range{bubble:true;width:87px;height:46px;value:root.volume;preview(v)=>{root.gain(v);}update(v)=>{root.gain(v);}}
             Btn {width:42px;plain:true;glyph:@image-url("../assets/mini.svg");hint:Words.t("Mini player");hit=>{root.act("mini",0);}}
         }
         if root.mini:Btn{x:parent.width - 59px;y:16px;plain:true;glyph:@image-url("../assets/mini.svg");hit=>{root.act("mini",0);}}
         if root.mini:Btn{x:13px;y:16px;plain:true;glyph:@image-url("../assets/volume.svg");hit=>{root.act("mute",0);}}
-        if root.mini:Range{x:38px;width:parent.width - 76px;y:102px;height:26px;value:root.volume;preview(v)=>{root.gain(v);}update(v)=>{root.gain(v);}}
+        if root.mini:Range{bubble:true;x:38px;width:parent.width - 76px;y:102px;height:26px;value:root.volume;preview(v)=>{root.gain(v);}update(v)=>{root.gain(v);}}
         timeline:=Rectangle{
-            height:40px;y:root.mini ? 63px : 22px + dock.extension;
+            height:40px;y:root.mini ? 63px : 22px;
             x:root.mini ? 14px : controls.x + controls.width + 12px;
             width:parent.width - self.x - (root.mini ? 14px : dock.slim ? 284px : 409px);
-            Hint{x:0;width:50px;text:root.time-now;font-size:13px;horizontal-alignment:center;}
-            seek:=Range{x:54px;width:parent.width - 108px;value:root.progress;scrub:true;update(v)=>{root.seek(v);}}
-            Hint{x:parent.width - 50px;width:50px;text:root.time-end;font-size:13px;horizontal-alignment:center;}
+            if root.live:Label{horizontal-alignment:center;font-weight:680;font-size:15px;text:root.live-loading ? Words.t("Connecting to station…") : "LIVE   ·   "+root.air-elapsed;}
+            if !root.live:Hint{x:0;width:50px;text:root.time-now;font-size:13px;horizontal-alignment:center;}
+            if !root.live:Range{bubble:true;seconds:root.dock-seconds;x:54px;width:parent.width - 108px;value:root.progress;scrub:true;update(v)=>{root.seek(v);}}
+            if !root.live:Hint{x:parent.width - 50px;width:50px;text:root.time-end;font-size:13px;horizontal-alignment:center;}
         }
     }
     if root.folding && !root.mini && root.fold-image.width>0:Rectangle{
@@ -2628,7 +2696,7 @@ export component App inherits Window {
     }
     if root.sheet>0 && !root.mini:Rectangle{
         x:parent.width - 63px;y:root.browse ? 22px : 11px;width:44px;height:44px;
-        Image{source:@image-url("../assets/ring.svg");width:root.ring-size;height:self.width;transform-rotation:root.sheet*330deg;
+        Image{source:@image-url("../assets/ring.svg");width:root.ring-size;height:self.width;
             transform-scale:1 - 0.12*sin(360deg*Skin.part(root.sheet,0.28,0.44));}
         Click{clicked=>{root.act("settings",0);}}
     }
@@ -3064,42 +3132,8 @@ export component App inherits Window {
         if root.gallery<0:TouchArea{}
     }
     // The station browser has its own request, selection and loading state.
-    if root.live-station.id!="" && !root.mini && !root.settings-open:Rectangle {
-        width:min(830px, root.width - 50px);height:72px;y:root.height - 95px;
-        background:Skin.light ? #fffaf5 : #272138;border-radius:36px;
-        border-width:1px;border-color:Skin.line;
-        Click{clicked=>{root.tuner-source={cx:self.absolute-position.x + self.width/2,cy:self.absolute-position.y + self.height/2,span:min(82px,self.width)};root.radio-open=true;}}
-        StationBadge{x:12px;width:46px;height:46px;entry:root.live-station;}
-        Label{x:68px;width:parent.width - 375px;y:9px;height:29px;text:root.live-station.name;font-weight:670;}
-        Hint{x:68px;y:36px;height:22px;width:parent.width - 375px;text:root.live-loading ? Words.t("Connecting to station…") : Words.t("On air");}
-        Btn{x:parent.width - 299px;plain:true;glyph:root.volume>0 ? @image-url("../assets/volume.svg") : @image-url("../assets/mute.svg");hit=>{root.act("mute",0);}}
-        Range{x:parent.width - 250px;width:138px;height:50px;value:root.volume;preview(v)=>{root.gain(v);}update(v)=>{root.gain(v);}}
-        Btn{x:parent.width - 104px;plain:true;glyph:@image-url("../assets/mini.svg");hint:Words.t("Mini player");hit=>{root.act("mini",0);}}
-        Btn{x:parent.width - 62px;width:48px;height:48px;glyph:@image-url("../assets/stop.svg");active:true;hint:Words.t("Stop radio");hit=>{root.act("stop-radio",0);}}
-    }
-    if root.live-station.id!="" && root.mini:Rectangle{
-        width:root.width;height:root.height;
-        Glass{
-            x:16px;y:16px;width:parent.width - 32px;height:parent.height - 148px;border-radius:38px;
-            Btn{x:parent.width - 56px;y:12px;plain:true;glyph:@image-url("../assets/mini.svg");hint:Words.t("Mini player");hit=>{root.act("mini",0);}}
-            Image{x:24px;y:24px;width:20px;height:20px;source:@image-url("../assets/broadcast.svg");colorize:Skin.ink;}
-            Label{x:52px;y:16px;width:parent.width - 118px;height:36px;font-size:14px;
-                text:root.live-loading ? Words.t("Connecting to station…") : Words.t("On air");}
-            badge:=StationBadge{width:min(164px,parent.height - 173px);height:self.width;
-                y:(parent.height - self.height - 45px)/2;entry:root.live-station;}
-            Label{x:16px;y:badge.y + badge.height + 19px;width:parent.width - 32px;height:38px;
-                horizontal-alignment:center;font-size:23px;font-weight:720;text:root.live-station.name;}
-            Hint{x:18px;y:badge.y + badge.height + 60px;width:parent.width - 36px;height:24px;
-                horizontal-alignment:center;font-size:13px;text:Words.station-description(Words.code,root.live-station.description);}
-        }
-        Glass{
-            x:16px;width:parent.width - 32px;height:94px;y:parent.height - 111px;
-            Btn{x:16px;plain:true;glyph:root.volume>0 ? @image-url("../assets/volume.svg") : @image-url("../assets/mute.svg");hit=>{root.act("mute",0);}}
-            Range{x:66px;width:parent.width - 173px;height:50px;value:root.volume;preview(v)=>{root.gain(v);}update(v)=>{root.gain(v);}}
-            Btn{x:parent.width - 76px;width:58px;height:58px;hint:Words.t("Stop radio");active:true;glyph:@image-url("../assets/stop.svg");hit=>{root.act("stop-radio",0);}}
-        }
-    }
-    private property <float> tuner:root.radio-open ? 1 : 0;
+    tuner-clock:=Glide{goal:root.radio-open ? 1 : 0;forward:Skin.flow*0.9;back:Skin.fast*1.32;}
+    private property <float> tuner:clamp(tuner-clock.value,0,1);
     if (root.radio-open || root.tuner>0) && !root.mini:Rectangle {
         Rectangle{background:#080616a8;opacity:root.tuner;}
         Click{clicked=>{root.dismiss-radio();}}
@@ -3129,7 +3163,7 @@ export component App inherits Window {
             Label{x:30px;y:159px;width:parent.width - 132px;height:40px;font-size:19px;font-weight:670;
                 text:root.stations-busy ? Words.t("Loading…") : root.radio-error!="" ? Words.t(root.radio-error) : root.stations.length==0 ? Words.t("No stations found") : (root.result-query=="" ? Words.t("Popular stations") : Words.t("Radio stations"))+"   ·   "+root.stations.length;}
             Btn{x:parent.width - 74px;y:157px;plain:true;glyph:@image-url("../assets/refresh.svg");hint:Words.t("Try again");hit=>{root.act("stations",0);}}
-            if root.stations-busy:Image{width:44px;height:44px;source:@image-url("../assets/ring.svg");transform-rotation:Skin.motion ? 360deg*animation-tick()/1200ms : 0deg;}
+            if root.stations-busy:Image{width:44px;height:44px;source:@image-url("../assets/ring.svg");opacity:Skin.motion ? 0.8 + sin(animation-tick()/1600ms*360deg)*0.18 : 1;}
             if !root.stations-busy && root.stations.length==0 && root.radio-error=="":Hint{width:parent.width - 80px;text:Words.t("Try a shorter station name.");horizontal-alignment:center;}
             channel-list:=SmoothScroll{
                 x:26px;y:207px;width:parent.width - 52px;height:parent.height - 298px;
@@ -3152,10 +3186,10 @@ export component App inherits Window {
                         hit=>{root.act("station-site",i);}
                     }
                     if !row.playable && row.site=="":Hint{x:parent.width - 177px;width:159px;text:Words.t("Station details only");horizontal-alignment:right;font-size:13px;wrap:word-wrap;}
-                    tune-hit:=Click{enabled:row.playable;clicked=>{root.act("tune",i);}}
+                    tune-hit:=Click{enabled:row.playable;clicked=>{root.target-x=self.absolute-position.x/1px + 12;root.target-y=self.absolute-position.y/1px + 10;root.start-size=43px;root.act("tune",i);}}
                     if row.playable:Btn{x:parent.width - 182px;width:170px;height:43px;size:17px;active:parent.selected;
                         glyph:parent.selected ? @image-url("../assets/stop.svg") : @image-url("../assets/play.svg");
-                        caption:parent.selected ? Words.t("Stop radio") : Words.t("Listen live");hit=>{root.act("tune",i);}}
+                        caption:parent.selected ? Words.t("Stop radio") : Words.t("Listen live");hit=>{root.target-x=self.absolute-position.x/1px + 12;root.target-y=self.absolute-position.y/1px + 10;root.start-size=43px;root.act("tune",i);}}
                 }
             }
             Rectangle{x:26px;y:parent.height - 86px;height:84px;width:parent.width - 52px;

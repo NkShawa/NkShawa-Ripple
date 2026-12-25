@@ -12,6 +12,7 @@ mod cloud;
 mod lens;
 mod language;
 mod broadcast;
+mod ether;
 mod station_logo;
 mod listening;
 mod updates;
@@ -604,7 +605,7 @@ impl Player {
         let changed = self.hero != k;
         w.set_song_plays(self.studio.play_total(&t));
         self.duration = t.duration as f32;
-        w.set_dock_seconds(t.duration as i32);w.set_time_end(if t.duration > 0 {
+        w.set_dock_seconds(t.duration as f32);w.set_time_end(if t.duration > 0 {
             clock(t.duration).into()
         } else {
             "–:––".into()
@@ -724,11 +725,11 @@ impl Player {
     fn entry_seconds(&self, w: &App) -> f32 {
         let slow = w.get_soft_motion();
         match self.page.page {
-            5 => if slow { 1.16 } else { 0.88 },
-            _ if self.page.kind == "mylist" => if slow { 1.16 } else { 0.88 },
-            8 => if slow { 0.78 } else { 0.59 },
-            0 => if slow { 0.81 } else { 0.61 },
-            _ => if slow { 0.49 } else { 0.37 },
+            5 => if slow { 0.48 } else { 0.38 },
+            _ if self.page.kind == "mylist" => if slow { 0.48 } else { 0.38 },
+            8 => if slow { 0.46 } else { 0.36 },
+            0 => if slow { 0.47 } else { 0.38 },
+            _ => if slow { 0.41 } else { 0.32 },
         }
     }
     fn animate(&mut self, w: &App) {
@@ -1008,7 +1009,7 @@ impl Player {
         self.play_at=Instant::now();
         w.set_playing(playing);
         w.set_sleep_ready(true);
-        if duration>0.{self.duration=duration;w.set_dock_seconds(duration as i32);w.set_time_end(clock(duration as u32).into());}
+        if duration>0.{self.duration=duration;w.set_dock_seconds(duration as f32);w.set_time_end(clock(duration as u32).into());}
         self.listening_started(w);
         self.prefetch_next(w);self.rpc(w,None);
     }
@@ -1398,7 +1399,7 @@ impl Player {
                         w.set_song(Row{title:"NkShawa".into(),by:"YouTube Music".into(),..Default::default()});
                         w.set_origin("YouTube Music".into());w.set_carved(Image::default());
                         w.set_history_art(Image::default());w.set_ambient(Image::default());w.set_old_bg(Image::default());
-                        w.set_dock_seconds(0);w.set_time_end("–:––".into());self.render_ratings(w);
+                        w.set_dock_seconds(0.);w.set_time_end("–:––".into());self.render_ratings(w);
                     }
                 }
                 self.cfg.local_enabled=on;w.set_local_enabled(on);
@@ -2079,7 +2080,7 @@ impl Player {
             self.finish_matches(w, seq, err, &v);
             return;
         }
-        if matches!(k.as_str(),"stations"|"tune"|"on-air"){
+        if matches!(k.as_str(),"stations"|"tune"|"on-air"|"ether"){
             self.broadcast_response(w,&k,seq,err,&v);return;
         }
         if k=="follow_artist" {
@@ -2159,7 +2160,7 @@ impl Player {
                             if let Some(d) = v["duration"].as_u64() {
                                 if d > 0 && self.duration == 0. {
                                     self.duration = d as f32;
-                                    w.set_dock_seconds(d as i32);w.set_time_end(clock(d as u32).into());
+                                    w.set_dock_seconds(d as f32);w.set_time_end(clock(d as u32).into());
                                 }
                             }
                             self.start_deck(w, path);
@@ -2479,7 +2480,7 @@ impl Player {
                     if w.get_notify() && !w.get_private_session(){let track=self.current();self.note(w,&format!("{}  ·  {}",track.artist,track.title));}
                     if d > 0. {
                         self.duration = d;
-                        w.set_dock_seconds(d as i32);w.set_time_end(clock(d as u32).into())
+                        w.set_dock_seconds(d as f32);w.set_time_end(clock(d as u32).into())
                     }
                     w.set_sleep_ready(true);
                     let start=std::mem::take(&mut self.cfg.resume);
@@ -2504,7 +2505,7 @@ impl Player {
         self.crossfade(w);
         self.refresh_pics(w);
         if let Some((start,phase))=self.closing{
-            let value=phase-start.elapsed().as_secs_f32()/if w.get_page()==5{if phase<0.75{0.36}else{0.52}}else if w.get_page()==0{0.65}else{0.39};
+            let value=phase-start.elapsed().as_secs_f32()/if w.get_page()==5{if phase<0.75{0.26}else{0.33}}else if w.get_page()==0{0.35}else{0.28};
             // Let the restored list appear under the shared element before it lands.
             let album=w.get_page()==5;
             let release=if album{0.318}else if w.get_page()==0{0.209}else{0.};
@@ -2548,6 +2549,7 @@ impl Player {
             return;
         }
         self.broadcast.tick(w);
+        self.broadcast.poll_feed(w, &self.post);
         self.listening_tick(w);
         self.expire_ratings(w);
         if w.get_breaks() && w.get_playing(){
