@@ -3,11 +3,16 @@ fn main() {
     println!("cargo:rerun-if-changed=assets/icon.png");
     println!("cargo:rerun-if-changed=assets/app.manifest");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+    let out_dir = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    let icon_out = out_dir.join("icon.ico");
+    let manifest_out = out_dir.join("app.manifest");
+    std::fs::copy("assets/icon.ico", &icon_out).unwrap();
+    std::fs::copy("assets/app.manifest", &manifest_out).unwrap();
     let mut res = tauri_winres::WindowsResource::new();
-    res.set_icon("assets/icon.ico")
+    res.set_icon(icon_out.to_str().unwrap())
         .set("ProductName", "NkShawa")
         .set("FileDescription", "NkShawa · Ripple")
-        .set_manifest_file("assets/app.manifest");
+        .set_manifest_file(manifest_out.to_str().unwrap());
     res.compile().unwrap();
     }
     println!("cargo:rerun-if-changed=locales");

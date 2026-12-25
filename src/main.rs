@@ -493,7 +493,7 @@ impl Player {
         Row {
             title: t.title.as_str().into(),
             by: t.artist.as_str().into(),
-            service: if t.kind.starts_with("catalog-"){t.source.as_str()}else if !t.track(){""}else if t.kind=="file"{"PC"}else if t.source=="Spotify"{"Spotify"}else if t.source=="Apple Music"{"Apple Music"}else{"YouTube Music"}.into(),
+            service: if t.kind.starts_with("catalog-"){t.source.as_str()}else if !t.track(){""}else if t.kind=="file"{"PC"}else if t.source=="Spotify"{"Spotify"}else if t.source=="Apple Music"{"Apple Music"}else if t.source=="SoundCloud"||t.id.starts_with("sc_"){"SoundCloud"}else{"YouTube Music"}.into(),
             extra: t.album.as_str().into(),
             duration: if t.duration > 0 {
                 clock(t.duration).into()
