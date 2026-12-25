@@ -16,6 +16,7 @@ mod station_logo;
 mod listening;
 mod updates;
 mod output;
+mod droplet;
 mod tempo;
 mod audio;
 mod bridge;
@@ -2541,6 +2542,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if !desktop::first(){return Ok(())}
     use slint::winit_030::WinitWindowAccessor;
     let w = App::new()?;
+    droplet::attach(&w);
     w.set_linux_desktop(cfg!(target_os="linux"));
     w.set_windows_integration(cfg!(any(windows, target_os = "linux")));
     {
