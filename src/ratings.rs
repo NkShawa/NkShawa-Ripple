@@ -22,8 +22,7 @@ pub(super) struct Ratings {
 }
 
 fn online(t: &Item) -> bool {
-    t.kind == "song"
-        && t.id.len() == 11
+    is_yt_song(t)
         && t.id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')

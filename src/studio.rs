@@ -481,7 +481,7 @@ impl Player {
         if seq!=self.studio.dj_seq || !self.studio.pending.as_ref().is_some_and(|(op,_)|op==k){return true}
         self.studio.pending=None;
         let mut ids=HashSet::new();
-        let mut tracks:Vec<_>=rows.iter().filter(|t|t.kind=="song" && t.id.len()==11 && ids.insert(t.id.clone())).take(32).cloned().collect();
+        let mut tracks:Vec<_>=rows.iter().filter(|t|is_yt_song(t) && ids.insert(t.id.clone())).take(32).cloned().collect();
         if k!="mix" && !tracks.is_empty(){
             tracks.shuffle(&mut rand::rng());
             self.dj_request(w,"mix",&tracks[0].id);

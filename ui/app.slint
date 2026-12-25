@@ -1532,7 +1532,8 @@ export component App inherits Window {
             opacity:root.landed;
             border-radius:self.width*0.138;clip:true;
             background:@linear-gradient(145deg,#1f3552,#0c1226);
-            StationBadge{width:parent.width*0.58;height:self.width;y:parent.height*0.08;entry:root.live-station;}
+            StationBadge{width:parent.width;height:parent.height;border-radius:parent.border-radius;entry:root.live-station;}
+            Rectangle{background:@linear-gradient(180deg,transparent 50%,#060a1ac7 72%,#060a1af5);}
             Label{x:parent.width*0.08;y:parent.height*0.7;height:parent.height*0.12;width:parent.width*0.84;
                 font-size:clamp(parent.width*0.066,18px,38px);font-weight:740;text:root.live-station.name;color:#f6f9ff;}
             Hint{x:parent.width*0.08;y:parent.height*0.82;width:parent.width*0.84;height:parent.height*0.09;

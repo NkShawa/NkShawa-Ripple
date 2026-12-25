@@ -13,7 +13,7 @@ use std::{
 };
 use url::Url;
 
-const DEFAULT_ID: &str = "886578863147192350";
+const DEFAULT_ID: &str = "1586063965748731956";
 #[derive(Deserialize, Debug, Clone, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DiscordPayload {
@@ -67,7 +67,26 @@ fn web(s: &str) -> Option<Url> {
 }
 fn link(s: &str, artist: bool) -> Option<String> {
     let url = web(s)?;
-    if url.host_str() != Some("music.youtube.com") {
+    let host = url.host_str()?;
+    if host == "soundcloud.com" {
+        if artist {
+            return None;
+        }
+        let mut segs = url.path().trim_matches('/').split('/');
+        let (Some(user), Some(track), None) = (segs.next(), segs.next(), segs.next()) else {
+            return None;
+        };
+        let safe_sc = |v: &str| {
+            !v.is_empty()
+                && v.bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.'))
+        };
+        if !safe_sc(user) || !safe_sc(track) {
+            return None;
+        }
+        return Some(format!("https://soundcloud.com/{user}/{track}"));
+    }
+    if host != "music.youtube.com" {
         return None;
     }
     let safe = |v: &str| {
@@ -97,7 +116,7 @@ fn image_ref(s: &str) -> Option<String> {
     let u = web(s)?;
     let h = u.host_str()?;
     if s.len() > 256
-        || !["ytimg.com", "googleusercontent.com", "ggpht.com"]
+        || !["ytimg.com", "googleusercontent.com", "ggpht.com", "sndcdn.com", "scdn.co", "mzstatic.com"]
             .iter()
             .any(|d| h == *d || h.ends_with(&format!(".{d}")))
     {
@@ -332,6 +351,13 @@ mod tests {
         p.enabled = false;
         assert!(activity(&p, 0).is_none());
         assert!(image_ref("https://notytimg.com/a").is_none());
+        assert!(image_ref("https://i1.sndcdn.com/artworks-abc-t500x500.jpg").is_some());
+        assert!(image_ref("https://sndcdn.com.evil.invalid/a.jpg").is_none());
+        assert_eq!(
+            link("https://soundcloud.com/artist-1/track_name?in=private", false).as_deref(),
+            Some("https://soundcloud.com/artist-1/track_name")
+        );
+        assert!(link("https://soundcloud.com.evil.invalid/a/b", false).is_none());
         assert!(link(
             "https://music.youtube.com.evil.invalid/watch?v=123456789ab",
             false

@@ -428,7 +428,7 @@ impl Player {
                     return true;
                 };
                 if let Ok(mut matched) = serde_json::from_value::<Item>(data["match"].clone()) {
-                    if matched.kind == "song" && matched.id.len() == 11 && same(&matched, &t) {
+                    if is_yt_song(&matched) && same(&matched, &t) {
                         matched.source = t.source;
                         let ready = self.path(&matched).is_some_and(|p| Path::new(&p).is_file());
                         self.nav(w, 0);

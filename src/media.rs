@@ -210,7 +210,7 @@ impl Player {
             self.media.requested=Some(self.epoch);
             self.media.skips.clear();
             let t=self.current();
-            if t.kind=="song" && t.id.len()==11 {
+            if is_yt_song(&t) {
                 self.send(w,json!({"op":"segments","seq":self.epoch,"id":t.id,"duration":self.duration}));
             }
         }

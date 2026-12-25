@@ -88,6 +88,12 @@ fn same(a: &Item, b: &Item) -> bool {
         && (x == y || x.len().min(y.len()) >= 8 && (x.starts_with(&y) || y.starts_with(&x)))
         && (a.duration == 0 || b.duration == 0 || a.duration.abs_diff(b.duration) < 6)
 }
+fn is_sc_track(t: &Item) -> bool {
+    t.source == "SoundCloud" || t.id.starts_with("sc_")
+}
+fn is_yt_song(t: &Item) -> bool {
+    t.kind == "song" && t.id.len() == 11 && !is_sc_track(t)
+}
 impl Item {
     fn track(&self) -> bool {
         matches!(self.kind.as_str(), "song" | "file")
@@ -615,6 +621,13 @@ impl Player {
                 "На пристрої"
             } else if t.source=="Spotify" {"Spotify → YouTube Music"}
             else if t.source=="Apple Music" {"Apple Music → YouTube Music"}
+            else if is_sc_track(&t) {
+                if self.path(&t).is_some() {
+                    "SoundCloud  ·  Файл"
+                } else {
+                    "SoundCloud"
+                }
+            }
             else if self.path(&t).is_some() {
                 "YouTube Music  ·  Файл"
             } else {
@@ -1204,7 +1217,7 @@ impl Player {
         }
     }
     fn mix(&mut self, w: &App, auto: bool) {
-        if let Some(t) = self.linked(&self.current()) {
+        if let Some(t) = self.linked(&self.current()).filter(is_yt_song) {
             self.queue_fluid.cancel_proactive();
             if auto {
                 self.queue_fluid.begin_queue_empty_wait(Instant::now());
@@ -1226,7 +1239,7 @@ impl Player {
         }
         let pos = self.deck.as_ref().map_or(0.0, |d| d.pos());
         if !queue_fluid::is_proactive_lead_reached(self.duration, pos) {return;}
-        let Some(seed) = self.linked(&self.current()) else {
+        let Some(seed) = self.linked(&self.current()).filter(is_yt_song) else {
             return;
         };
         let ctx = queue_fluid::MixTickContext {
@@ -1265,18 +1278,34 @@ impl Player {
         }
         let t = self.current();
         let meta = self.linked(&t);
+        let is_sc = meta.as_ref().is_some_and(is_sc_track);
         let cover = meta
             .as_ref()
             .map(|m| m.url.clone())
             .filter(|_| w.get_rpc_art());
-        let link = meta
-            .as_ref()
-            .map(|m| format!("https://music.youtube.com/watch?v={}", m.id));
+        let link = meta.as_ref().and_then(|m| {
+            if is_sc {
+                let idx_path = bridge::base().join("AudioCache").join("sc_index.json");
+                let raw = fs::read_to_string(idx_path).ok()?;
+                let map: Value = serde_json::from_str(&raw).ok()?;
+                map[&m.id]
+                    .as_str()
+                    .filter(|u| u.starts_with("https://soundcloud.com/"))
+                    .map(|u| u.to_string())
+            } else {
+                Some(format!("https://music.youtube.com/watch?v={}", m.id))
+            }
+        });
         let artist = meta
             .as_ref()
-            .filter(|m| !m.artist_id.is_empty())
+            .filter(|m| !is_sc && !m.artist_id.is_empty())
             .map(|m| format!("https://music.youtube.com/channel/{}", m.artist_id));
-        self.discord.post(json!({"enabled":true,"pauseLabel":language::text(w,"Pause"),"trackLabel":language::text(w,"Listen on YouTube Music"),"artistLabel":language::text(w,"Artist"),"title":t.title,"artist":t.artist,"album":t.album,"coverUrl":cover,"trackUrl":link,"artistUrl":artist,"durationSec":self.duration,"currentSec":pos.or_else(||self.deck.as_ref().map(|d|d.pos())),"local":meta.is_none(),"paused":!w.get_playing(),"applicationId":w.get_rpc_id().to_string()}))
+        let track_label = if is_sc {
+            language::text(w, "SoundCloud")
+        } else {
+            language::text(w, "Listen on YouTube Music")
+        };
+        self.discord.post(json!({"enabled":true,"pauseLabel":language::text(w,"Pause"),"trackLabel":track_label,"artistLabel":language::text(w,"Artist"),"title":t.title,"artist":t.artist,"album":t.album,"coverUrl":cover,"trackUrl":link,"artistUrl":artist,"durationSec":self.duration,"currentSec":pos.or_else(||self.deck.as_ref().map(|d|d.pos())),"local":meta.is_none(),"paused":!w.get_playing(),"applicationId":w.get_rpc_id().to_string()}))
     }
     fn seek(&mut self, w: &App, v: f32) {
         if self.duration<=0. || self.cfg.current.is_none() {return}
@@ -2353,7 +2382,7 @@ impl Player {
                 self.enhance(&mut rows);
                 if self.page.page==1{self.list=rows;self.order_home();rows=std::mem::take(&mut self.list);}
                 if k=="home" && self.cfg.current.is_none() && self.cfg.queue.is_empty() {
-                    let mut picks=rows.iter().filter(|t|t.kind=="song" && t.id.len()==11);
+                    let mut picks=rows.iter().filter(|t|is_yt_song(t));
                     if let Some(first)=picks.next(){
                         self.cfg.current=Some(first.clone());
                         self.discard_undo(w);
