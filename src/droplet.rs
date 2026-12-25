@@ -181,7 +181,7 @@ pub fn attach(w: &App) -> Rc<Timer> {
         for (i, row) in s[1..].iter_mut().enumerate() {
             row.target(
                 open,
-                0.070 * (if open { i } else { 3 - i }) as f32,
+                (if open { 0.049 } else { 0.033 }) * (if open { i } else { 3 - i }) as f32,
                 snap || w.get_page() != 0,
             );
         }

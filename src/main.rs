@@ -721,9 +721,18 @@ impl Player {
             }
         }
     }
+    fn entry_seconds(&self, w: &App) -> f32 {
+        let slow = w.get_soft_motion();
+        match self.page.page {
+            5 => if slow { 1.16 } else { 0.88 },
+            _ if self.page.kind == "mylist" => if slow { 1.16 } else { 0.88 },
+            8 => if slow { 0.78 } else { 0.59 },
+            0 => if slow { 0.81 } else { 0.61 },
+            _ => if slow { 0.49 } else { 0.37 },
+        }
+    }
     fn animate(&mut self, w: &App) {
         self.arrival = Instant::now();
-        w.set_late_list(false);
         w.set_sequence(if w.get_motion(){0.}else{1.})
     }
     fn change(&mut self, w: &App, mut v: View, remember: bool, refresh: bool) {
@@ -2343,13 +2352,9 @@ impl Player {
                 if self.page.page == 5 {
                     if self.closing.is_none() {
                         let elapsed = self.arrival.elapsed();
-                        let late = elapsed > Duration::from_millis(450);
-                        w.set_late_list(late);
-                        self.arrival = Instant::now() - if late {
-                            Duration::from_millis(929)
-                        } else {
-                            elapsed.min(Duration::from_millis(343))
-                        };
+                        // Resume at the shared cover, even on slow catalogue responses.
+                        let hold = Duration::from_secs_f32(0.318 * self.entry_seconds(w));
+                        self.arrival = Instant::now() - elapsed.min(hold);
                     }
                 } else {
                     self.animate(w)
@@ -2515,7 +2520,7 @@ impl Player {
             let p = if !w.get_motion() {
                 1.
             } else {
-                (self.arrival.elapsed().as_secs_f32() / if self.page.page==5 || self.page.kind=="mylist"{1.08}else if self.page.page==8{0.69}else if self.page.page==0{0.72}else{0.46}).min(
+                (self.arrival.elapsed().as_secs_f32() / self.entry_seconds(w)).min(
                     if w.get_busy() && self.page.page == 5 {
                         0.318
                     } else {
@@ -2528,11 +2533,11 @@ impl Player {
                 w.set_flying(Image::default())
             }
         }
-        if self.shift.is_some_and(|t|t.elapsed().as_millis()>=570){
+        if self.shift.is_some_and(|t|!w.get_motion() || w.get_transfer()>=1. || t.elapsed().as_millis()>=720){
             w.set_shift(0.);self.shift=None;w.set_rewinding(false);
         }
         if w.get_morph() < 1. {
-            let p = if !w.get_motion(){1.}else if w.get_carved().size().width==0 && w.get_history_art().size().width>0 && self.morph.elapsed().as_secs_f32()<1.5{0.}else{(self.morph.elapsed().as_secs_f32()/0.44).min(1.)};
+            let p = if !w.get_motion(){1.}else if w.get_carved().size().width==0 && w.get_history_art().size().width>0 && self.morph.elapsed().as_secs_f32()<1.5{0.}else{(self.morph.elapsed().as_secs_f32()/if w.get_soft_motion(){0.524}else{0.395}).min(1.)};
             w.set_morph(1. - (1. - p).powi(3))
         }
         if w.get_meters() && w.get_playing() {

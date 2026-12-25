@@ -24,7 +24,7 @@ global Tooltip {
 global Skin {
     // Position and velocity both settle at the ends. The last 30% dissipates a small overshoot.
     pure public function settle(t:float)->float {
-        return 1 - (1 - t)*(1 - t)*(1 - t)*(1 + 3*t - 8.7*t*t);
+        return 1 - (1 - t)*(1 - t)*(1 - t)*(1 + 3*t - 9.6*t*t);
     }
     pure public function ease(t:float)->float {return t*t*(3 - 2*t);}
     pure public function part(t:float,delay:float,span:float)->float {return clamp((t - delay)/span,0,1);}
@@ -42,8 +42,8 @@ global Skin {
     in-out property <color> chosen:#dac8ff;
     in-out property <bool> colored;
     out property <color> accent: colored ? (light ? chosen.darker(58%) : chosen.brighter(16%)) : light ? #934123 : #ffc192;
-    out property <duration> fast: motion ? (soft-motion ? 218ms : 140ms) : 0ms;
-    out property <duration> flow: motion ? (soft-motion ? 560ms : 400ms) : 0ms;
+    out property <duration> fast: motion ? (soft-motion ? 172ms : 125ms) : 0ms;
+    out property <duration> flow: motion ? (soft-motion ? 485ms : 365ms) : 0ms;
 }
 component Label inherits Text {
     color:Skin.ink; font-size:16px; font-weight:550;
@@ -81,6 +81,35 @@ component Glass inherits Rectangle {
     if Skin.glass:Glint{radius:parent.border-radius;opacity:0.55;}
 }
 // A single moving highlight connects each choice. Travels without moving hit targets.
+// Finite damped glide. On interruption sample both position and velocity.
+// No tick subscription remains after the last frame.
+component Glide inherits Rectangle {
+    width:0px;height:0px;
+    in property <float> goal;
+    in property <duration> forward:Skin.flow;
+    in property <duration> back:forward;
+    private property <float> origin;
+    private property <float> dest;
+    private property <float> impulse;
+    private property <duration> since:-1s;
+    private property <duration> span:1ms;
+    private property <bool> moving;
+    private property <float> t:moving && Skin.motion ? clamp((animation-tick() - since)/span,0,1) : 1;
+    private property <float> r:1 - t;
+    private property <float> speed:r*r*r*(20*t*(dest - origin) + impulse*(1 - 5*t));
+    out property <float> value:dest + ((origin - dest)*(1 + 4*t) + impulse*t)*r*r*r*r;
+    out property <float> strain:clamp(speed*0.38,-1,1);
+    init=>{dest=goal;origin=goal;}
+    changed t=>{if t>=1 {moving=false;}}
+    changed goal=>{
+        let pos=value;
+        let distance=goal - pos;
+        let next-span=max(1ms,(distance>0 ? forward : back)*clamp(0.56 + abs(distance)*0.44,0.56,1.25));
+        let launch=clamp(speed*(next-span/span),-3,3);
+        impulse=launch;origin=pos;dest=goal;span=next-span;since=animation-tick();
+        moving=Skin.motion && (abs(distance)>0.001 || abs(launch)>0.001);
+    }
+}
 component LiquidChoice inherits Rectangle {
     in property <[string]> names;
     in property <int> index;
@@ -92,14 +121,13 @@ component LiquidChoice inherits Rectangle {
     private property <int> over:-1;
     private property <int> last:0;
     private property <int> target:index>=0 ? index : last;
-    private property <float> front:target;
-    private property <float> tail:target;
-    animate front{duration:Skin.flow*0.6;easing:cubic-bezier(0.18,0.92,0.24,1.04);}
-    animate tail{duration:Skin.flow*0.78;easing:cubic-bezier(0.28,0.79,0.22,1);}
+    selector:=Glide{goal:root.target;forward:Skin.flow*0.93;}
+    private property <float> front:selector.value + selector.strain*0.15;
+    private property <float> tail:selector.value - selector.strain*0.15;
     private property <float> lane:clamp((front + tail)/2,0,max(0,names.length - 1));
     out property <float> lane-pos:root.lane;
     private property <float> show:index>=0 || over>=0 ? 1 : 0;
-    animate show{duration:Skin.motion ? 130ms : 0ms;}
+    animate show{duration:Skin.flow*0.35;}
     opacity:locked ? 0.52 : 1;
 
     private property <float> stretch:Skin.motion ? min(1,abs(front - tail)*1.55) : 0;
@@ -178,7 +206,7 @@ component SmoothScroll inherits Flickable {
     private property <length> speed;
     private property <duration> wheel-at: -1s;
     private property <bool> running;
-    private property <float> t:running && Skin.motion ? clamp((animation-tick() - wheel-at)/165ms,0,1) : 1;
+    private property <float> t:running && Skin.motion ? clamp((animation-tick() - wheel-at)/(Skin.soft-motion ? 210ms : 155ms),0,1) : 1;
     // Start with the previous segment's velocity. End at the target with zero velocity.
     pure function position(u:float)->length {
         return target + ((start - target)*(1 + 4*u) + speed*u)*(1 - u)*(1 - u)*(1 - u)*(1 - u);
@@ -223,27 +251,10 @@ struct Launch { cx:length, cy:length, span:length }
 component MotionPhase inherits Rectangle {
     width:0px;height:0px;
     in property <bool> opened;
-    in property <duration> enter:360ms;
-    in property <duration> exit-time:250ms;
-    private property <float> start;
-    private property <float> dest;
-    private property <float> slope;
-    private property <duration> since:-1s;
-    private property <duration> span:1ms;
-    private property <bool> moving;
-    private property <float> t:moving && Skin.motion ? clamp((animation-tick() - since)/span,0,1) : 1;
-    private property <float> rate:(1 - t)*(6*t*(dest - start) + slope*(1 - 3*t));
-    out property <float> phase:clamp(start + (dest - start)*Skin.ease(t) + slope*t*(1 - t)*(1 - t),0,1);
-    changed t=>{if t>=1 {moving=false;}}
-    changed opened=>{
-        let pos=phase;
-        let goal=opened ? 1 : 0;
-        let length-ms=max(1ms,(opened ? enter : exit-time)*(0.36 + 0.64*abs(goal - pos)));
-        let impulse=rate*(length-ms/span);
-        slope=clamp(impulse,-4*pos,4*(1 - pos));
-        span=length-ms;start=pos;dest=goal;since=animation-tick();
-        moving=Skin.motion && (abs(goal - pos)>0.001 || abs(impulse)>0.001);
-    }
+    in property <duration> enter:Skin.flow;
+    in property <duration> exit-time:Skin.flow*0.72;
+    clock:=Glide{goal:root.opened ? 1 : 0;forward:root.enter;back:root.exit-time;}
+    out property <float> phase:clamp(clock.value,0,1);
 }
 component FluidPanel inherits Rectangle {
     in property <Launch> source-point;
@@ -257,14 +268,17 @@ component FluidPanel inherits Rectangle {
     private property <length> dy:source-point.span>0px ? source-point.cy - view-h/2 : -44px;
     private property <float> seed:source-point.span>0px ? clamp(source-point.span/max(1px,self.width),0.055,0.29) : 0.72;
     private property <float> size-factor:seed + (1 - seed)*p;
+    private property <float> axis:abs(dx)/max(1px,abs(dx) + abs(dy));
+    private property <float> pull:arc*(0.115 - 0.065*p)*(2*axis - 1);
+    private property <float> land:sin(360deg*p)*arc*0.032;
     x:(view-w - self.width)/2 + dx*(1 - p) - dy*0.064*arc;
     y:(view-h - self.height)/2 + dy*(1 - p) + dx*0.045*arc;
     opacity:Skin.ease(Skin.part(p,0,0.32));
-    transform-scale-x:size-factor*(1 + arc*(0.13 - 0.09*p));
-    transform-scale-y:size-factor*(1 - arc*0.11 + 0.032*sin(p*180deg));
+    transform-scale-x:size-factor*(1 + pull - land);
+    transform-scale-y:size-factor*(1 - pull + land);
     border-radius:corner + (min(self.width,self.height)*0.47 - corner)*(1 - p)*(1 - p);
     if Skin.glass && root.p>0 && root.p<1:Glint{
-        radius:root.border-radius;light:0.12 + root.p*0.76;opacity:root.arc;
+        radius:root.border-radius;light:root.dx>0px ? 0.88 - root.p*0.76 : 0.12 + root.p*0.76;opacity:root.arc;
     }
 }
 
@@ -272,7 +286,10 @@ component Click inherits TouchArea { mouse-cursor:pointer; }
 component Btn inherits Rectangle {
     out property <bool> over:tap.has-hover;
     private property <float> force:!Skin.motion || disabled ? 0 : tap.pressed ? -1 : tap.has-hover ? 1 : 0;
-    animate force{duration:tap.pressed ? 75ms : 235ms;easing:cubic-bezier(0.18,1.46,0.35,1);}
+    animate force{duration:tap.pressed ? Skin.fast*0.5 : Skin.flow*0.78;easing:cubic-bezier(0.2,1.26,0.32,1);}
+    transform-origin:{x:self.width/2 + bias*self.width*0.32,y:self.height/2};
+    private property <float> bias:tap.has-hover ? clamp(tap.mouse-x/max(1px,self.width) - 0.5,-0.5,0.5) : 0;
+    animate bias{duration:Skin.fast;}
     transform-scale-x:1 + force*(self.width>80px ? 0.024 : 0.057);
     transform-scale-y:1 + force*0.065;
     private property <float> gleam:over && !disabled ? 1 : 0;
@@ -392,8 +409,10 @@ component Track inherits Rectangle {
     callback pick();callback op(string);
     private property <bool> bright:!queue && item.chosen;
     private property <float> push:Skin.motion && clicker.pressed ? 1 : 0;
-    animate push{duration:clicker.pressed ? 80ms : 300ms;easing:cubic-bezier(0.2,1.15,0.28,1);}
+    animate push{duration:clicker.pressed ? Skin.fast*0.54 : Skin.flow*0.8;easing:cubic-bezier(0.2,1.15,0.28,1);}
 
+    transform-scale-x:1 - push*0.013;
+    transform-scale-y:1 - push*0.042 + heat*0.013;
     private property <float> heat:clicker.has-hover ? 1 : 0;
     animate heat{duration:Skin.fast;easing:ease-out;}
     if Skin.glass && heat>0:Glint{light:clamp(clicker.mouse-x/max(1px,parent.width),0,1);opacity:0.68*root.heat;}
@@ -452,6 +471,7 @@ component Option inherits Rectangle {
         opacity:reveal;
         if Skin.glass:Glint{radius:24px;light:1 - root.reveal*0.5;opacity:0.55;}
         background:t.has-hover ? Skin.over : Skin.film;
+        animate background{duration:Skin.fast;}
         Label {x:20px;width:parent.width - 100px;text:root.label;y:root.note=="" ? 0px : 7px;height:root.note=="" ? parent.height : 25px;}
         if note!="":Hint{x:20px;width:parent.width - 100px;y:32px;height:23px;font-size:13px;text:root.note;}
         if action:Image {width:18px;height:18px;x:parent.width - 43px;y:22px;source:@image-url("../assets/right.svg");colorize:Skin.ink;}
@@ -461,8 +481,8 @@ component Option inherits Rectangle {
             background:root.checked ? (Skin.colored ? Skin.chosen : #9273ed) : #89849280;
             animate background{duration:Skin.fast;}
             Rectangle{
-                private property <float> slide:root.checked ? 1 : 0;
-                animate slide{duration:Skin.flow*0.81;easing:cubic-bezier(0.28,1.24,0.34,1);}
+                switch-slide:=Glide{goal:root.checked ? 1 : 0;forward:Skin.flow*0.78;}
+                private property <float> slide:clamp(switch-slide.value,0,1);
                 private property <float> stretch:sin(clamp(slide,0,1)*180deg);
                 height:21px - stretch*2px;width:21px + stretch*8px;border-radius:11px;
                 background:Skin.glass ? @linear-gradient(145deg,#fff,#fff8f1 45%,#ebe4ff) : #fff;
@@ -904,7 +924,7 @@ export component App inherits Window {
     split-clock:=MotionPhase{opened:root.verse-open && root.page==0;enter:365ms;exit-time:275ms;}
     private property <float> split:split-clock.phase;
     private property <float> columns:queue-visible && span>=1050px ? 1 : 0;
-    animate columns{duration:Skin.motion ? 295ms : 0ms;easing:cubic-bezier(0.21,0.78,0.23,1);}
+    animate columns{duration:Skin.flow*0.84;easing:cubic-bezier(0.21,0.78,0.23,1);}
     private property <float> stacked:Skin.ease(clamp((535px - qw)/84px,0,1));
     private property <float> art-share:wide ? 0.35 : 0.418;
     animate art-share{duration:Skin.flow;easing:ease-in-out;}
@@ -947,11 +967,11 @@ export component App inherits Window {
     private property <float> sprout-direction:1 - 2*root.player-side;
     bubble-clock:=MotionPhase{opened:details && !mini;enter:Skin.flow*1.0125;exit-time:Skin.flow*0.7375;}
     private property <float> bubble:bubble-clock.phase;
-    private property <float> folded:collapsed ? 1 : 0;
-    animate folded {duration:Skin.motion ? 385ms : 0ms;easing:cubic-bezier(0.23,0.9,0.25,1);}
-    private property <float> tab-y:tab==0 ? 3 : clamp(tab - 1,0,2);
-    animate tab-y{duration:Skin.motion ? 440ms : 0ms;easing:cubic-bezier(0.23,1.08,0.24,1);}
-    private property <float> spread:abs(tab-y - round(tab-y));
+    sidebar-slide:=Glide{goal:root.collapsed ? 1 : 0;forward:Skin.flow*1.08;}
+    private property <float> folded:clamp(sidebar-slide.value,0,1);
+    nav-slide:=Glide{goal:root.tab==0 ? 3 : clamp(root.tab - 1,0,2);forward:Skin.flow*1.04;}
+    private property <float> tab-y:clamp(nav-slide.value,0,3);
+    private property <float> spread:abs(nav-slide.strain)*0.52;
     private property <Launch> filter-source;
     private property <Launch> tuner-source;
     private property <Launch> account-source;
@@ -966,7 +986,7 @@ export component App inherits Window {
     private property <float> account-open:account-open-clock.phase;
     tour-open-clock:=MotionPhase{opened:welcome>=0;enter:Skin.flow*1.025;exit-time:Skin.flow*0.725;}
     private property <float> tour-open:tour-open-clock.phase;
-    animate tuner {duration:Skin.motion ? 425ms : 0ms;easing:cubic-bezier(0.38,0.02,0.22,1);}
+    animate tuner {duration:Skin.flow*1.12;easing:cubic-bezier(0.38,0.02,0.22,1);}
     action-open-clock:=MotionPhase{opened:picking>=0;enter:Skin.flow*1.025;exit-time:Skin.flow*0.725;}
     private property <float> action-open:action-open-clock.phase;
     title-open-clock:=MotionPhase{opened:making;enter:Skin.flow*1.025;exit-time:Skin.flow*0.725;}
@@ -1030,13 +1050,13 @@ export component App inherits Window {
             border-color:Skin.light ? #ffffffed : #e5dcff40;
             in-out property <int> hover-slot:-1;
             private property <float> selected-slot:root.hub && root.provider<2 ? root.provider : max(0,hover-slot);
-            private property <float> trail:selected-slot;
-            animate trail{duration:Skin.flow*0.78;easing:cubic-bezier(0.21,1.12,0.29,1);}
+            service-slide:=Glide{goal:services-bubble.selected-slot;forward:Skin.flow*0.91;}
+            private property <float> trail:clamp(service-slide.value,0,1);
             private property <float> glow:hover-slot>=0 || (root.hub && root.provider<2) ? 1 : 0;
             animate glow{duration:Skin.fast;}
             Rectangle{x:14px;y:46.5px;width:parent.width - 28px;height:1px;background:Skin.line;opacity:1 - services-bubble.glow;}
             if services-bubble.glow>0:Rectangle{
-                private property <float> stretch:Skin.motion ? min(1,abs(services-bubble.selected-slot - services-bubble.trail)*1.4) : 0;
+                private property <float> stretch:Skin.motion ? abs(service-slide.strain) : 0;
                 private property <float> tension:Skin.motion ? max(sin(clamp(services-bubble.trail,0,1)*180deg),self.stretch*0.65) : 0;
                 private property <color> active-tint:services-bubble.trail<0.5 ? #20dc75 : #ff4771;
                 animate active-tint{duration:Skin.fast;}
@@ -1088,8 +1108,8 @@ export component App inherits Window {
                 private property <int> last-pin:0;
                 private property <float> top-pin:last-pin;
                 private property <float> bottom-pin:last-pin;
-                animate top-pin{duration:Skin.motion ? 190ms : 0ms;easing:ease-out;}
-                animate bottom-pin{duration:Skin.motion ? 262ms : 0ms;easing:ease-out;}
+                animate top-pin{duration:Skin.flow*0.52;easing:ease-out;}
+                animate bottom-pin{duration:Skin.flow*0.72;easing:ease-out;}
                 Rectangle{
                     x:0;y:(pins-list.top-pin + pins-list.bottom-pin)*29px + 1px;
                     width:pins-list.width;height:54px;border-radius:22px;
@@ -1167,7 +1187,7 @@ export component App inherits Window {
             changed pulse=>{field.focus();field.select-all();}
             x:root.browse ? root.left : 250px;width:min(480px,parent.width - self.x - (root.width>=1120px ? 584px : 467px));height:46px;border-radius:25px;border-color:root.light ? #c9c5d6 : #ffffff38;
             private property <float> focus-phase:field.has-focus ? 1 : 0;
-            animate focus-phase{duration:Skin.motion ? 220ms : 0ms;easing:ease-out;}
+            animate focus-phase{duration:Skin.flow*0.6;easing:ease-out;}
             if Skin.glass:Rectangle{border-width:1px;border-radius:parent.border-radius;opacity:search.focus-phase;
                 border-color:@linear-gradient(112deg,Skin.accent,#ffffff54,#b4c3ff);}
             background:field.has-focus ? Skin.over : root.light ? #ffffffaa : #ffffff22;
@@ -1188,11 +1208,11 @@ export component App inherits Window {
             width:spread ? 173px : 46px;height:46px;border-radius:24px;
             x:search.x + search.width + 138px - (compact && spread ? 127px : 0px);
             background:compact && spread ? (Skin.light ? #fffaff : #2e2843) : Skin.film;
-            animate width,x{duration:Skin.motion ? 265ms : 0ms;easing:cubic-bezier(0.21,0.87,0.23,1);}
-            private property <float> lane:spread ? root.catalog : 0;
-            animate lane{duration:Skin.motion ? 450ms : 0ms;easing:cubic-bezier(0.19,1.14,0.26,1);}
+            animate width,x{duration:Skin.flow*0.74;easing:cubic-bezier(0.21,0.87,0.23,1);}
+            catalog-slide:=Glide{goal:sources.spread ? root.catalog : 0;forward:Skin.flow*1;}
+            private property <float> lane:clamp(catalog-slide.value,0,3);
             Rectangle{
-                private property <float> swell:min(1,abs(sources.lane - (sources.spread ? root.catalog : 0)));
+                private property <float> swell:abs(catalog-slide.strain);
                 x:5px + sources.lane*42px - 4px*swell;width:36px + 8px*swell;height:36px - 4px*swell;
                 background:@linear-gradient(145deg,#fff4de54,#d9c2ff27 52%,#8dd5ff46);
                 border-color:@linear-gradient(140deg,#ffdfaeef,#f5e6ff6d 52%,#b5dfffcc);border-width:1.4px;border-radius:19px;
@@ -1259,7 +1279,7 @@ export component App inherits Window {
     in-out property <int> track-id;
     private property <duration> track-at:-2s;
     changed track-id=>{track-at=animation-tick();}
-    private property <float> track-phase:Skin.motion && root.morph<1 && track-id!=0 ? clamp((animation-tick() - track-at)/390ms,0,1) : 1;
+    private property <float> track-phase:Skin.motion && root.morph<1 && track-id!=0 ? clamp((animation-tick() - track-at)/max(1ms,Skin.flow*1),0,1) : 1;
     private property <float> exchange:Skin.motion ? min(transfer,track-phase) : 1;
     private property <float> caption-in:Skin.ease(Skin.part(exchange,0.32,0.36));
     private property <float> caption-out:1 - Skin.ease(Skin.part(exchange,0,0.32));
@@ -1273,7 +1293,7 @@ export component App inherits Window {
     }
     private property <length> rail-offset;
     private property <length> source-row;
-    out property <float> transfer:shift>0 && Skin.motion ? clamp((animation-tick() - shifted)/548ms,0,1) : 1;
+    out property <float> transfer:shift>0 && Skin.motion ? clamp((animation-tick() - shifted)/max(1ms,Skin.flow*1.32),0,1) : 1;
     private property <float> glide-track:Skin.settle(transfer);
     // The flying image docks before the high-resolution surface fades in.
     private property <float> transit:rewinding ? 1 - Skin.part(transfer,0,0.75) : transfer;
@@ -1290,20 +1310,18 @@ export component App inherits Window {
     in-out property <int> cover-id;
     private property <duration> cover-tick;
     changed cover-id=>{cover-tick=animation-tick();}
-    private property <float> cover-left:morph<1 && Skin.motion && carved.width>0 ? clamp(1 - (animation-tick() - cover-tick)/440ms,0,1) : 0;
+    private property <float> cover-left:morph<1 && Skin.motion && carved.width>0 ? clamp(1 - (animation-tick() - cover-tick)/max(1ms,Skin.flow*1.08),0,1) : 0;
     in-out property <int> shift-row;
     private property <int> focus-queue:-1;
     in-out property <image> old-bg;
     in-out property <image> history-art;
     private property <float> artwork-ready:carved.width==0 ? root.morph : 1 - cover-left*cover-left*cover-left;
     private property <float> fly: !Skin.motion ? 1 : min(artwork-ready,rewinding ? Skin.ease(Skin.part(transfer,0,0.32)) : Skin.ease(Skin.part(transfer,0.56,0.105)));
-    in-out property <bool> late-list;
     private property <int> interrupted-list:-1;
     private property <float> finish-list:interrupted-list==scroll-id ? 1 : 0;
     animate finish-list{duration:Skin.motion && interrupted-list==scroll-id ? 95ms : 0ms;easing:ease-out;}
     pure function launch(i:int)->float{
         if root.arrival>=1 {return 1;}
-        if root.late-list {return Skin.part(root.arrival,0.86,0.14);}
         let phase=clamp((root.arrival - 0.318 - min(i,3)*0.02222)/0.31,0,1);
         return phase + (1 - phase)*root.finish-list;
     }
@@ -1643,7 +1661,7 @@ export component App inherits Window {
             }
         if moods.content-width>moods.width:Btn{x:feed.width - 37px;y:feed.band + 16px;width:36px;height:36px;plain:true;glyph:moods.content-x < -1px ? @image-url("../assets/left.svg") : @image-url("../assets/right.svg");hit=>{moods.content-x=moods.content-x < -1px ? 0px : min(0px,moods.width - moods.content-width);}}
         moods:=Flickable{
-            animate content-x{duration:Skin.motion ? 240ms : 0ms;easing:ease-out;}
+            animate content-x{duration:Skin.flow*0.68;easing:ease-out;}
             x:0;y:feed.band + 12px;height:48px;width:feed.width - 45px;content-width:max(self.width,1140px);content-height:self.height;
             LiquidChoice{x:0;y:1px;width:max(feed.width - 45px,1140px);height:41px;index:-1;
                 names:[Words.t("Energy"),Words.t("Commute"),Words.t("Relax"),Words.t("Good mood"),Words.t("Workout"),Words.t("Sad"),Words.t("Party"),Words.t("Romance"),Words.t("Focus"),Words.t("Sleep")];
@@ -1665,7 +1683,7 @@ export component App inherits Window {
                     x:0px;y:63px;width:parent.width;height:feed.tile + 81px;
                     content-height:self.height;content-width:max(self.width,shelf.count*(feed.tile + 24px) - 24px);
                     content-x:j==root.shelf-index ? -min(root.shelf-offset*1px,self.content-width - self.width) : 0px;
-                    animate content-x {duration:Skin.motion ? 290ms : 0ms;easing:cubic-bezier(0.22,0.75,0.2,1);}
+                    animate content-x {duration:Skin.flow*0.85;easing:cubic-bezier(0.22,0.75,0.2,1);}
                     for idx[i] in shelf.count:tile-card:=Rectangle{
                         private property <Row> r:root.songs[shelf.first + i];
                         private property <float> phase:clamp(root.arrival*1.75 - min(i,7)*0.073 - min(j,3)*0.068,0,1);
@@ -1673,7 +1691,7 @@ export component App inherits Window {
                         transform-origin:{x:self.width/2,y:feed.tile*0.8};
                         transform-scale:1 - roll*0.19 + sin(phase*180deg)*0.028;
                         private property <float> tilt:!Skin.motion ? 0 : tap.pressed ? -1 : tap.has-hover ? 1 : 0;
-                        animate tilt{duration:tap.pressed ? 80ms : 320ms;easing:cubic-bezier(0.22,1.21,0.38,1);}
+                        animate tilt{duration:tap.pressed ? Skin.fast*0.54 : Skin.flow*0.9;easing:cubic-bezier(0.22,1.21,0.38,1);}
                         x:i*(feed.tile + 24px) - roll*min(i,4)*21px;y:roll*49px;width:feed.tile;height:feed.tile + 76px;opacity:phase;
                         visible:self.x + strip.content-x > -self.width && self.x + strip.content-x < strip.width;
                         Picture{visible:!root.returning(shelf.first + i);x:0;y:0;width:parent.width;height:self.width;item:parent.r;zoom:1 + max(0,parent.tilt)*0.055;border-radius:root.square ? 6px : min(self.width*0.25,root.rounding*1px);
@@ -1700,7 +1718,7 @@ export component App inherits Window {
         animate photo {duration:Skin.flow;easing:ease-out;}
         private property <bool> expanded;
         private property <float> reveal:expanded ? 1 : 0;
-        animate reveal {duration:Skin.motion ? 330ms : 0ms;easing:cubic-bezier(0.23,0.9,0.25,1);}
+        animate reveal {duration:Skin.flow*0.94;easing:cubic-bezier(0.23,0.9,0.25,1);}
         private property <length> step:root.dense ? 62px : 74px;
         private property <length> tracks-y:bio-box.y + bio-box.height + 72px;
         private property <length> records-y:tracks-y + (info.hits>0 ? 59px + step*info.hits + 16px : 0px);
@@ -1782,7 +1800,7 @@ export component App inherits Window {
             albums:=Flickable{
                 x:0;y:65px;width:parent.width;height:artist-scroll.edge + 64px;
                 content-width:max(self.width,(artist-scroll.edge + 18px)*shelf.count - 18px);content-height:self.height;
-                animate content-x{duration:Skin.motion ? 335ms : 0ms;easing:ease-out;}
+                animate content-x{duration:Skin.flow*0.94;easing:ease-out;}
                 for card[n] in shelf.count:Rectangle{
                     private property <int> idx:shelf.first + n;
                     private property <Row> entry:root.songs[idx];
@@ -1955,7 +1973,7 @@ export component App inherits Window {
                 border-radius:grid.cards ? 0px : self.height/2;
                 private property <int> row-index:floor(gslot.idx / grid.columns);
                 private property <length> rel:row-index*grid.stride + grid.content-y;
-                private property <bool> flying-row:root.page==5 && !root.late-list && gslot.idx<grid.launches;
+                private property <bool> flying-row:root.page==5 && gslot.idx<grid.launches;
                 private property <float> step:root.arrival>=1 ? 1 : root.page==5 ? root.launch(gslot.idx) : clamp((root.arrival - min(gslot.idx,9)*0.025)*1.32,0,1);
                 private property <float> curve:1 - (1 - step)*(1 - step)*(1 - step);
                 // Only the leading edge peels away. The middle of the viewport
@@ -2005,7 +2023,7 @@ export component App inherits Window {
                 if !grid.cards && Skin.glass && gslot.fan<1 && gslot.fan>0:Reflection{phase:gslot.fan;radius:gslot.height/2;}
             }
         }
-        if root.page==5 && root.arrival<1 && root.arrival>0.318 && !root.late-list && root.finish-list<1 && root.arrival<0.92 && grid.launches>0:Rectangle{
+        if root.page==5 && root.arrival<1 && root.arrival>0.318 && root.finish-list<1 && root.arrival<0.92 && grid.launches>0:Rectangle{
             x:0;y:0;
             if Skin.glass:Rectangle{
                 private property <float> release:clamp((root.arrival - 0.318)*1.68,0,1);
@@ -2090,7 +2108,7 @@ export component App inherits Window {
             TouchArea{scroll-event(e)=>{verses.browse(e.delta-y);return accept;}}
             Rectangle{
                 y:parent.height/2 - (verses.focus-row + 0.5)*verses.step;
-                animate y{duration:Skin.motion ? (verses.manual<0 ? 360ms : 190ms) : 0ms;easing:cubic-bezier(0.18,0.89,0.21,1);}
+                animate y{duration:verses.manual<0 ? Skin.flow*1.08 : Skin.fast*1.24;easing:cubic-bezier(0.18,0.89,0.21,1);}
                 height:verses.step*root.timed-lines.length;
                 for line[i] in root.timed-lines:Rectangle{
                     private property <float> distance:clamp(abs(i - verses.focus-row)/4,0,1);
@@ -2099,7 +2117,7 @@ export component App inherits Window {
                     x:(1 - settle)*parent.width*(root.side ? 0.12 : -0.12);
                     height:verses.step - 2px;clip:true;
                     private property <float> active:i==root.active-line ? 1 : 0;
-                    animate active{duration:Skin.motion ? 235ms : 0ms;easing:cubic-bezier(0.19,1,0.25,1);}
+                    animate active{duration:Skin.flow*0.69;easing:cubic-bezier(0.19,1,0.25,1);}
                     private property <length> mid:self.y + parent.y + self.height/2;
                     private property <bool> timed-word:root.karaoke && root.active-line==i;
                     private property <length> point:root.large-type ? 23px : clamp((self.width - 45px)*0.059,17px,25px);
@@ -2186,7 +2204,7 @@ export component App inherits Window {
         for name[j] in ["AI DJ",Words.t("Audio effects"),Words.t("LRC editor"),Words.t("My stats")]:Rectangle{
             visible:j==root.desk || reveal>0.001;
             private property <float> reveal:j==root.desk ? 1 : 0;
-            animate reveal{duration:Skin.motion ? 385ms : 0ms;easing:cubic-bezier(0.16,0.87,0.29,1);}
+            animate reveal{duration:Skin.flow*1.04;easing:cubic-bezier(0.16,0.87,0.29,1);}
             x:desk-panel.aside + 22px + (1 - reveal)*(j<root.desk ? -34px : 34px);y:73px + (1 - reveal)*12px;
             transform-scale:0.97 + 0.03*reveal;opacity:reveal*reveal;width:desk-panel.width - desk-panel.aside - 22px;height:desk-panel.height - 77px;
             background:Skin.film;border-color:Skin.line;border-width:1px;border-radius:32px;
@@ -2298,7 +2316,7 @@ export component App inherits Window {
         animate x,bottom-gap,border-radius{duration:Skin.flow;easing:cubic-bezier(0.19,0.95,0.22,1);}
         private property <color> left-tone:root.song.color-a;
         private property <color> right-tone:root.song.color-b;
-        animate left-tone,right-tone{duration:Skin.motion ? 380ms : 0ms;easing:ease-out;}
+        animate left-tone,right-tone{duration:Skin.flow*1.02;easing:ease-out;}
         if Skin.glass:Rectangle{
             border-radius:parent.border-radius;clip:true;
             background:@linear-gradient(106deg,dock.left-tone.with-alpha(0.23),transparent 49%,dock.right-tone.with-alpha(0.17));
@@ -2572,7 +2590,7 @@ export component App inherits Window {
     private property <string> last-notice;
     changed message=>{if message!="" {last-notice=message;}}
     private property <float> notice-open:root.message=="" ? 0 : 1;
-    animate notice-open{duration:Skin.motion ? 280ms : 0ms;easing:ease-out;}
+    animate notice-open{duration:Skin.flow*0.8;easing:ease-out;}
     if (root.message!="" || root.notice-open>0) && !root.login-pane && !(root.browse && root.songs.length==0):Rectangle{
         opacity:root.notice-open;transform-scale:0.76 + 0.24*Skin.settle(root.notice-open);width:root.page==8 && !root.mini ? min(480px,root.width - 478px) : min(root.width - 28px,620px);x:root.page==8 && !root.mini ? 250px : (root.width - self.width)/2;y:root.page==8 && !root.mini ? 8px : dock.y - 59px;height:49px;background:#fffdfb;border-radius:28px;
         Text{x:19px;width:parent.width - 58px;text:Words.t(root.message!="" ? root.message : root.last-notice);overflow:elide;vertical-alignment:center;color:#221d29;font-size:15px;font-weight:600;}
@@ -2631,7 +2649,7 @@ export component App inherits Window {
     changed bilingual=>{root.show-both=true;}
     changed immersive=>{root.full-lyrics(root.immersive);}
     callback full-lyrics(bool);
-    lens-phase-clock:=MotionPhase{opened:root.lens;enter:340ms;exit-time:230ms;}
+    lens-phase-clock:=MotionPhase{opened:root.lens;enter:Skin.flow;exit-time:Skin.flow*0.7;}
     private property <float> lens-phase:lens-phase-clock.phase;
     private property <length> lens-x;
     private property <length> lens-y;
@@ -2670,7 +2688,7 @@ export component App inherits Window {
             private property <float> unfold:root.lens-x>0px ? 1 - root.lens-phase : 0;
             private property <float> bend:sin(unfold*180deg);
             private property <float> follow:root.section;
-            animate follow{duration:Skin.motion ? 290ms : 0ms;easing:cubic-bezier(0.2,0.86,0.22,1);}
+            animate follow{duration:Skin.flow*0.85;easing:cubic-bezier(0.2,0.86,0.22,1);}
             private property <float> shift:clamp(root.section - follow,-1,1);
             x:(parent.width - self.width - 20px)*(1 - unfold) + (root.lens-x - self.width/2)*unfold + bend*min(28px, (parent.width - root.lens-x)*0.04);
             y:(parent.height - self.height)/2 + (root.lens-y - parent.height/2)*unfold - bend*18px;

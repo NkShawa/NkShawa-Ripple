@@ -29,10 +29,14 @@ impl Spring {
         }
         let h = (dt - self.delay).max(0.) / 4.;
         self.delay = (self.delay - dt).max(0.);
-        let (w, z) = if panel { (11., 0.62) } else { (12., 0.62) };
+        let (w, z) = if panel { (13., 0.73) } else { (14.5, 0.72) };
         for _ in 0..4 {
             self.v += h * (w * w * (self.goal - self.p) - 2. * z * w * self.v);
             self.p += h * self.v;
+            if self.p < 0. || self.p > 1. {
+                self.p = self.p.clamp(0., 1.);
+                self.v = 0.;
+            }
             // Slint clips the phase to [0,1]. A hidden overshoot would otherwise
             // revive a dismissed overlay when the spring crosses back into view.
             if (self.goal == 1. && self.p >= 1.) || (self.goal == 0. && self.p <= 0.) {
@@ -122,6 +126,24 @@ mod tests {
                     assert!(!s.moving());
                 }
             }
+        }
+    }
+    #[test]
+    fn rapid_reversal_stays_inside_and_settles() {
+        for fps in [30., 60., 90., 144.] {
+            let mut s = Spring::default();
+            for frame in 0..120 {
+                if frame % 7 == 0 {
+                    let before = (s.p, s.v);
+                    s.target(frame % 14 == 0, 0., false);
+                    assert_eq!(before, (s.p, s.v));
+                }
+                s.step(1. / fps, true);
+                assert!((0.0..=1.0).contains(&s.p));
+            }
+            s.target(false, 0., false);
+            for _ in 0..fps as usize { s.step(1. / fps, true); }
+            assert!(!s.moving());
         }
     }
     #[test]
