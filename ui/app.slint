@@ -383,12 +383,11 @@ component Track inherits Rectangle {
     in property <bool> editing;in property <float> tools:editing ? 1 : 0;
     private property <float> rest:1 - Skin.part(tools,0,0.43);
     in property <bool> queue;
-    in property <bool> front;
     in property <bool> hide-art;
     in property <string> day;
     in property <bool> dense;
     callback pick();callback op(string);
-    private property <bool> bright:front || item.chosen;
+    private property <bool> bright:!queue && item.chosen;
     private property <float> push:Skin.motion && clicker.pressed ? 1 : 0;
     animate push{duration:clicker.pressed ? 80ms : 300ms;easing:cubic-bezier(0.2,1.15,0.28,1);}
 
@@ -767,10 +766,10 @@ export component App inherits Window {
         fold-album=album;fold-dock=!album && root.landing-in-dock;
         fold-x=root.target-x*1px;fold-y=root.target-y*1px;fold-side=root.start-size;
         origin-x=album ? root.left + 58px : root.ax;
-        origin-y=album ? root.top + 2px : root.top + (root.room - root.art-size)/2;
+        origin-y=album ? root.top + 2px : root.player-y;
         origin-side=album ? 66px : root.art-size;
         fold-start=clamp(phase/(album ? 0.318 : 0.43662),0,1);
-        fold-span=max(1ms,fold-start*(album ? 305ms : 342ms));
+        fold-span=max(1ms,fold-start*(album ? 305ms : 284ms));
         fold-at=animation-tick();folding=Skin.motion && fold-start>0;
     }
     private property <float> restore-amount:folding ? Skin.ease(min(1,fold*1.36)) : 1;
@@ -1128,7 +1127,7 @@ export component App inherits Window {
         x:0;y:root.browse ? 11px : 0px;width:root.width;height:66px;
 
 
-        Btn{x:root.browse ? 26px : 15px;width:42px;height:42px;plain:true;glyph:root.browse ? @image-url("../assets/menu.svg") : @image-url("../assets/left.svg");hint:Words.t("Menu");hit=>{if(root.browse){root.collapsed=!root.collapsed;}else{if(root.page==0 && !root.can-return){root.go(1);}else{root.act("back",0);}}}}
+        Btn{x:root.browse ? 26px : 15px;width:42px;height:42px;plain:true;glyph:root.browse ? @image-url("../assets/menu.svg") : @image-url("../assets/left.svg");hint:Words.t(root.browse ? "Menu" : "Back");hit=>{if(root.browse){root.collapsed=!root.collapsed;}else{if(root.page==0 && !root.can-return){root.go(1);}else{root.act("back",0);}}}}
         if !root.browse || !root.collapsed:Rectangle{
             x:72px;width:155px;height:44px;
             Image{x:0;width:36px;height:36px;source:@image-url("../assets/icon.png");}
@@ -1222,7 +1221,8 @@ export component App inherits Window {
     private property <length> dock-art:60px;
     private property <float> travel:root.flying.width>0 ? min(1,root.arrival*1.42) : 1;
     private property <float> dist:1 - Skin.ease(min(1,travel/0.62));
-    private property <float> landed:Skin.ease(Skin.part(travel,0.41,0.21));
+    // Hand off the cover only at identical coordinates and scale.
+    private property <float> landed:Skin.ease(Skin.part(travel,0.62,0.12));
     in-out property <image> carved;
 
     in-out property <float> shift;
@@ -1319,7 +1319,7 @@ export component App inherits Window {
             height:self.width;
             x:0;
             opacity:root.landed;
-            transform-scale-x:1 - (root.transfer<1 ? root.dock-arc : 0)*0.026 + sin(root.travel*360deg)*0.016 + root.rebound*0.49;
+            transform-scale-x:1 - (root.transfer<1 ? root.dock-arc : 0)*0.026 + root.rebound*0.49;
             transform-scale-y:1 + root.dock-arc*0.012 - root.rebound*0.29;
             if root.history-art.width>0 && root.fly<1:Image{source:root.history-art;width:parent.width;height:parent.height;image-fit:fill;}
             if root.carved.width==0 && (root.history-art.width==0 || root.fly>=1):Rectangle {
@@ -1447,7 +1447,7 @@ export component App inherits Window {
                 y:(qslot.idx + follow)*root.row-height;width:rail.width;height:root.row-height;
                 private property <length> rel:self.y + rail.content-y;
                 private property <float> entry:root.rewinding && qslot.idx==0 ? Skin.ease(Skin.part(root.transfer,0.34,0.4)) : 1;
-                private property <float> stage:clamp((root.arrival - (root.flying.width>0 ? 0.22 : 0))*2.25 - min(7,qslot.idx)*0.083,0,1);
+                private property <float> stage:Skin.ease(clamp((root.arrival - (root.flying.width>0 ? 0.065 : 0))*1.95 - min(7,max(0,qslot.idx - rail.first))*0.073,0,1));
                 visible:stage>0 && rel>=-root.row-height && rel<rail.height + 1px;
                 Track {
                     x:(root.side ? 1 : -1)*((1 - parent.stage)*(1 - parent.stage)*106px + (qslot.idx>=root.shift-row ? sin(parent.follow*180deg)*6px : 0px));
@@ -1456,7 +1456,7 @@ export component App inherits Window {
                     y:0px - (1 - parent.stage)*15px;
                     height:root.row-height - 10px;
                     width:parent.width;
-                    opacity:parent.entry*parent.stage;item:root.queue[qslot.idx];editing:root.editing;tools:Skin.part(root.edit-flow,clamp(parent.rel/max(rail.height,1px),0,1)*0.17,0.83);queue:true;front:qslot.idx==0;dense:root.dense;
+                    opacity:parent.entry*parent.stage;item:root.queue[qslot.idx];editing:root.editing;tools:Skin.part(root.edit-flow,clamp(parent.rel/max(rail.height,1px),0,1)*0.17,0.83);queue:true;dense:root.dense;
                     pick=>{root.act("pick",qslot.idx);}op(s)=>{root.act(s,qslot.idx);}
                 }
             }
@@ -1485,7 +1485,7 @@ export component App inherits Window {
         private property <length> landing-y:root.landing-in-dock ? dock.y + (dock.height - root.dock-art)/2 : root.target-y*1px;
         x:root.ax*(1 - root.dist) + landing-x*root.dist;
         y:root.player-y*(1 - root.dist) + landing-y*root.dist - sin(root.dist*180deg)*38px;
-        opacity:1 - Skin.ease(Skin.part(root.travel,0.47,0.20));
+        opacity:1 - Skin.ease(Skin.part(root.travel,0.73,0.04));
         transform-scale-x:1 + 0.044*sin(root.dist*180deg);
         transform-scale-y:1 - 0.036*sin(root.dist*180deg);
         Image{width:parent.width;height:parent.height;source:root.flying;image-fit:cover;}
@@ -1527,7 +1527,7 @@ export component App inherits Window {
                         }
                         Picture{item:root.song;border-radius:root.square ? 6px : parent.width*0.15;
                             x:(1 - root.text-slide)*self.width*0.22;y:0px;width:parent.width;height:self.width;
-                            opacity:Skin.ease(min(1,root.exchange*1.8));transform-scale:0.85 + 0.15*root.text-slide;
+                            opacity:root.folding && !root.fold-album && !root.fold-dock && root.fold-image.width>0 ? Skin.ease(Skin.part(root.fold,0.94,0.06)) : Skin.ease(min(1,root.exchange*1.8));transform-scale:0.85 + 0.15*root.text-slide;
                         }
 
                         Click{clicked=>{root.expand-player(self.absolute-position.x,self.absolute-position.y,self.width);}}

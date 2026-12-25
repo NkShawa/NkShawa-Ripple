@@ -1513,12 +1513,21 @@ impl Player {
             "pin" => if let Some(t)=self.pins.get(i).cloned(){
                 let seed=self.cache.get(&t.key()).cloned().unwrap_or_default();self.change(w,View{page:5,seed,tab:3,name:t.title,id:t.id,kind:"playlist".into(),..Default::default()},true,false);
             },
+            // Clicking the dock twice restores the view the listener came from.
+            "expand" if w.get_page()==0 && i==1=>{
+                if !self.stack.is_empty(){self.act(w,"back",0)}else{self.nav(w,1)}
+            }
             "expand"=>{
                 if w.get_page()!=0{
                     let art=w.get_song().art;
                     let anchor=(w.get_target_x(),w.get_target_y(),w.get_start_size(),self.hero.clone());
                     self.nav(w,0);if i==1 {w.set_landing_in_dock(true);}else{self.page.origin=Some(anchor);}w.set_flying(art);
                 }
+            }
+            // The logo and Back share a return flight when Home is underneath.
+            // Do not push a second player onto history or fetch Home again.
+            "nav" if i==1 && self.page.page==0 && self.stack.last().is_some_and(|v|v.page==1 && v.kind=="home")=>{
+                self.act(w,"back",0);
             }
             "nav" => {
                 if self.page.page==0 && i>0{
