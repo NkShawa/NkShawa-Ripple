@@ -23,31 +23,56 @@ fn raster(l: Lens, ambient: Image, neck: &mut Neck, dt: f32) -> Image {
     let (w, h) = (l.w / 2., l.h / 2.);
     let ring = l.slot == 0;
     let sdf = |x, y| rounded(x, y, w, h, l.radius);
+    let phase = l.phase.clamp(0., 1.);
+    let give = (std::f32::consts::PI * (phase / if ring { 0.38 } else { 0.55 }).min(1.))
+        .sin()
+        .max(0.);
     let gap = if ring {
-        sdf(l.dx, l.dy) - 16.
+        sdf(l.dx, l.dy) - l.anchor
     } else {
         -l.dx * l.side - w
     };
-    let k = neck.width(gap, dt);
+    if phase < 0.02 || dt > 0.25 {
+        *neck = Neck::default();
+    }
+    let k = neck.width(gap, dt.min(0.033));
+    let ripple = neck.tip.p * (1. - phase).min(0.25) * 4. * (h / w.max(1.)).sqrt().min(1.);
+    let pull = (if ring { 12. } else { 24. }) * give + neck.source.p;
+    let len = (l.dx * l.dx + l.dy * l.dy).sqrt().max(1.);
+    let (ux, uy) = if ring {
+        (-l.dx / len, -l.dy / len)
+    } else {
+        (l.side, 0.)
+    };
     let field = |x: f32, y: f32| {
-        let box_d = sdf(x, y);
-        if gap >= 26. || k < 0.01 {
-            return box_d;
+        let dot = x * ux + y * uy;
+        let child = sdf(x, y) - ripple * (2. * dot * dot / (x * x + y * y).max(1.) - 1.);
+        if gap > 58. {
+            return child;
         }
+        let (sx, sy) = (x - l.dx, y - l.dy);
         let src = if ring {
-            ((x - l.dx).powi(2) + (y - l.dy).powi(2)).sqrt() - 16.
+            let dist = (sx * sx + sy * sy).sqrt();
+            let facing = ((sx * ux + sy * uy) / dist.max(1.)).max(0.);
+            dist - l.anchor - pull * facing.powi(6)
         } else {
-            (x - l.dx) * l.side
+            let a = (1. - (sy / 49.).powi(2)).max(0.);
+            sx * l.side - pull * a.powi(3)
         };
-        if box_d > k && src >= 0. {
-            return box_d;
+        // Fade the source contribution at the edge of the small moving buffer.
+        let falloff = ((gap - 25.) / 33.).clamp(0., 1.);
+        let src = src + falloff * 42.;
+        if child > 40. {
+            return child;
         }
-        let joined = union(box_d, src, k);
-        if ring {
-            joined.max(-src - 1.)
-        } else {
-            joined.max(-src)
-        }
+        union(child, src, k)
+    };
+    let tint = match l.slot {
+        0 => [70., 130., 255.],
+        1 => [255., 92., 112.],
+        2 => [228., 70., 190.],
+        3 => [126., 92., 255.],
+        _ => [20., 184., 190.],
     };
     let scale = ((l.w + 64.) * (l.h + 64.) / 135000.).sqrt().max(1.);
     let (nx, ny) = (
@@ -63,11 +88,16 @@ fn raster(l: Lens, ambient: Image, neck: &mut Neck, dt: f32) -> Image {
         for (i, px) in row.iter_mut().enumerate() {
             let x = (i as f32 + 0.5) * (l.w + 64.) / nx as f32 - w - 32.;
             let f = field(x, y);
-            if f > scale || (!ring && (x - l.dx) * l.side <= 0.) {
+            let edge = if ring {
+                ((x - l.dx).powi(2) + (y - l.dy).powi(2)).sqrt() - l.anchor
+            } else {
+                (x - l.dx) * l.side
+            };
+            if f > 18. || edge < -6. {
                 continue;
             }
             let e = (1. + f / 16.).clamp(0., 1.).powi(2);
-            let (a, b) = if e > 0. {
+            let (a, b) = if l.optics && e > 0. {
                 let a = field(x + 0.5, y) - field(x - 0.5, y);
                 let b = field(x, y + 0.5) - field(x, y - 0.5);
                 let norm = (a * a + b * b).sqrt().max(0.001);
@@ -76,9 +106,12 @@ fn raster(l: Lens, ambient: Image, neck: &mut Neck, dt: f32) -> Image {
                 (0., 0.)
             };
             let light = -0.6 * a - 0.8 * b;
-            let hi = (1. + f / 2.5).clamp(0., 1.)
-                * (40. + 170. * light.max(0.) + 80. * (-light).max(0.))
-                + 40. * e * light.max(0.);
+            let hi = if l.optics {
+                (1. + f / 3.).clamp(0., 1.) * (40. + 170. * light.max(0.) + 80. * (-light).max(0.))
+                    + 40. * e * light.max(0.)
+            } else {
+                0.
+            };
             let color = bg
                 .as_ref()
                 .map(|im| {
@@ -91,10 +124,24 @@ fn raster(l: Lens, ambient: Image, neck: &mut Neck, dt: f32) -> Image {
                     [c.r, c.g, c.b]
                 })
                 .unwrap_or([75, 65, 118]);
-            px.r = (0.78 * color[0] as f32 + 22. + hi) as u8;
-            px.g = (0.78 * color[1] as f32 + 23. + hi) as u8;
-            px.b = (0.78 * color[2] as f32 + 30. + hi) as u8;
-            px.a = ((0.5 - f / scale).clamp(0., 1.) * (182. + hi).min(255.)) as u8;
+            let power = if l.optics { 0.76 } else { 1. };
+            let dim = 1. - 0.38 * ((-f - 3.) / 18.).clamp(0., 1.);
+            let channel =
+                |n: usize| (dim * (power * tint[n] + (1. - power) * color[n] as f32) + hi) as u8;
+            px.r = channel(0);
+            px.g = channel(1);
+            px.b = channel(2);
+            let glow = 0.18 * (1. - f.max(0.) / 18.).max(0.).powi(2);
+            let alpha = (0.5 - f / scale).clamp(0., 1.).max(glow);
+            // Fade the support plane into the artwork instead of showing the tile boundary.
+            let mask = if ring {
+                1.
+            } else {
+                let extent = ((h + 30. - y.abs()) / 14.).clamp(0., 1.);
+                let plane = ((w + 30. - x.abs()) / 12.).clamp(0., 1.);
+                extent * plane
+            };
+            px.a = (255. * mask * alpha * (1. + edge / 6.).clamp(0., 1.)) as u8;
         }
     }
     Image::from_rgba8(buf)
@@ -134,7 +181,7 @@ pub fn attach(w: &App) -> Rc<Timer> {
         for (i, row) in s[1..].iter_mut().enumerate() {
             row.target(
                 open,
-                0.045 * (if open { i } else { 3 - i }) as f32,
+                0.070 * (if open { i } else { 3 - i }) as f32,
                 snap || w.get_page() != 0,
             );
         }

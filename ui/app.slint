@@ -377,6 +377,7 @@ component Range inherits Rectangle {
     }
 }
 component Track inherits Rectangle {
+    out property <bool> pointed-at:clicker.has-hover;
     in property <bool> locating;
     private property <bool> quick:root.item.badge=="quick" || root.item.badge=="quick-file";
     in property <bool> on-artist;
@@ -396,7 +397,14 @@ component Track inherits Rectangle {
     private property <float> heat:clicker.has-hover ? 1 : 0;
     animate heat{duration:Skin.fast;easing:ease-out;}
     if Skin.glass && heat>0:Glint{light:clamp(clicker.mouse-x/max(1px,parent.width),0,1);opacity:0.68*root.heat;}
+    in property <int> fluid-rank:-1;
+    private property <color> pigment:fluid-rank==0 ? #ff5c70 : fluid-rank==1 ? #e446be : fluid-rank==2 ? #7e5cff : #14b8be;
     background:bright ? #fffdf9 : clicker.has-hover ? Skin.over : Skin.film;
+    if root.queue && root.fluid-rank>=0 && root.fluid-rank<4:Rectangle {
+        border-radius:parent.border-radius;
+        background:@linear-gradient(110deg,root.pigment.with-alpha(Skin.light ? 0.21 : 0.43),root.pigment.with-alpha(0.11));
+        border-width:1px;border-color:root.pigment.with-alpha(0.34);
+    }
     border-radius:self.height/2; border-color:Skin.glass ? @linear-gradient(145deg,#fffbee64,Skin.line 38%,#ffffff1f 72%,#ddcaff65) : Skin.line;border-width:1px;
     if Skin.glass && bright:Rectangle{
         border-radius:parent.border-radius;
@@ -515,7 +523,7 @@ component StationMatch inherits Rectangle {
     tap:=Click{accessible-role:button;accessible-label:root.entry.name;clicked=>{root.open-directory();}}
 }
 
-export struct Lens {slot:int,w:float,h:float,radius:float,dx:float,dy:float,side:float,cx:float,cy:float,screen-w:float,screen-h:float}
+export struct Lens {slot:int,phase:float,anchor:float,optics:bool,w:float,h:float,radius:float,dx:float,dy:float,side:float,cx:float,cy:float,screen-w:float,screen-h:float}
 export struct Buds {a:float,b:float,c:float,d:float}
 export component App inherits Window {
     title:"NkShawa · Ripple";icon:@image-url("../assets/icon.png");
@@ -922,19 +930,23 @@ export component App inherits Window {
         return clamp(rank<=0 ? buds.a : rank==1 ? buds.b : rank==2 ? buds.c : buds.d,0,1);
     }
     // The travelling highlight and the interactive row use identical bounds.
-    pure function bud-width(t:float)->length {return 52px + (qw - 52px)*Skin.ease(Skin.part(t,0.4,0.6));}
-    pure function bud-height(t:float)->length {return 28px + (row-height - 38px)*t;}
+    pure function give(t:float)->float {return sin(180deg*Skin.part(t,0,0.55));}
+    private property <float> squeeze:page==0 && !mini && split<0.5 && queue.length>0 ?
+        max(give(bud(0)),queue.length>1 ? give(bud(1)) : 0,queue.length>2 ? give(bud(2)) : 0,queue.length>3 ? give(bud(3)) : 0) : 0;
+    private property <length> living-edge:ax + art-size*(1 - player-side) - sprout-direction*7px*squeeze;
+    pure function bud-width(t:float)->length {return 18px + (qw - 18px)*Skin.ease(Skin.part(t,0.42,0.58)) + 28px*give(t);}
+    pure function bud-height(t:float)->length {return 18px + (row-height - 28px)*Skin.ease(Skin.part(t,0.42,0.58)) + 28px*give(t);}
     pure function bud-x(t:float)->length {
-        let start=ax + art-size*(1 - player-side) - sprout-direction*36px;
-        let travel=0.42*t + 0.58*Skin.ease(Skin.part(t,0.4,0.6));
-        let flight=start + (qx + qw/2 - start)*travel;
-        // Enter the scroll clip before native text and artwork become visible.
+        let start=living-edge - sprout-direction*37px;
+        let finish=qx + qw/2;
+        let u=Skin.ease(Skin.part(t,0.42,0.58));
+        let flight=start + sprout-direction*245px*t + (finish - start - sprout-direction*245px)*u;
         let half=bud-width(t)/2;
         let inside=clamp(flight,qx + half,qx + qw - half);
-        return flight + (inside - flight)*Skin.ease(Skin.part(t,0.52,0.18));
+        return flight + (inside - flight)*Skin.ease(Skin.part(t,0.60,0.22));
     }
-    pure function bud-y(t:float,dest:length)->length {
-        let start=player-y + art-size/2;
+    pure function bud-y(t:float,dest:length,rank:int)->length {
+        let start=player-y + art-size/2 + (rank - 1.5)*min(34px,art-size/6);
         return start + (dest - start)*t;
     }
     private property <length> rail-head:root.top + 107px + root.edit-flow*(6px + root.stacked*36px);
@@ -1220,7 +1232,7 @@ export component App inherits Window {
         Btn{x:parent.width - 115px;plain:true;glyph:root.light ? @image-url("../assets/moon.svg") : @image-url("../assets/sun.svg");hint:Words.t("Theme");hit=>{root.act("theme",0);}}
         Rectangle{x:parent.width - 63px;width:44px;height:44px;border-radius:22px;
             background:orbit.has-hover ? Skin.over : transparent;
-            Image{width:orbit.has-hover ? 38px : 32px;height:self.width;source:@image-url("../assets/ring.svg");
+            Image{visible:root.sheet<=0;width:orbit.has-hover ? 38px : 32px;height:self.width;source:@image-url("../assets/ring.svg");
                 transform-rotation:root.sheet>0 ? root.sheet*330deg : orbit.has-hover ? 65deg : 0deg;
                 transform-scale:orbit.pressed && Skin.motion ? 0.78 : 1;
                 animate transform-rotation{duration:root.sheet>0 ? 0ms : Skin.fast;}
@@ -1287,6 +1299,7 @@ export component App inherits Window {
     changed cover-id=>{cover-tick=animation-tick();}
     private property <float> cover-left:morph<1 && Skin.motion && carved.width>0 ? clamp(1 - (animation-tick() - cover-tick)/440ms,0,1) : 0;
     in-out property <int> shift-row;
+    private property <int> focus-queue:-1;
     in-out property <image> old-bg;
     in-out property <image> history-art;
     private property <float> artwork-ready:carved.width==0 ? root.morph : 1 - cover-left*cover-left*cover-left;
@@ -1341,8 +1354,8 @@ export component App inherits Window {
             height:self.width;
             x:0;
             opacity:root.landed;
-            transform-scale-x:1 - (root.transfer<1 ? root.dock-arc : 0)*0.026 + root.rebound*0.49;
-            transform-scale-y:1 + root.dock-arc*0.012 - root.rebound*0.29;
+            transform-scale-x:1 - (root.transfer<1 ? root.dock-arc : 0)*0.026 + root.rebound*0.49 - root.squeeze*14px/max(1px,root.art-size);
+            transform-scale-y:1 + root.dock-arc*0.012 - root.rebound*0.29 + root.squeeze*10px/max(1px,root.art-size);
             if root.history-art.width>0 && root.fly<1:Image{source:root.history-art;width:parent.width;height:parent.height;image-fit:fill;}
             if root.carved.width==0 && (root.history-art.width==0 || root.fly>=1):Rectangle {
                 border-radius:self.width*0.138;clip:true;background:@linear-gradient(153deg, root.song.color-a,root.song.color-b);
@@ -1439,18 +1452,18 @@ export component App inherits Window {
             private property <float> t:root.bud(rank);
             private property <int> idx:root.first-bud + rank;
             private property <length> target-y:root.rail-head + idx*root.row-height + root.rail-offset + (root.row-height - 10px)/2;
-            private property <length> edge:root.ax + root.art-size*(1 - root.player-side);
+            private property <length> edge:root.living-edge;
             private property <length> cx:root.bud-x(t);
-            private property <length> cy:root.bud-y(t,target-y);
+            private property <length> cy:root.bud-y(t,target-y,rank);
             private property <length> bw:root.bud-width(t);
             private property <length> bh:root.bud-height(t);
             visible:t>0 && t<1 && target-y>=root.rail-head && target-y<root.top + root.room - 7px;
-            opacity:1 - Skin.ease(Skin.part(t,0.78,0.22));
+            opacity:1 - Skin.ease(Skin.part(t,0.82,0.17));
             if bud-slot.t>0 && bud-slot.t<1:Image{
                 width:parent.bw + 64px;height:parent.bh + 64px;
                 x:parent.cx - self.width/2;y:parent.cy - self.height/2;
                 image-fit:fill;
-                source:root.droplet({slot:rank + 1,w:parent.bw/1px,h:parent.bh/1px,radius:parent.bh/2px,
+                source:root.droplet({slot:rank + 1,phase:parent.t,optics:Skin.glass,anchor:0,w:parent.bw/1px,h:parent.bh/1px,radius:parent.bh/2px,
                     dx:(parent.edge - parent.cx)/1px,dy:0,side:root.sprout-direction,cx:parent.cx/1px,cy:parent.cy/1px,
                     screen-w:root.width/1px,screen-h:root.height/1px},root.ambient);
             }
@@ -1498,19 +1511,41 @@ export component App inherits Window {
                 private property <int> rank:qslot.idx - root.first-bud;
                 private property <float> phase:root.bud(rank);
                 private property <bool> flying:phase<1 && rank>=0 && rank<4 && root.split<0.5;
-                private property <float> stage:Skin.ease(Skin.part(phase,0.70,0.28));
+                private property <float> stage:Skin.ease(Skin.part(phase,0.82,0.17));
                 visible:stage>0 && rel>=-root.row-height && rel<rail.height + 1px;
                 Track {
+                    changed pointed-at=>{if self.pointed-at {root.focus-queue=qslot.idx;} else if root.focus-queue==qslot.idx {root.focus-queue=-1;}}
                     x:parent.flying ? root.bud-x(parent.phase) - root.qx - self.width/2 : (root.side ? 1 : -1)*(qslot.idx>=root.shift-row ? sin(parent.follow*180deg)*6px : 0px);
                     transform-origin:{x:root.side ? self.width : 0px,y:self.height/2};
                     transform-scale-x:1 - (qslot.idx>=root.shift-row ? sin(parent.follow*180deg)*0.02 : 0);
                     private property <length> origin-y:root.rail-head + parent.rel;
-                    y:parent.flying ? root.bud-y(parent.phase,origin-y + (root.row-height - 10px)/2) - origin-y - self.height/2 : 0px;
+                    y:parent.flying ? root.bud-y(parent.phase,origin-y + (root.row-height - 10px)/2,parent.rank) - origin-y - self.height/2 : 0px;
                     height:parent.flying ? root.bud-height(parent.phase) : root.row-height - 10px;
                     width:parent.flying ? root.bud-width(parent.phase) : parent.width;
-                    opacity:parent.entry*parent.stage;item:root.queue[qslot.idx];editing:root.editing;tools:Skin.part(root.edit-flow,clamp(parent.rel/max(rail.height,1px),0,1)*0.17,0.83);queue:true;dense:root.dense;
+                    fluid-rank:qslot.idx;opacity:parent.entry*parent.stage;item:root.queue[qslot.idx];editing:root.editing;tools:Skin.part(root.edit-flow,clamp(parent.rel/max(rail.height,1px),0,1)*0.17,0.83);queue:true;dense:root.dense;
                     pick=>{root.act("pick",qslot.idx);}op(s)=>{root.act(s,qslot.idx);}
                 }
+            }
+        }
+        // A single warm bead stretches between queue rows. Only the visible rail
+        // is involved, so the cost is independent of the length of the queue.
+        if root.gap>=28px && root.split<0.01 && root.queue.length>0:bead:=Rectangle {
+            width:26px;height:rail.height;y:rail.y;clip:true;
+            x:root.side ? parent.width : -self.width;
+            private property <length> aim:clamp((root.focus-queue>=0 ? root.focus-queue : root.first-bud)*root.row-height + root.rail-offset + (root.row-height - 10px)/2,8px,self.height - 8px);
+            private property <length> front:aim;
+            private property <length> tail:aim;
+            animate front{duration:Skin.flow*0.65;easing:cubic-bezier(0.18,0.87,0.32,1.07);}
+            animate tail{duration:Skin.flow*1.15;easing:cubic-bezier(0.31,0.6,0.29,1);}
+            private property <float> tension:min(1,abs(front - tail)/80px);
+            opacity:Skin.ease(Skin.part(root.bud(3),0.85,0.15))*(1 - root.edit-flow);
+            for n in (bead.tension>0.01 ? 24 : 1):Rectangle {
+                private property <float> u:n/23;
+                width:14px - bead.tension*(7px*sin(u*180deg) + u*3px);
+                height:max(self.width,abs(bead.front - bead.tail)/22 + 3px);
+                x:(parent.width - self.width)/2 + root.sprout-direction*(5px - 10px*bead.tension*sin(u*180deg));
+                y:bead.front + (bead.tail - bead.front)*u - self.height/2;
+                border-radius:self.width/2;background:#ffd78c;
             }
         }
     }
@@ -2356,17 +2391,20 @@ export component App inherits Window {
         }
     }
     private property <length> ring-y:root.browse ? 44px : 33px;
-    private property <float> bloom:Skin.ease(Skin.part(sheet,0.50,0.50));
-    private property <float> launch-progress:0.16*sheet + 0.84*Skin.ease(Skin.part(sheet,0.36,0.64));
+    private property <float> ring-give:sin(180deg*Skin.part(sheet,0,0.6));
+    private property <length> ring-size:32px - 11px*ring-give;
+    private property <length> pearl:14px + 26px*sin(180deg*Skin.part(sheet,0,0.5));
+    private property <float> bloom:Skin.ease(Skin.part(sheet,0.45,0.55));
+    private property <float> launch-progress:0.28*sheet + 0.72*bloom;
     private property <length> bloom-x:root.width - 41px + (41px - root.width/2)*launch-progress;
     private property <length> bloom-y:ring-y + (83px + (panel.height + 5px)/2 - ring-y)*launch-progress;
-    private property <length> bloom-w:28px + (panel.width + 8px)*bloom;
-    private property <length> bloom-h:28px + (panel.height - 23px)*bloom;
+    private property <length> bloom-w:pearl + (panel.width + 36px - pearl)*bloom;
+    private property <length> bloom-h:pearl + (panel.height + 5px - pearl)*bloom;
     if root.sheet>0 && !root.mini:Image{
         width:root.bloom-w + 64px;height:root.bloom-h + 64px;
         x:root.bloom-x - self.width/2;y:root.bloom-y - self.height/2;
         image-fit:fill;
-        source:root.droplet({slot:0,w:root.bloom-w/1px,h:root.bloom-h/1px,radius:14 + 22*root.bloom,
+        source:root.droplet({slot:0,phase:root.sheet,anchor:root.ring-size/2px,optics:Skin.glass,w:root.bloom-w/1px,h:root.bloom-h/1px,radius:min(root.bloom-h/2px,20 + 16*root.bloom),
             dx:(root.width - 41px - root.bloom-x)/1px,dy:(root.ring-y - root.bloom-y)/1px,side:1,
             cx:root.bloom-x/1px,cy:root.bloom-y/1px,screen-w:root.width/1px,screen-h:root.height/1px},root.ambient);
     }
@@ -2533,8 +2571,8 @@ export component App inherits Window {
     }
     if root.sheet>0 && !root.mini:Rectangle{
         x:parent.width - 63px;y:root.browse ? 22px : 11px;width:44px;height:44px;
-        Image{source:@image-url("../assets/ring.svg");width:32px;height:32px;transform-rotation:root.sheet*330deg;
-            transform-scale:1 + 0.13*sin(180deg*Skin.part(root.sheet,0.22,0.14)) - 0.045*sin(180deg*Skin.part(root.sheet,0.36,0.13));}
+        Image{source:@image-url("../assets/ring.svg");width:root.ring-size;height:self.width;transform-rotation:root.sheet*330deg;
+            transform-scale:1 - 0.12*sin(360deg*Skin.part(root.sheet,0.28,0.44));}
         Click{clicked=>{root.act("settings",0);}}
     }
     private property <string> last-notice;

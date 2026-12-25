@@ -29,7 +29,7 @@ impl Spring {
         }
         let h = (dt - self.delay).max(0.) / 4.;
         self.delay = (self.delay - dt).max(0.);
-        let (w, z) = if panel { (15., 0.72) } else { (17., 0.74) };
+        let (w, z) = if panel { (11., 0.62) } else { (12., 0.62) };
         for _ in 0..4 {
             self.v += h * (w * w * (self.goal - self.p) - 2. * z * w * self.v);
             self.p += h * self.v;
@@ -51,18 +51,29 @@ impl Spring {
 pub struct Neck {
     separated: bool,
     decay: f32,
+    pub tip: Spring,
+    pub source: Spring,
 }
 impl Neck {
     pub fn width(&mut self, gap: f32, dt: f32) -> f32 {
-        if gap > 13. {
-            self.separated = true
+        if gap > 17. && !self.separated {
+            self.separated = true;
+            self.tip.v += 190.;
+            self.source.v -= 150.;
         }
-        if gap < 9. {
+        if gap < 10. {
             self.separated = false
         }
-        let (goal, rate) = if self.separated { (1., 30.) } else { (0., 18.) };
-        self.decay += (goal - self.decay) * (rate * dt).min(1.);
-        26. * (1. - self.decay)
+        let (goal, rate) = if self.separated { (1., 28.) } else { (0., 18.) };
+        for _ in 0..4 {
+            let h = dt.min(0.033) / 4.;
+            for (s, w, z) in [(&mut self.tip, 23., 0.17), (&mut self.source, 19., 0.2)] {
+                s.v -= h * (w * w * s.p + 2. * w * z * s.v);
+                s.p += h * s.v;
+            }
+            self.decay += (goal - self.decay) * (rate * dt / 4.).min(1.);
+        }
+        34. * (1. - self.decay)
     }
 }
 #[cfg(test)]
@@ -114,11 +125,22 @@ mod tests {
         }
     }
     #[test]
+    fn opposite_impulses_at_break() {
+        let mut n = Neck::default();
+        n.width(18., 0.013);
+        assert!(n.tip.p > 0. && n.source.p < 0.);
+        let initial = n.tip.p;
+        for _ in 0..120 {
+            n.width(14., 0.013);
+        }
+        assert!(n.tip.p.abs() < 0.05 * initial);
+    }
+    #[test]
     fn neck_hysteresis() {
         let mut n = Neck::default();
-        assert_eq!(n.width(11., 1.), 26.);
-        assert_eq!(n.width(14., 1.), 0.);
+        assert_eq!(n.width(11., 1.), 34.);
+        assert_eq!(n.width(18., 1.), 0.);
         assert_eq!(n.width(11., 1.), 0.);
-        assert_eq!(n.width(8., 1.), 26.);
+        assert_eq!(n.width(8., 1.), 34.);
     }
 }
