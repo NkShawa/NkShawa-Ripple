@@ -397,14 +397,7 @@ component Track inherits Rectangle {
     private property <float> heat:clicker.has-hover ? 1 : 0;
     animate heat{duration:Skin.fast;easing:ease-out;}
     if Skin.glass && heat>0:Glint{light:clamp(clicker.mouse-x/max(1px,parent.width),0,1);opacity:0.68*root.heat;}
-    in property <int> fluid-rank:-1;
-    private property <color> pigment:fluid-rank==0 ? #ff5c70 : fluid-rank==1 ? #e446be : fluid-rank==2 ? #7e5cff : #14b8be;
     background:bright ? #fffdf9 : clicker.has-hover ? Skin.over : Skin.film;
-    if root.queue && root.fluid-rank>=0 && root.fluid-rank<4:Rectangle {
-        border-radius:parent.border-radius;
-        background:@linear-gradient(110deg,root.pigment.with-alpha(Skin.light ? 0.21 : 0.43),root.pigment.with-alpha(0.11));
-        border-width:1px;border-color:root.pigment.with-alpha(0.34);
-    }
     border-radius:self.height/2; border-color:Skin.glass ? @linear-gradient(145deg,#fffbee64,Skin.line 38%,#ffffff1f 72%,#ddcaff65) : Skin.line;border-width:1px;
     if Skin.glass && bright:Rectangle{
         border-radius:parent.border-radius;
@@ -706,7 +699,9 @@ export component App inherits Window {
     callback retarget();
     in-out property <Buds> buds;
     changed motion=>{root.retarget();}
-    changed queue-visible=>{root.retarget();}
+    // Wait until the travelling cover is clear of the rail before releasing rows.
+    out property <bool> rail-ready:page==0 && queue-visible && (!Skin.motion || leaving || (travel>=0.78 && queue-phase>=0.54));
+    changed rail-ready=>{root.retarget();}
     in-out property <bool> square;
     in-out property <bool> private-session;
     in-out property <bool> sleep-end;
@@ -925,7 +920,7 @@ export component App inherits Window {
     // Invert the clock so a visible queue starts at rest on launch.
     queue-clock:=MotionPhase{opened:!root.queue-visible;enter:Skin.soft-motion ? 580ms : 448ms;exit-time:Skin.soft-motion ? 690ms : 548ms;}
     private property <float> queue-phase:1 - queue-clock.phase;
-    private property <float> queue-alpha:Skin.ease(Skin.part(queue-phase,0.13,0.59));
+    private property <float> queue-alpha:max(Skin.ease(Skin.part(queue-phase,0,0.54)),bud(0));
     pure function bud(rank:int)->float{
         return clamp(rank<=0 ? buds.a : rank==1 ? buds.b : rank==2 ? buds.c : buds.d,0,1);
     }
@@ -937,17 +932,15 @@ export component App inherits Window {
     pure function bud-width(t:float)->length {return 18px + (qw - 18px)*Skin.ease(Skin.part(t,0.42,0.58)) + 28px*give(t);}
     pure function bud-height(t:float)->length {return 18px + (row-height - 28px)*Skin.ease(Skin.part(t,0.42,0.58)) + 28px*give(t);}
     pure function bud-x(t:float)->length {
-        let start=living-edge - sprout-direction*37px;
-        let finish=qx + qw/2;
-        let u=Skin.ease(Skin.part(t,0.42,0.58));
-        let flight=start + sprout-direction*245px*t + (finish - start - sprout-direction*245px)*u;
+        // Move the near edge first. Width changes expand away from the artwork.
         let half=bud-width(t)/2;
-        let inside=clamp(flight,qx + half,qx + qw - half);
-        return flight + (inside - flight)*Skin.ease(Skin.part(t,0.60,0.22));
+        let start=living-edge + sprout-direction*(half - 46px);
+        let end=qx + qw/2 - sprout-direction*(qw/2 - half);
+        return start + (end - start)*Skin.ease(Skin.part(t,0,0.73));
     }
     pure function bud-y(t:float,dest:length,rank:int)->length {
         let start=player-y + art-size/2 + (rank - 1.5)*min(34px,art-size/6);
-        return start + (dest - start)*t;
+        return start + (dest - start)*Skin.ease(t);
     }
     private property <length> rail-head:root.top + 107px + root.edit-flow*(6px + root.stacked*36px);
     private property <int> first-bud:max(0,floor(-root.rail-offset/root.row-height));
@@ -991,7 +984,7 @@ export component App inherits Window {
 
     private property <float> player-side:side ? 1 : 0;
     animate player-side{duration:Skin.flow;easing:cubic-bezier(0.22,0.88,0.22,1);}
-    private property <float> queue-dock:max(Skin.ease(Skin.part(queue-phase,0,0.54)),Skin.ease(min(1,split*2)));
+    private property <float> queue-dock:max(Skin.ease(Skin.part(queue-phase,0,0.54)),Skin.ease(min(1,split*2)),Skin.ease(Skin.part(bud(0),0,0.46)));
     changed page => {root.retarget();root.speed-open=false;Tooltip.label="";root.immersive=false;root.rail-offset=0px;root.gallery=-1;root.pointed=-1; root.picking=-1;root.making=false; root.details=false; root.login-pane=false; }
     function go(n:int){root.act("nav",n);}
     function toggle-details(){root.details=!root.details;}
@@ -1458,7 +1451,7 @@ export component App inherits Window {
             private property <length> bw:root.bud-width(t);
             private property <length> bh:root.bud-height(t);
             visible:t>0 && t<1 && target-y>=root.rail-head && target-y<root.top + root.room - 7px;
-            opacity:1 - Skin.ease(Skin.part(t,0.82,0.17));
+            opacity:1 - Skin.ease(Skin.part(t,0.74,0.25));
             if bud-slot.t>0 && bud-slot.t<1:Image{
                 width:parent.bw + 64px;height:parent.bh + 64px;
                 x:parent.cx - self.width/2;y:parent.cy - self.height/2;
@@ -1511,7 +1504,7 @@ export component App inherits Window {
                 private property <int> rank:qslot.idx - root.first-bud;
                 private property <float> phase:root.bud(rank);
                 private property <bool> flying:phase<1 && rank>=0 && rank<4 && root.split<0.5;
-                private property <float> stage:Skin.ease(Skin.part(phase,0.82,0.17));
+                private property <float> stage:Skin.ease(Skin.part(phase,0.74,0.25));
                 visible:stage>0 && rel>=-root.row-height && rel<rail.height + 1px;
                 Track {
                     changed pointed-at=>{if self.pointed-at {root.focus-queue=qslot.idx;} else if root.focus-queue==qslot.idx {root.focus-queue=-1;}}
@@ -1522,7 +1515,7 @@ export component App inherits Window {
                     y:parent.flying ? root.bud-y(parent.phase,origin-y + (root.row-height - 10px)/2,parent.rank) - origin-y - self.height/2 : 0px;
                     height:parent.flying ? root.bud-height(parent.phase) : root.row-height - 10px;
                     width:parent.flying ? root.bud-width(parent.phase) : parent.width;
-                    fluid-rank:qslot.idx;opacity:parent.entry*parent.stage;item:root.queue[qslot.idx];editing:root.editing;tools:Skin.part(root.edit-flow,clamp(parent.rel/max(rail.height,1px),0,1)*0.17,0.83);queue:true;dense:root.dense;
+                    opacity:parent.entry*parent.stage;item:root.queue[qslot.idx];editing:root.editing;tools:Skin.part(root.edit-flow,clamp(parent.rel/max(rail.height,1px),0,1)*0.17,0.83);queue:true;dense:root.dense;
                     pick=>{root.act("pick",qslot.idx);}op(s)=>{root.act(s,qslot.idx);}
                 }
             }
@@ -1538,14 +1531,15 @@ export component App inherits Window {
             animate front{duration:Skin.flow*0.65;easing:cubic-bezier(0.18,0.87,0.32,1.07);}
             animate tail{duration:Skin.flow*1.15;easing:cubic-bezier(0.31,0.6,0.29,1);}
             private property <float> tension:min(1,abs(front - tail)/80px);
-            opacity:Skin.ease(Skin.part(root.bud(3),0.85,0.15))*(1 - root.edit-flow);
+            opacity:root.focus-queue>=0 ? 0.72*Skin.ease(Skin.part(root.bud(3),0.85,0.15))*(1 - root.edit-flow) : 0;
+            animate opacity{duration:Skin.fast;}
             for n in (bead.tension>0.01 ? 24 : 1):Rectangle {
                 private property <float> u:n/23;
-                width:14px - bead.tension*(7px*sin(u*180deg) + u*3px);
+                width:9px - bead.tension*(4px*sin(u*180deg) + u*2px);
                 height:max(self.width,abs(bead.front - bead.tail)/22 + 3px);
                 x:(parent.width - self.width)/2 + root.sprout-direction*(5px - 10px*bead.tension*sin(u*180deg));
                 y:bead.front + (bead.tail - bead.front)*u - self.height/2;
-                border-radius:self.width/2;background:#ffd78c;
+                border-radius:self.width/2;background:Skin.ink;
             }
         }
     }

@@ -44,9 +44,14 @@ fn raster(l: Lens, ambient: Image, neck: &mut Neck, dt: f32) -> Image {
     } else {
         (l.side, 0.)
     };
+    // Stretch along the release axis and compress perpendicularly.
+    // An affine deformation preserves convexity even for long, thin rows.
+    let stretch = (ripple / w.max(1.)).clamp(-0.14, 0.14);
+    let normal = 1. + stretch;
+    let along_delta = 1. / normal - normal;
     let field = |x: f32, y: f32| {
-        let dot = x * ux + y * uy;
-        let child = sdf(x, y) - ripple * (2. * dot * dot / (x * x + y * y).max(1.) - 1.);
+        let shift = (x * ux + y * uy) * along_delta;
+        let child = sdf(x * normal + shift * ux, y * normal + shift * uy);
         if gap > 58. {
             return child;
         }
@@ -66,13 +71,6 @@ fn raster(l: Lens, ambient: Image, neck: &mut Neck, dt: f32) -> Image {
             return child;
         }
         union(child, src, k)
-    };
-    let tint = match l.slot {
-        0 => [70., 130., 255.],
-        1 => [255., 92., 112.],
-        2 => [228., 70., 190.],
-        3 => [126., 92., 255.],
-        _ => [20., 184., 190.],
     };
     let scale = ((l.w + 64.) * (l.h + 64.) / 135000.).sqrt().max(1.);
     let (nx, ny) = (
@@ -124,14 +122,16 @@ fn raster(l: Lens, ambient: Image, neck: &mut Neck, dt: f32) -> Image {
                     [c.r, c.g, c.b]
                 })
                 .unwrap_or([75, 65, 118]);
-            let power = if l.optics { 0.76 } else { 1. };
+            let luma = 0.21 * color[0] as f32 + 0.72 * color[1] as f32 + 0.07 * color[2] as f32;
             let dim = 1. - 0.38 * ((-f - 3.) / 18.).clamp(0., 1.);
-            let channel =
-                |n: usize| (dim * (power * tint[n] + (1. - power) * color[n] as f32) + hi) as u8;
+            let channel = |n: usize| {
+                let base = 0.26 * color[n] as f32 + 0.74 * luma;
+                (dim * (base + 56.) + hi * 0.65) as u8
+            };
             px.r = channel(0);
             px.g = channel(1);
             px.b = channel(2);
-            let glow = 0.18 * (1. - f.max(0.) / 18.).max(0.).powi(2);
+            let glow = 0.055 * (1. - f.max(0.) / 18.).max(0.).powi(2);
             let alpha = (0.5 - f / scale).clamp(0., 1.).max(glow);
             // Fade the support plane into the artwork instead of showing the tile boundary.
             let mask = if ring {
@@ -141,7 +141,7 @@ fn raster(l: Lens, ambient: Image, neck: &mut Neck, dt: f32) -> Image {
                 let plane = ((w + 30. - x.abs()) / 12.).clamp(0., 1.);
                 extent * plane
             };
-            px.a = (255. * mask * alpha * (1. + edge / 6.).clamp(0., 1.)) as u8;
+            px.a = ((136. + hi * 0.42) * mask * alpha * (1. + edge / 6.).clamp(0., 1.)) as u8;
         }
     }
     Image::from_rgba8(buf)
@@ -177,7 +177,7 @@ pub fn attach(w: &App) -> Rc<Timer> {
         let mut s = springs.borrow_mut();
         let snap = !w.get_motion() || w.get_mini();
         s[0].target(w.get_settings_open(), 0., snap);
-        let open = w.get_page() == 0 && w.get_queue_visible();
+        let open = w.get_rail_ready();
         for (i, row) in s[1..].iter_mut().enumerate() {
             row.target(
                 open,
@@ -231,6 +231,37 @@ mod tests {
             let image = raster(lens, Image::default(), &mut Neck::default(), 0.016);
             let buf = image.to_rgba8().unwrap();
             assert!(buf.as_slice()[46 * 124 + 62].a > 128);
+        }
+    }
+    #[test]
+    fn queue_slots_share_one_material() {
+        let render = |slot| {
+            let lens = Lens {
+                slot,
+                w: 220.,
+                h: 50.,
+                radius: 25.,
+                dx: -220.,
+                side: 1.,
+                phase: 0.78,
+                optics: true,
+                ..Default::default()
+            };
+            raster(lens, Image::default(), &mut Neck::default(), 0.016)
+                .to_rgba8()
+                .unwrap()
+        };
+        let first = render(1);
+        for slot in 2..=4 {
+            assert_eq!(first.as_bytes(), render(slot).as_bytes());
+        }
+        let pixels = first.as_slice();
+        let width = first.width() as usize;
+        for y in 0..first.height() as usize {
+            let row = &pixels[y * width..(y + 1) * width];
+            if row[80].a > 100 && row[width - 80].a > 100 {
+                assert!(row[width / 2].a > 100);
+            }
         }
     }
     #[test]
