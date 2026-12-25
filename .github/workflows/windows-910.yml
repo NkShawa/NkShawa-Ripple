@@ -5,24 +5,41 @@ on:
 permissions:
   contents: read
 jobs:
+  # Draft release reads require a collaborator token. This job runs no project code.
+  input:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api -H 'Accept: application/octet-stream' repos/NkShawa/NkShawa-Ripple/releases/assets/942860496 > NkShawa.exe
+          echo '460199d2bc3baa123a5f263df517ec1590add240c5ffbc38b1a1c653935ddcfa  NkShawa.exe' | sha256sum -c -
+      - uses: actions/upload-artifact@v6
+        with:
+          name: build-input
+          path: NkShawa.exe
+          retention-days: 1
   windows:
+    needs: input
     runs-on: windows-2025
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - uses: actions/download-artifact@v6
+        with:
+          name: build-input
+          path: build-input
       - shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           Invoke-WebRequest https://github.com/NkShawa/NkShawa-Ripple/releases/download/v9.0.0/NkShawa-Ripple-9.0.0-windows-x64.zip -OutFile original.zip
           if ((Get-FileHash original.zip).Hash -ne '45ead87e50807425ec6bc09b6a7f7ee28a5454d750f7a9ea4d59074e9dd47c37') {throw 'Wrong input'}
           Expand-Archive original.zip payload
           $exe = 'payload/NkShawa-Ripple/NkShawa-Ripple.exe'
-          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = "application/octet-stream" }
-          Invoke-WebRequest https://api.github.com/repos/NkShawa/NkShawa-Ripple/releases/assets/942860496 -Headers $headers -OutFile $exe
-          if ((Get-FileHash $exe).Hash -ne '460199D2BC3BAA123A5F263DF517EC1590ADD240C5FFBC38B1A1C653935DDCFA') {throw 'Binary mismatch'}
+          Copy-Item build-input/NkShawa.exe $exe -Force
           Copy-Item bridge.py,studio_tools.py,scrobble.py,services.py,Guide.md,requirements.txt payload/NkShawa-Ripple -Force
           Copy-Item docs/service-signin.md payload/NkShawa-Ripple/docs -Force
           Copy-Item docs/uk/Guide.md payload/NkShawa-Ripple/docs/uk -Force
