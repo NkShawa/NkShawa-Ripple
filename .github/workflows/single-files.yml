@@ -1,0 +1,54 @@
+name: Single-file packages for v9.0.0
+on:
+  push:
+    branches: [packaging/single-files-900]
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y squashfs-tools xvfb xauth xdotool python3.12 python3-cryptography python3-cffi-backend libasound2t64 libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2 libgl1
+          bash scripts/linux/appimage-900.sh
+      - uses: actions/upload-artifact@v6
+        with:
+          name: linux
+          path: out/NkShawa.AppImage
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - shell: pwsh
+        run: |
+          Invoke-WebRequest https://github.com/NkShawa/NkShawa-Ripple/releases/download/v9.0.0/NkShawa-Ripple-9.0.0-windows-x64.zip -OutFile original.zip
+          if ((Get-FileHash original.zip).Hash -ne '45ead87e50807425ec6bc09b6a7f7ee28a5454d750f7a9ea4d59074e9dd47c37') {throw 'Wrong input'}
+          Expand-Archive original.zip payload
+          & iscc.exe scripts/setup.iss
+          if ($LASTEXITCODE) {throw 'Compiler failed'}
+          $dest = Join-Path $env:RUNNER_TEMP 'Smoke Install'
+          $argsList = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="' + $dest + '"'
+          $p = Start-Process ./out/NkShawa-Setup.exe -WindowStyle Hidden -ArgumentList $argsList -Wait -PassThru
+          if ($p.ExitCode) {throw 'Install failed'}
+          $src = (Resolve-Path payload/NkShawa-Ripple).Path
+          Get-ChildItem $src -Recurse -File | ForEach-Object {
+            $file = Join-Path $dest ([IO.Path]::GetRelativePath($src,$_.FullName))
+            if ((Get-FileHash -LiteralPath $file).Hash -ne (Get-FileHash -LiteralPath $_.FullName).Hash) {throw "Mismatch $file"}
+          }
+          & "$dest/runtime/python.exe" -I -B -c 'import requests, ytmusicapi, mutagen'
+          if ($LASTEXITCODE) {throw 'Python failed'}
+          $p = Start-Process "$dest/unins000.exe" -WindowStyle Hidden -ArgumentList '/VERYSILENT /NORESTART' -Wait -PassThru
+          if ($p.ExitCode -or (Test-Path "$dest/NkShawa-Ripple.exe")) {throw 'Uninstall failed'}
+          Get-FileHash out/NkShawa-Setup.exe
+      - uses: actions/upload-artifact@v6
+        with:
+          name: windows
+          path: out/NkShawa-Setup.exe
