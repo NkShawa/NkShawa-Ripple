@@ -289,6 +289,7 @@ impl Player {
                 if let Some(deck) = &self.deck {
                     deck.rate(speed(slot))
                 }
+                if let Some((_,next,_))=&self.pending_deck{next.rate(speed(slot))}
                 if let Some(tail) = &self.tail {
                     tail.rate(speed(slot))
                 }

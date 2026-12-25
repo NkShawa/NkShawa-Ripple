@@ -90,12 +90,15 @@ impl Input {
 }
 
 pub enum Report {
+    Prepare(u64),
     Ready(u64, f32),
     End(u64),
     Error(u64, String),
 }
 pub struct Deck {
-    sink: Sink,
+    sink: Arc<Sink>,
+    audible:Arc<AtomicBool>,
+    speed:AtomicU32,
     factor:AtomicU32,
     dead: AtomicBool,
     seek: AtomicU32,
@@ -108,8 +111,16 @@ impl Deck {
     pub fn new(mix: &Mixer, volume: f32) -> Arc<Self> {
         let sink = Sink::connect_new(mix);
         sink.set_volume(volume);
+        Self::attach(Arc::new(sink))
+    }
+    pub fn successor(&self)->Arc<Self>{Self::attach(self.sink.clone())}
+    pub fn retire(&self){self.dead.store(true,Relaxed);}
+    pub fn audible(&self)->bool{self.audible.load(Relaxed)}
+    fn attach(sink:Arc<Sink>)->Arc<Self>{
         Arc::new(Self {
+            audible:Arc::new(AtomicBool::new(false)),
             sink,
+            speed:AtomicU32::new(1f32.to_bits()),
             factor:AtomicU32::new(1f32.to_bits()),
             dead: AtomicBool::new(false),
             seek: AtomicU32::new(u32::MAX),
@@ -136,7 +147,7 @@ impl Deck {
             self.sink.play()
         }
     }
-    pub fn rate(&self,speed:f32){self.sink.set_speed(speed);}
+    pub fn rate(&self,speed:f32){self.speed.store(speed.clamp(0.75,1.5).to_bits(),Relaxed);}
     pub fn seek(&self, t: f32) {
         self.position.store((t.max(0.)*1000.) as u32,Relaxed);
         self.seek.store((t.max(0.) * 1000.) as u32, Relaxed)
@@ -171,7 +182,8 @@ impl Deck {
             let mut start = 0.;
             let mut blocks = 0usize;
             let mut eof = false;
-            let step = if fx.is_some() { 0.1 } else { 0.5 };
+            let mut tempo=super::tempo::Tempo::default();
+            let step=0.1;
             let block = ch as usize * (hz as f32 * step) as usize;
             let mut filter = fx
                 .as_ref()
@@ -199,6 +211,7 @@ impl Deck {
                             filter = Some(super::effects::Filter::new(ch as usize, hz as usize));
                         }
                         blocks = 0;
+                        tempo=Default::default();
                         eof = false
                     } else {
                         let _ = tx.send(Report::Error(seq, "Тут перемотування недоступне".into()));
@@ -216,10 +229,12 @@ impl Deck {
                     return;
                 }
                 if queued < (if fx.is_some() { 3 } else { 12 }) && !eof {
-                    let mut v=dec.samples(block);
+                    let speed=f32::from_bits(d.speed.load(Relaxed));
+                    let mut v=tempo.read(ch as usize,hz as usize,speed,|n|dec.samples(n));
                     let factor=f32::from_bits(d.factor.load(Relaxed));
                     if factor!=1.{for x in &mut v{*x=(*x*factor).clamp(-1.,1.);}}
                     if v.is_empty() {
+                        if queued>0 && (duration<=0. || start+0.3>=duration) {let _=tx.send(Report::Prepare(seq));}
                         eof = true;
                         continue;
                     }
@@ -247,10 +262,13 @@ impl Deck {
                     // Timestamp the consumed source frames. Sink wall time is different at 0.75–1.5x.
                     let meter = d.level.clone();
                     let clock=d.position.clone();
-                    let origin=start+blocks as f32*step;
+                    let audible=d.audible.clone();
+                    let origin=start;
+                    start+=v.len() as f32*speed/(hz as f32*ch as f32);
                     let mut slice=0u32;
                     let source = SamplesBuffer::new(ch, hz, v).periodic_access(Duration::from_millis(20),move |_| {
-                        clock.store((origin*1000.).round() as u32 + slice*20,Relaxed);
+                        if slice==0 {audible.store(true,Relaxed);}
+                        clock.store((origin*1000.).round() as u32 + (slice as f32*20.*speed) as u32,Relaxed);
                         slice+=1;
                         if let Some(v)=levels.next(){meter.store(v,Relaxed)}
                     });
@@ -267,6 +285,19 @@ impl Deck {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn successor_has_no_silent_block() {
+        let (mix,mut out)=rodio::mixer::mixer(1,48000);
+        let first=Deck::new(&mix,1.);
+        first.sink.append(SamplesBuffer::new(1,48000,vec![0.25;4800]));
+        let second=first.successor();
+        second.sink.append(SamplesBuffer::new(1,48000,vec![0.5;4800]));
+        first.retire();
+        let samples:Vec<_>=out.by_ref().take(9600).collect();
+        assert_eq!(samples.len(),9600);
+        assert!(samples[..4800].iter().all(|x|*x==0.25));
+        assert!(samples[4800..].iter().all(|x|*x==0.5));
+    }
     #[test]
     fn missing_input() {
         assert!(open("Z:/nkshawa-unavailable/absent-x.m4a").is_err());

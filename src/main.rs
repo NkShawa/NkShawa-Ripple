@@ -14,6 +14,9 @@ mod language;
 mod broadcast;
 mod station_logo;
 mod listening;
+mod updates;
+mod output;
+mod tempo;
 mod audio;
 mod bridge;
 mod discord;
@@ -104,6 +107,7 @@ fn strval<'a>(v: &'a Value, k: &str) -> &'a str {
 struct Pref {
     import_links:HashMap<String,HashMap<String,Value>>,
     bookmarks:HashMap<String,f32>,
+    output_name:String,
     #[serde(default="flow::normal")]
     rate:i32,
     lyric_ms: HashMap<String,i32>,
@@ -143,7 +147,7 @@ impl Pref {
     fn visible(&self,items:&[Item])->Vec<Item>{
         items.iter().filter(|t|self.local_enabled || t.kind!="file").cloned().collect()
     }
-    flags!(get_smtc=>set_smtc,get_skip_segments=>set_skip_segments,get_replay_gain=>set_replay_gain,get_cinema=>set_cinema,get_theme_sync=>set_theme_sync,get_to_tray=>set_to_tray,get_through=>set_through,get_latin=>set_latin,get_meters=>set_meters,get_large_type=>set_large_type,get_mono=>set_mono,get_notify=>set_notify,get_breaks=>set_breaks,get_oled=>set_oled,get_peach=>set_peach,get_square=>set_square,get_light=>set_light,get_motion=>set_motion,get_glass=>set_glass,get_dense=>set_dense,get_wide=>set_wide,get_side=>set_side,get_queue_visible=>set_queue_visible,get_rpc=>set_rpc,get_rpc_local=>set_rpc_local,get_rpc_private=>set_rpc_private,get_rpc_art=>set_rpc_art,get_crossfade=>set_crossfade,get_auto_mix=>set_auto_mix,get_repeat=>set_repeat);
+    flags!(get_smtc=>set_smtc,get_skip_segments=>set_skip_segments,get_replay_gain=>set_replay_gain,get_cinema=>set_cinema,get_theme_sync=>set_theme_sync,get_to_tray=>set_to_tray,get_through=>set_through,get_latin=>set_latin,get_meters=>set_meters,get_large_type=>set_large_type,get_mono=>set_mono,get_notify=>set_notify,get_breaks=>set_breaks,get_oled=>set_oled,get_peach=>set_peach,get_square=>set_square,get_light=>set_light,get_motion=>set_motion,get_glass=>set_glass,get_dense=>set_dense,get_wide=>set_wide,get_side=>set_side,get_queue_visible=>set_queue_visible,get_rpc=>set_rpc,get_rpc_local=>set_rpc_local,get_rpc_private=>set_rpc_private,get_rpc_art=>set_rpc_art,get_crossfade=>set_crossfade,get_auto_mix=>set_auto_mix,get_repeat=>set_repeat,get_repeat_all=>set_repeat_all,get_gapless=>set_gapless,get_frost=>set_frost,get_soft_motion=>set_soft_motion,get_auto_updates=>set_auto_updates);
     fn read() -> Self {
         if cfg!(feature = "lab") {
             return Self{rate:flow::normal(),..Default::default()};
@@ -210,6 +214,7 @@ struct Player {
     past: Vec<Item>,
     original: Option<Vec<Item>>,
     device: Option<rodio::OutputStream>,
+    pending_deck:Option<(String,Arc<Deck>,f32)>,
     deck: Option<Arc<Deck>>,
     tail: Option<Arc<Deck>>,
     start_quiet: bool,
@@ -268,7 +273,7 @@ impl Player {
             }
         }
         cfg.rate=cfg.rate.clamp(0,3);w.set_rate_slot(cfg.rate);
-        cfg.restore(w);desktop::apply_color(w,&cfg.color);
+        cfg.restore(w);w.set_output_name(cfg.output_name.as_str().into());desktop::apply_color(w,&cfg.color);
         let client=services::spotify_client();
         w.set_spotify_ready(client.is_some());
 
@@ -305,6 +310,7 @@ impl Player {
             past: vec![],
             original: None,
             device: None,
+            pending_deck:None,
             deck: None,
             tail: None,
             start_quiet: false,
@@ -386,6 +392,7 @@ impl Player {
         p.update_lists(w);
         if let Ok(data)=fs::read(studio::dir().join("active-theme.json")){studio::apply_theme(w,&data);}
         p.studio.editor(w,p.current());
+        if w.get_auto_updates(){p.check_updates(w);}
         if !cfg!(feature="lab") || !p.cfg.local_enabled {p.nav(w,1);}
         p
     }
@@ -469,7 +476,12 @@ impl Player {
     }
     fn start_deck(&mut self, w: &App, path: String) {
         if self.device.is_none() {
-            self.device = rodio::OutputStreamBuilder::open_default_stream().ok()
+            self.device=output::open(&self.cfg.output_name);
+            if self.device.is_none() && !self.cfg.output_name.is_empty(){
+                self.device=output::open("");
+                self.cfg.output_name.clear();w.set_output_name("".into());
+                self.note(w,"Аудіопристрій недоступний. Вибрано системний вихід.");
+            }
         }
         let Some(device) = &self.device else {
             w.set_buffering(false);
@@ -480,7 +492,7 @@ impl Player {
             device.mixer(),
             if self.start_quiet { 0. } else { w.get_volume() },
         );
-        let fx=if self.current().kind=="file"{Some(self.studio.fx.clone())}else{None};
+        let fx=Some(self.studio.fx.clone());
         if fx.is_some() && w.get_replay_gain(){d.set_gain_db(self.current().replay_db);}
         d.rate(flow::speed(self.cfg.rate));
         d.load(path, self.epoch, self.audio.clone(),fx);
@@ -930,7 +942,51 @@ impl Player {
             prev.stop()
         }
     }
+    fn prepare_gapless(&mut self,w:&App){
+        if !w.get_gapless() || w.get_crossfade() || w.get_sleep_end() || self.pending_deck.is_some(){return}
+        let Some(deck)=&self.deck else{return};
+        let Some(t)=self.next_seam(w) else{return};
+        if self.cfg.bookmarks.contains_key(&t.id) || !self.playable_track(t){return}
+        let Some(path)=self.path(t).or_else(||self.cached_stream(t)) else{return};
+        let next=deck.successor();
+        next.rate(flow::speed(self.cfg.rate));
+        if w.get_replay_gain(){next.set_gain_db(t.replay_db);}
+        next.load(path,self.epoch+1,self.audio.clone(),Some(self.studio.fx.clone()));
+        self.pending_deck=Some((t.id.clone(),next,0.));
+    }
+    fn next_seam(&self,w:&App)->Option<&Item>{
+        if w.get_repeat(){self.cfg.current.as_ref()}else{self.cfg.queue.first().or_else(||if w.get_repeat_all(){self.cfg.current.as_ref()}else{None})}
+    }
+    fn rotate_queue(&mut self,w:&App){
+        if w.get_repeat_all(){if let Some(t)=self.cfg.current.clone(){self.cfg.queue.push(t);}}
+    }
+    fn transition(&mut self,w:&App){
+        let Some((id,deck,_))=&self.pending_deck else{return};
+        if !deck.audible(){return}
+        if self.next_seam(w).is_none_or(|t|t.id!=*id) || w.get_sleep_end(){
+            self.next(w,true);return
+        }
+        let (_,deck,duration)=self.pending_deck.take().unwrap();
+        self.completed(w);
+        if let Some(prev)=self.deck.take(){prev.retire();}
+        let track=if w.get_repeat(){self.current()}else{
+            self.rotate_queue(w);
+            let t=self.cfg.queue.remove(0);
+            self.shift_queue(w,0,false); self.changed(w);t
+        };
+        let playing=w.get_playing();
+        self.select(w,track,false,true);
+        self.deck=Some(deck);
+        self.flow_playback_started();
+        self.play_at=Instant::now();
+        w.set_playing(playing);
+        w.set_sleep_ready(true);
+        if duration>0.{self.duration=duration;w.set_time_end(clock(duration as u32).into());}
+        self.listening_started(w);
+        self.prefetch_next(w);self.rpc(w,None);
+    }
     fn stop(&mut self, w: &App) {
+        if let Some((_,d,_))=self.pending_deck.take(){d.retire();}
         self.remember_long(w,true);
         self.end_listen();
         w.set_sleep_end(false);
@@ -1078,6 +1134,7 @@ impl Player {
             self.play(w);
             return;
         }
+        self.rotate_queue(w);
         let i = if auto {
             self.cfg.queue.iter().position(|t| self.playable_track(t))
         } else if self.cfg.queue.is_empty() {
@@ -1157,6 +1214,7 @@ impl Player {
             self.remember_long(w,true);
             w.set_progress(v);w.set_time_now(clock(self.cfg.resume as u32).into());self.save();return
         }
+        if let Some((_,d,_))=self.pending_deck.take(){d.retire();}
         self.reset_listen_cursor();
         self.finish_fade(w);
         if let Some(d) = &self.deck {
@@ -1655,9 +1713,22 @@ impl Player {
                     "side" => w.set_side(!w.get_side()),
                     "wide" => w.set_wide(!w.get_wide()),
                     "dense" => w.set_dense(!w.get_dense()),
-                    "repeat" => w.set_repeat(!w.get_repeat()),
+                    "repeat" => {
+                        let all=w.get_repeat_all();
+                        w.set_repeat_all(!all && !w.get_repeat());
+                        w.set_repeat(all);
+                    }
+                    "gapless"=>{w.set_gapless(!w.get_gapless());if w.get_gapless(){w.set_crossfade(false);self.finish_fade(w)}}
+                    "auto-updates"=>{w.set_auto_updates(!w.get_auto_updates());if w.get_auto_updates(){self.check_updates(w);}}
+                    "check-updates"=>{if w.get_release_state()==3{
+                        let _=Command::new(platform::OPEN).arg(bridge::base().join("Updates")).spawn();
+                        w.set_release_state(0);
+                    }else{self.check_updates(w)}}
+                    "frost"=>w.set_frost(!w.get_frost()),
+                    "soft-motion"=>w.set_soft_motion(!w.get_soft_motion()),
+                    "output"=>self.switch_output(w),
                     "fade" => {
-                        w.set_crossfade(!w.get_crossfade());
+                        w.set_crossfade(!w.get_crossfade());if w.get_crossfade(){w.set_gapless(false);}
                         self.finish_fade(w)
                     }
                     "automix" => w.set_auto_mix(!w.get_auto_mix()),
@@ -1731,6 +1802,7 @@ impl Player {
     }
 
     fn message(&mut self, w: &App, mut v: Value) {
+        if v["op"]=="release-status"{w.set_release_state(v["status"].as_i64().unwrap_or(4) as i32);return}
         if self.flow_event(w,&v){return}
         if self.media_event(w,&v){return}
         if services::result(self,w,&v) || desktop::result(self,w,&v){return}
@@ -2035,7 +2107,11 @@ impl Player {
             }
         }
         while let Ok(report) = self.report.try_recv() {
+            self.transition(w);
             match report {
+                Report::Prepare(n) if n==self.epoch=>self.prepare_gapless(w),
+                Report::Ready(n,len) if n==self.epoch+1=>{if let Some((_,_,length))=&mut self.pending_deck{*length=len;}}
+                Report::Error(n,_) if n==self.epoch+1=>{self.pending_deck=None;}
                 Report::Ready(n, d) if n == self.epoch => {
                     w.set_buffering(false);
                     w.set_playing(true);
@@ -2057,6 +2133,12 @@ impl Player {
                 Report::End(n) if n == self.epoch => self.next(w, true),
                 _ => {}
             }
+        }
+        self.transition(w);
+        if self.pending_deck.as_ref().is_some_and(|(id,_,_)|
+            w.get_sleep_end() || !w.get_gapless() || self.next_seam(w).is_none_or(|t|t.id!=*id)){
+            if let Some(d)=&self.deck{d.seek(d.pos());}
+            if let Some((_,d,_))=self.pending_deck.take(){d.retire();}
         }
         self.crossfade(w);
         self.refresh_pics(w);

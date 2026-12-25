@@ -731,6 +731,14 @@ impl Player {
                         _ => [0.5, 0.5, 0.5, 0.5, 0., 0., 0., 0.],
                     };
                     p[..8].copy_from_slice(&base);
+                    let bands=match i {
+                        5=>Some([3,4,2,0,-2,-1,2,3,4,3]),
+                        6=>Some([-2,0,1,2,1,0,2,3,2,1]),
+                        7=>{p[5]=1.;p[7]=0.55;Some([-6,-4,-2,0,1,2,1,0,-2,-4])},
+                        8=>Some([1,2,1,-1,0,2,3,1,2,1]),
+                        _=>None
+                    };
+                    if let Some(db)=bands{for (v,g) in p[8..18].iter_mut().zip(db){*v=0.5+g as f32/24.;}}
                 }
                 if live{drop(p);s.controls(w);return}
                 let data = serde_json::to_vec(&(*p, s.length)).unwrap();

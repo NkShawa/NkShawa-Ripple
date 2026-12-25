@@ -31,17 +31,19 @@ global Skin {
     in-out property <bool> light;
     in-out property <bool> motion: true;
     in-out property <bool> glass: true;
+    in-out property <bool> frost;
+    in-out property <bool> soft-motion;
     out property <color> ink: light ? #241e2d : #fffefa;
     out property <color> sub: light ? #564454 : #e3dfe7;
     out property <color> line: light ? #ffffffbb : #ffffff37;
-    out property <color> film: light ? #fffaf585 : #ffffff15;
+    out property <color> film: frost ? (light ? #fffaf5bf : #ffffff29) : light ? #fffaf585 : #ffffff15;
     out property <color> over: light ? #ffffffde : #ffffff2e;
     out property <color> base: light ? #f9f2eb : #14131c;
     in-out property <color> chosen:#dac8ff;
     in-out property <bool> colored;
     out property <color> accent: colored ? (light ? chosen.darker(58%) : chosen.brighter(16%)) : light ? #934123 : #ffc192;
-    out property <duration> fast: motion ? 140ms : 0ms;
-    out property <duration> flow: motion ? 400ms : 0ms;
+    out property <duration> fast: motion ? (soft-motion ? 218ms : 140ms) : 0ms;
+    out property <duration> flow: motion ? (soft-motion ? 560ms : 400ms) : 0ms;
 }
 component Label inherits Text {
     color:Skin.ink; font-size:16px; font-weight:550;
@@ -92,8 +94,8 @@ component LiquidChoice inherits Rectangle {
     private property <int> target:index>=0 ? index : last;
     private property <float> front:target;
     private property <float> tail:target;
-    animate front{duration:Skin.motion ? 240ms : 0ms;easing:cubic-bezier(0.18,0.92,0.24,1.04);}
-    animate tail{duration:Skin.motion ? 305ms : 0ms;easing:cubic-bezier(0.28,0.79,0.22,1);}
+    animate front{duration:Skin.flow*0.6;easing:cubic-bezier(0.18,0.92,0.24,1.04);}
+    animate tail{duration:Skin.flow*0.78;easing:cubic-bezier(0.28,0.79,0.22,1);}
     private property <float> lane:clamp((front + tail)/2,0,max(0,names.length - 1));
     private property <float> show:index>=0 || over>=0 ? 1 : 0;
     animate show{duration:Skin.motion ? 130ms : 0ms;}
@@ -112,7 +114,7 @@ component LiquidChoice inherits Rectangle {
         background:Skin.glass ? @linear-gradient(115deg,#fffaf3,#f4eeff 60%,#e8dfff) : #fffafa;
         border-color:#ffffffac;border-width:1px;
         if Skin.glass:Rectangle{
-            x:self.height*2;y:parent.height - 3px;height:2px;width:parent.width - 8px;
+            x:4px;y:parent.height - 3px;height:2px;width:parent.width - 8px;
             background:@linear-gradient(90deg,transparent,Skin.accent.with-alpha(0.68),transparent);
         }
         if Skin.glass:Glint{light:clamp(0.5 + (root.tail - root.front)*0.65,0,1);opacity:0.92;}
@@ -597,6 +599,13 @@ export component App inherits Window {
     in-out property <bool> details;
     in-out property <bool> shuffle;
     in-out property <bool> repeat;
+    in-out property <bool> repeat-all;
+    in-out property <bool> gapless:true;
+    in-out property <bool> frost <=> Skin.frost;
+    in-out property <bool> soft-motion <=> Skin.soft-motion;
+    in-out property <bool> auto-updates;
+    in-out property <int> release-state;
+    in-out property <string> output-name;
     in-out property <bool> rpc;
     in-out property <bool> rpc-private:true;
     in-out property <bool> rpc-local;
@@ -2093,7 +2102,7 @@ export component App inherits Window {
             x:desk-panel.aside + 22px + (1 - reveal)*(j<root.desk ? -34px : 34px);y:73px + (1 - reveal)*12px;
             transform-scale:0.97 + 0.03*reveal;opacity:reveal*reveal;width:desk-panel.width - desk-panel.aside - 22px;height:desk-panel.height - 77px;
             background:Skin.film;border-color:Skin.line;border-width:1px;border-radius:32px;
-            Label{x:24px;y:12px;width:parent.width - 48px;height:41px;text:j==1 && !root.local-enabled ? Words.t("Plays") : name;font-size:25px;font-weight:700;}
+            Label{x:24px;y:12px;width:parent.width - 48px;height:41px;text:name;font-size:25px;font-weight:700;}
             if j==0:Rectangle{x:20px;y:58px;width:parent.width - 40px;height:parent.height - 74px;
                 Hint{x:3px;y:0;height:23px;width:parent.width;text:Words.t(root.dj-note);}
                 HorizontalLayout{x:0;y:32px;width:parent.width;height:41px;spacing:7px;
@@ -2119,13 +2128,8 @@ export component App inherits Window {
                     for a[k] in [Words.t("Queue"),Words.t("Playlist"),Words.t("Restore")]:Btn{width:(parent.width - 16px)/3;caption:a;active:k==0;disabled:k==2 ? !root.undoable : root.dj-rows.length==0;hit=>{root.studio(k==0 ? "apply" : k==1 ? "save-mix" : "undo",0,0);}}
                 }
             }
-            if j==1 && !root.local-enabled:VerticalLayout{x:22px;y:76px;width:parent.width - 44px;spacing:10px;
-                Option{label:Words.t("YouTube Music radio");note:Words.t("Add similar songs when the queue ends");checked:root.auto-mix;hit=>{root.act("automix",0);}}
-                Option{label:Words.t("Repeat song");checked:root.repeat;hit=>{root.act("repeat",0);}}
-                Option{label:Words.t("Level meter");checked:root.meters;hit=>{root.act("meters",0);}}
-            }
-            if j==1 && root.local-enabled:fx-pane:=SmoothScroll{x:21px;y:58px;width:parent.width - 42px;height:parent.height - 76px;content-height:max(self.height,1208px);
-                Hint{x:3px;y:0;height:23px;width:parent.width;text:Words.t("Your files   ·   Demucs and equalizer below ↓");}
+            if j==1:fx-pane:=SmoothScroll{x:21px;y:58px;width:parent.width - 42px;height:parent.height - 76px;content-height:max(self.height,1260px);
+                Hint{x:3px;y:0;height:23px;width:parent.width;text:Words.t("Audio effects")+"   ·   "+Words.t("Equalizer   ·   10 bands");}
                 LiquidChoice{x:0;y:33px;width:fx-pane.width;height:41px;index:-1;
                     names:[Words.t("Reset"),Words.t("Bass"),Words.t("Voice"),Words.t("Space"),Words.t("Karaoke")];
                     choose(i)=>{root.studio("preset",i,0);}}
@@ -2139,10 +2143,13 @@ export component App inherits Window {
                 Btn{x:0;y:444px;height:39px;width:145px;caption:Words.t("Crossfade");active:root.crossfade;hit=>{root.act("fade",0);}}
                 Range{x:166px;y:445px;width:parent.width - 240px;value:(root.fade-seconds - 1)/11;preview(v)=>{root.studio("live-length",0,v);}update(v)=>{root.studio("length",0,v);}}
                 Hint{x:parent.width - 62px;y:444px;height:39px;width:60px;text:root.fade-seconds+Words.t(" s");horizontal-alignment:right;}
-                Label{x:4px;y:505px;height:29px;text:"AI Vocal Remover";font-size:20px;font-weight:650;}
-                Hint{x:4px;y:540px;height:48px;width:parent.width - 8px;text:root.stem-note;wrap:word-wrap;}
-                Btn{x:0;y:596px;width:232px;active:true;caption:Words.t("Create instrumental");disabled:root.splitting;hit=>{root.studio("split",0,0);}}
-                Btn{x:242px;y:596px;width:151px;caption:Words.t("Studio folder");hit=>{root.studio("dir",0,0);}}
+                if root.local-enabled:Label{x:4px;y:505px;height:29px;text:"AI Vocal Remover";font-size:20px;font-weight:650;}
+                if root.local-enabled:Hint{x:4px;y:540px;height:48px;width:parent.width - 8px;text:root.stem-note;wrap:word-wrap;}
+                if root.local-enabled:Btn{x:0;y:596px;width:232px;active:true;caption:Words.t("Create instrumental");disabled:root.splitting;hit=>{root.studio("split",0,0);}}
+                if root.local-enabled:Btn{x:242px;y:596px;width:151px;caption:Words.t("Studio folder");hit=>{root.studio("dir",0,0);}}
+                if !root.local-enabled:Option{x:0;y:498px;width:fx-pane.width;label:Words.t("Level meter");checked:root.meters;hit=>{root.act("meters",0);}}
+                if !root.local-enabled:Option{x:0;y:576px;width:fx-pane.width;label:Words.t("Continue song radio");checked:root.auto-mix;hit=>{root.act("automix",0);}}
+                LiquidChoice{x:0;y:1195px;width:fx-pane.width;height:42px;index:-1;names:["Rock","Acoustic","Night","Pop"];choose(i)=>{root.studio("preset",5+i,0);}}
                 Label{x:4px;y:663px;height:34px;text:Words.t("Equalizer   ·   10 bands");font-size:20px;font-weight:650;}
                 for freq[i] in ["31","63","125","250","500","1k","2k","4k","8k","16k"]:Rectangle{
                     x:i*(fx-pane.width/10);width:fx-pane.width/10;y:710px;height:194px;
@@ -2243,7 +2250,7 @@ export component App inherits Window {
         if !root.mini:HorizontalLayout{
             x:parent.width - self.width - 17px;width:dock.slim ? 258px : 375px;height:46px;alignment:end;spacing:dock.slim ? 0px : 5px;
             if root.cloud-track:RatingButton{width:42px;height:42px;cloud:true;checked:root.liked;pending:root.rating-busy;plain:true;hit=>{root.act("like",0);}}
-            Btn {width:42px;plain:true;active:root.repeat;glyph:@image-url("../assets/repeat.svg");hint:Words.t("Repeat");hit=>{root.act("repeat",0);}}
+            Btn {width:42px;plain:true;active:root.repeat || root.repeat-all;glyph:@image-url("../assets/repeat.svg");hint:root.repeat ? Words.t("Repeat song") : root.repeat-all ? Words.t("Repeat queue") : Words.t("Repeat");hit=>{root.act("repeat",0);}}
             Btn {width:42px;plain:true;active:root.verse-open && root.page==0;glyph:@image-url("../assets/lyrics.svg");hint:Words.t("Lyrics");hit=>{root.act("lyrics",0);}}
             Btn {width:42px;plain:true;glyph:@image-url("../assets/queue.svg");hint:Words.t("Queue");hit=>{root.act("queue",0);}}
             Btn {width:42px;plain:true;glyph:root.volume>0 ? @image-url("../assets/volume.svg") : @image-url("../assets/mute.svg");hint:Words.t("Sound");hit=>{root.act("mute",0);}}
@@ -2327,10 +2334,14 @@ export component App inherits Window {
         Btn{opacity:clamp((root.sheet - 0.28)*3,0,1);x:parent.width - 46px;y:6px;glyph:@image-url("../assets/cross.svg");hit=>{root.act("back",0);}}
         options:=SmoothScroll{
             visible:root.sheet>0.245;
-            height:parent.height - 84px;y:74px;width:parent.width;content-height:max(self.height,root.local-enabled ? 3060px : 2720px);
+            height:parent.height - 84px;y:74px;width:parent.width;content-height:max(self.height,root.local-enabled ? 3490px : 3150px);
             private property <length> col-width:(self.width - 32px)/2;
             VerticalLayout{x:0px;y:(1 - panel.glide)*62px;width:options.col-width;spacing:9px;
                 Hint {opacity:panel.rollout(0);height:30px;text:Words.t("Appearance and playback");font-size:16px;}
+                Option{label:Words.t("Automatic updates");note:Words.t("Download on startup · Install manually");checked:root.auto-updates;hit=>{root.act("auto-updates",0);}}
+                Option{label:root.release-state==3 ? Words.t("Open updates folder") : Words.t("Check for updates");action:true;note:root.release-state==1 ? Words.t("Checking…") : root.release-state==2 ? Words.t("Up to date") : root.release-state==3 ? Words.t("Verified update ready") : root.release-state==4 ? Words.t("Update unavailable") : "NkShawa 9.1.0  ·  GitHub";hit=>{root.act("check-updates",0);}}
+                Option{label:Words.t("Frosted glass");checked:root.frost;hit=>{root.act("frost",0);}}
+                Option{label:Words.t("Gentle motion");checked:root.soft-motion;hit=>{root.act("soft-motion",0);}}
                 Option{reveal:panel.rollout(0);label:Words.t("Language");note:root.language-name;action:true;hit=>{root.tour-source={cx:self.absolute-position.x + self.width/2,cy:self.absolute-position.y + self.height/2,span:min(82px,self.width)};root.show-languages(true);}}
                 Option{reveal:panel.rollout(0);label:Words.t("Quick tour");note:Words.t("Replay the quick tour");action:true;hit=>{root.tour-source={cx:self.absolute-position.x + self.width/2,cy:self.absolute-position.y + self.height/2,span:min(82px,self.width)};root.show-languages(false);}}
                 Option{reveal:panel.rollout(0);label:Words.t("Studio");note:Words.t("AI DJ, sound, karaoke and stats");action:true;hit=>{root.studio("studio",0,0);}}
@@ -2373,6 +2384,9 @@ export component App inherits Window {
                 if root.windows-integration:Option{label:Words.t("Windows media controls");note:Words.t("Lock screen and headset buttons");checked:root.smtc;hit=>{root.act("smtc",0);}}
                 Option{label:"SponsorBlock";note:Words.t("Skip intros, outros and non-music sections");checked:root.skip-segments;hit=>{root.act("segments",0);}}
                 if root.local-enabled:Option{label:"ReplayGain";note:Words.t("Use file gain tags on next play");checked:root.replay-gain;hit=>{root.act("replay-gain",0);}}
+                Option{label:Words.t("Audio output");action:true;note:root.output-name=="" ? Words.t("System default") : root.output-name;hit=>{root.act("output",0);}}
+                Option{label:Words.t("Gapless playback");note:Words.t("For tracks ready to play");checked:root.gapless;hit=>{root.act("gapless",0);}}
+                Option{label:Words.t("Repeat");action:true;note:root.repeat ? Words.t("Repeat song") : root.repeat-all ? Words.t("Repeat queue") : Words.t("Off");hit=>{root.act("repeat",0);}}
                 Option{reveal:panel.rollout(10);label:Words.t("Crossfade");note:root.local-enabled ? Words.t("Change the duration in Studio") : Words.t("Smooth transitions between available tracks");checked:root.crossfade;hit=>{root.act("fade",0);}}
                 Option{reveal:panel.rollout(10);label:Words.t("Continue song radio");note:Words.t("Find similar songs at the end of the queue");checked:root.auto-mix;hit=>{root.act("automix",0);}}
                 Option{reveal:panel.rollout(10);label:Words.t("Local files");note:Words.t("Scan music on this PC");checked:root.local-enabled;hit=>{root.act("local-toggle",0);}}
