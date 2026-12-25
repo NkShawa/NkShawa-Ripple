@@ -231,6 +231,10 @@ pub fn first() -> bool {
         Err(err) => { eprintln!("NkShawa lock: {err}"); return false; }
     };
     if let Err(err) = file.try_lock() {
+        #[cfg(target_os = "linux")]
+        {
+            let _ = crate::linux_desktop::runtime::notify_existing_instance(&bridge::base());
+        }
         eprintln!("NkShawa: {err}");
         return false;
     }

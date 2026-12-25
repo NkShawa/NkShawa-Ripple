@@ -7,6 +7,24 @@ cd "$stage"/NkShawa-Ripple-*-linux-x86_64
 export HOME="$stage/home" XDG_DATA_HOME="$stage/data" LOCALAPPDATA="$stage/data"
 mkdir -p "$HOME" "$LOCALAPPDATA"
 ldd ./NkShawa
+# Exercise the packaged worker on a temporary bus without using a real desktop.
+timeout 20s dbus-run-session -- ./runtime/python -I -B -X utf8 -c '
+import json, subprocess
+with subprocess.Popen(["./runtime/python","-I","-B","-X","utf8","runtime/linux_mpris.py"],
+                      stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True) as child:
+    try:
+        event=json.loads(child.stdout.readline())
+        assert event.get("mpris"),event
+        base=["gdbus","call","--session","--dest","org.mpris.MediaPlayer2.nkshawa",
+              "--object-path","/org/mpris/MediaPlayer2","--method"]
+        result=subprocess.check_output(base+["org.freedesktop.DBus.Properties.Get",
+                                       "org.mpris.MediaPlayer2","Identity"],text=True)
+        assert "NkShawa" in result,result
+    finally:
+        child.stdin.close()
+        child.wait(timeout=5)
+'
+
 ./runtime/python -I -B -X utf8 -c 'import requests,ytmusicapi,yt_dlp,yt_dlp_ejs,mutagen,linux_vault,cryptography;print("Python dependencies OK")'
 ./runtime/python -I -B -X utf8 bridge.py </dev/null > "$stage/bridge.log"
 grep -E '"op": *"ready"' "$stage/bridge.log"

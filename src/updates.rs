@@ -13,6 +13,8 @@ impl Player {
                 .args([
                     "-I",
                     "-B",
+                    "-X",
+                    "utf8",
                     "-c",
                     include_str!("release_check.py"),
                     env!("CARGO_PKG_VERSION"),

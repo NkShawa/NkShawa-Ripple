@@ -9,6 +9,8 @@ mkdir -p "$root/runtime" "$root/licenses" "$root/docs" dist
 install -m755 target/release/NkShawa "$root/NkShawa"
 install -m755 scripts/linux/python "$root/runtime/python"
 install -m644 scripts/linux/linux_vault.py "$root/runtime/"
+install -m755 scripts/linux/linux_mpris.py "$root/runtime/"
+install -m644 scripts/linux/nkshawa.desktop "$root/nkshawa.desktop"
 install -m644 bridge.py scrobble.py services.py studio_tools.py requirements.txt docs/LINUX.md "$root/"
 install -m644 docs/service-signin.md "$root/docs/"
 install -m644 assets/flags/LICENSE.txt "$root/licenses/flag-icons.txt"

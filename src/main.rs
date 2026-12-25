@@ -22,6 +22,10 @@ mod bridge;
 mod discord;
 #[cfg(windows)]
 mod hotkeys;
+mod linux_desktop;
+mod video_player;
+mod backup;
+mod sync;
 mod platform;
 mod remote;
 use audio::{Deck, Report};
@@ -229,6 +233,9 @@ struct Player {
     commands: Sender<String>,
     inputs: Receiver<String>,
     remote: remote::Remote,
+    video: video_player::LocalVideoPlayer,
+    sync: sync::SyncManager,
+    pending_restore: Option<backup::BackupEnvelope>,
     phone_at: Instant,
     discord: discord::DiscordState,
     art: Sender<(String, bool)>,
@@ -273,7 +280,7 @@ impl Player {
             }
         }
         cfg.rate=cfg.rate.clamp(0,3);w.set_rate_slot(cfg.rate);
-        cfg.restore(w);w.set_output_name(cfg.output_name.as_str().into());desktop::apply_color(w,&cfg.color);
+        cfg.restore(w);if w.get_crossfade(){w.set_gapless(false);}w.set_output_name(cfg.output_name.as_str().into());desktop::apply_color(w,&cfg.color);
         let client=services::spotify_client();
         w.set_spotify_ready(client.is_some());
 
@@ -327,6 +334,9 @@ impl Player {
             commands,
             inputs,
             remote: Default::default(),
+            video: video_player::LocalVideoPlayer::new(),
+            sync: sync::SyncManager::default(),
+            pending_restore: None,
             phone_at: t,
             discord: discord::DiscordState::new(),
             art,
@@ -1357,6 +1367,7 @@ impl Player {
                 if self.deck.as_ref().is_some_and(|d| d.pos() > 4.) || self.past.is_empty() {
                     self.seek(w, 0.)
                 } else if let Some(t) = self.past.pop() {
+                    if w.get_repeat_all() && self.cfg.queue.last().is_some_and(|q|q.id==t.id){self.cfg.queue.pop();}
                     self.cfg.queue.insert(0, self.current());
                     self.shift_queue(w,0,true);
                     self.changed(w);
@@ -1365,6 +1376,7 @@ impl Player {
                 }
             }
             "pick" if i < self.cfg.queue.len() => {
+                self.rotate_queue(w);
                 let t = self.cfg.queue.remove(i);self.shift_queue(w,i,false);
                 self.changed(w);
                 let play = self.playable_track(&t);
@@ -1685,6 +1697,160 @@ impl Player {
                     Err(e) => self.note(w, &e),
                 }
             }
+            "video-folder"|"backup-folder"=>{
+                let dir=bridge::base().join("Studio").join(if k=="video-folder"{"Videos"}else{"Backups"});
+                if fs::create_dir_all(&dir).is_ok(){let _=Command::new(platform::OPEN).arg(dir).spawn();}
+            }
+            "video-open" => {
+                if !w.get_local_enabled(){return}
+                let dir = bridge::base().join("Studio").join("Videos");
+                let _ = fs::create_dir_all(&dir);
+                let list = video_player::scan_local_videos(&dir);
+                if let Some(info) = list.get(i) {
+                    desktop::stop_movie();
+                    match self.video.open(&info.path) {
+                        Ok(snap) => {w.set_video_active(true);w.set_video_title(snap.title.into());self.act(w,"settings",0);},
+                        Err(e) => self.note(w, &e),
+                    }
+                } else {
+                    self.note(w, "Add local MP4/WebM/MKV videos to Studio/Videos");
+                }
+            }
+            "video-play" => match self.video.toggle_play() {
+                Ok(playing) => self.note(w, if playing { "Video playing" } else { "Video paused" }),
+                Err(e) => self.note(w, &e),
+            },
+            "video-pause" => self.video.pause(),
+            "video-stop" => {
+                self.video.stop();w.set_video_active(false);
+                w.set_frame(Default::default());
+            }
+            "video-seek" => {
+                let target = (i as f32).max(0.0);
+                if let Err(e) = self.video.seek(target) {
+                    self.note(w, &e);
+                }
+            }
+            "backup-export" => {
+                let payload = self.build_backup_payload(w);
+                let dir = bridge::base().join("Studio").join("Backups");
+                let dest = dir.join(format!("nkshawa-backup-{}.json", backup::now_unix()));
+                match backup::export_backup(&dest, payload) {
+                    Ok(_) => self.note(w, "Backup saved (no tokens/sessions included)"),
+                    Err(e) => self.note(w, &e),
+                }
+            }
+            "backup-cancel"=>{self.pending_restore=None;w.set_preview_info("".into());}
+            "backup-preview" => {
+                self.pending_restore=None;w.set_preview_info("".into());
+                let dir = bridge::base().join("Studio").join("Backups");
+                let mut files: Vec<_> = fs::read_dir(&dir)
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .map(|e| e.path())
+                    .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("json"))
+                    .collect();
+                files.sort();
+                if let Some(latest) = files.last() {
+                    match backup::load_backup(latest) {
+                        Ok((env, prev)) => {
+                            self.pending_restore = Some(env);
+                            w.set_preview_info(format!("{} · {} playlists · {} saved",prev.device_name,prev.playlists,prev.saved_tracks).into());
+                            self.note(
+                                w,
+                                &format!(
+                                    "Backup ready: {} playlists, {} saved (no tokens). Confirm restore.",
+                                    prev.playlists, prev.saved_tracks
+                                ),
+                            );
+                        }
+                        Err(e) => self.note(w, &e),
+                    }
+                } else {
+                    self.note(w, "No backup files in Studio/Backups");
+                }
+            }
+            "backup-apply" => {
+                w.set_preview_info("".into());
+                if let Some(env) = self.pending_restore.take() {
+                    match backup::verify_envelope(&env) {
+                        Ok(_) => {
+                            let local = self.build_backup_payload(w);
+                            let merged = backup::merge_payloads(&local, &env.payload);
+                            self.apply_backup_payload(w, merged);
+                            self.note(w, "Backup restored cleanly");
+                        }
+                        Err(e) => self.note(w, &e),
+                    }
+                } else {
+                    self.note(w, "Preview a backup before restoring");
+                }
+            }
+            "sync-pull"=>{
+                self.pending_restore=None;w.set_preview_info("".into());
+                if w.get_pair_busy(){return}
+                let pair=w.get_pair_input().to_string();w.set_pair_input("".into());w.set_pair_busy(true);
+                let post=self.post.clone();
+                std::thread::spawn(move||{
+                    let result=sync::pull(&pair).ok();
+                    let _=post.send(json!({"op":"preview-pair","data":result}));
+                });
+            }
+            "sync-start" => {
+                let mut payload = self.build_backup_payload(w);
+                payload.queries.clear(); payload.rules.clear();payload.flags=json!({});
+                payload.bookmarks.retain(|key,_|!key.contains(['/', '\\',':']));
+                payload.lyric_ms.retain(|key,_|!key.contains(['/', '\\',':']));
+                for list in payload.playlists.iter_mut().map(|(_,v)|v).chain(std::iter::once(&mut payload.saved)){
+                    list.retain(|t|t.kind=="song");
+                    for t in list{t.url.clear();t.art.clear();}
+                }
+                match self.sync.start(payload, true) {
+                    Ok(info) => w.set_pair_code(format!("{} {}",info.url.trim_start_matches("http://"),info.code).into()),
+                    Err(e) => self.note(w, &e),
+                }
+            }
+            "sync-stop" => {
+                self.sync.stop();w.set_pair_code("".into());
+                self.note(w, "Device sync stopped");
+            }
+            "sync-approve" => {
+                if let Some(prop) = self.sync.pending_proposal() {
+                    match self.sync.approve_proposal(&prop.proposal_id) {
+                        Ok(incoming) => {
+                            let local = self.build_backup_payload(w);
+                            let merged = backup::merge_payloads(&local, &incoming);
+                            self.apply_backup_payload(w, merged);
+                            self.note(w, &format!("Synced with {} (explicit consent)", prop.peer_device));
+                        }
+                        Err(e) => self.note(w, &e),
+                    }
+                } else {
+                    self.note(w, "No pending sync proposal");
+                }
+            }
+            "sync-reject" => {
+                let _ = self.sync.reject_proposal();
+                self.note(w, "Sync proposal rejected");
+            }
+            _ if k.starts_with("remote-seek:") => {
+                if let Ok(frac) = k["remote-seek:".len()..].parse::<f32>() {
+                    self.seek(w, frac.clamp(0.0, 1.0));
+                }
+            }
+            _ if k.starts_with("remote-vol:") => {
+                if let Ok(vol) = k["remote-vol:".len()..].parse::<f32>() {
+                    self.gain(w, vol.clamp(0.0, 1.0));
+                }
+            }
+            _ if k.starts_with("remote-queue:") => {
+                if let Ok(idx) = k["remote-queue:".len()..].parse::<usize>() {
+                    if idx < self.cfg.queue.len() {
+                        self.act(w, "pick", idx);
+                    }
+                }
+            }
             "mini" => {
                 let m = !w.get_mini();
                 if m {
@@ -1802,6 +1968,16 @@ impl Player {
     }
 
     fn message(&mut self, w: &App, mut v: Value) {
+        if v["op"]=="preview-pair"{
+            w.set_pair_busy(false);
+            if let Ok(env)=serde_json::from_value::<backup::BackupEnvelope>(v["data"].take()){
+                if let Ok(preview)=backup::verify_envelope(&env){
+                    w.set_preview_info(format!("{} · {} playlists · {} saved",preview.device_name,preview.playlists,preview.saved_tracks).into());
+                    self.pending_restore=Some(env);return
+                }
+            }
+            self.note(w,"Не вдалося з’єднатися. Перевір код і мережу.");return
+        }
         if v["op"]=="release-status"{w.set_release_state(v["status"].as_i64().unwrap_or(4) as i32);return}
         if self.flow_event(w,&v){return}
         if self.media_event(w,&v){return}
@@ -2081,8 +2257,86 @@ impl Player {
             _ => {}
         }
     }
+    fn build_backup_payload(&self, w: &App) -> backup::BackupPayload {
+        let to_track = |t: &Item| backup::BackupTrack {
+            id: t.id.clone(),
+            kind: t.kind.clone(),
+            source: t.source.clone(),
+            title: t.title.clone(),
+            artist: t.artist.clone(),
+            album: t.album.clone(),
+            artist_id: t.artist_id.clone(),
+            duration: t.duration,
+            art: t.art.clone(),
+            url: String::new(),
+            replay_db: t.replay_db,
+        };
+        backup::BackupPayload {
+            version: backup::BACKUP_VERSION,
+            created_at: backup::now_unix(),
+            device_name: std::env::var("COMPUTERNAME")
+                .or_else(|_| std::env::var("HOSTNAME"))
+                .unwrap_or_else(|_| "NkShawa-Device".into()),
+            language: self.cfg.language.clone(),
+            color: self.cfg.color.clone(),
+            rate: self.cfg.rate,
+            volume: Some(w.get_volume()),
+            flags: backup::sanitize_flags(&self.cfg.flags),
+            playlists: self
+                .cfg
+                .playlists
+                .iter()
+                .map(|(n, list)| (n.clone(), list.iter().map(to_track).collect()))
+                .collect(),
+            saved: self.cfg.saved.iter().map(to_track).collect(),
+            bookmarks: self.cfg.bookmarks.clone(),
+            lyric_ms: self.cfg.lyric_ms.clone(),
+            queries: self.cfg.queries.clone(),
+            rules: self.cfg.rules.clone(),
+        }
+    }
+    fn apply_backup_payload(&mut self, w: &App, merged: backup::BackupPayload) {
+        let from_track = |t: backup::BackupTrack| Item {
+            replay_db: t.replay_db,
+            source: t.source,
+            title: t.title,
+            artist: t.artist,
+            album: t.album,
+            artist_id: t.artist_id,
+            kind: t.kind,
+            id: t.id,
+            duration: t.duration,
+            art: t.art,
+            url: t.url,
+        };
+        self.cfg.playlists = merged
+            .playlists
+            .into_iter()
+            .map(|(n, list)| (n, list.into_iter().map(from_track).collect()))
+            .collect();
+        self.cfg.saved = merged.saved.into_iter().map(from_track).collect();
+        self.cfg.bookmarks = merged.bookmarks;
+        self.cfg.lyric_ms = merged.lyric_ms;
+        self.cfg.queries = merged.queries;
+        self.cfg.rules = merged.rules;
+        self.update_lists(w);
+        self.save();
+    }
     fn tick(&mut self, w: &App) {
-        desktop::movie(w);
+        if !w.get_pair_code().is_empty() && !self.sync.is_active(){w.set_pair_code("".into());}
+        if self.video.is_active() {
+            if let Some(frame) = self.video.take_frame() {
+                w.set_frame(Image::from_rgba8(
+                    slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
+                        &frame.rgba,
+                        frame.width,
+                        frame.height,
+                    ),
+                ));
+            }
+        } else {
+            desktop::movie(w);
+        }
         self.remember_long(w,false);
         if (w.get_page()==0 || self.deck.is_some() || w.get_buffering()) && w.get_live_station().id.is_empty() && !w.get_dirty_text() && self.cfg.current.as_ref().is_some_and(|t|t.track() && t.id!=self.verse_id) {
             self.lyrics(w);
@@ -2220,6 +2474,31 @@ impl Player {
         if w.get_phone_on() && self.phone_at.elapsed().as_secs() >= 1800 {
             w.set_phone_on(false)
         }
+        if self.remote.is_active() {
+            let song = w.get_song();
+            let pos = self.deck.as_ref().map_or(0.0, |d| d.pos());
+            let queue = self
+                .cfg
+                .queue
+                .iter()
+                .take(12)
+                .map(|t| remote::RemoteQueueItem {
+                    title: t.title.clone(),
+                    artist: t.artist.clone(),
+                })
+                .collect();
+            self.remote.update_snapshot(remote::RemoteSnapshot {
+                title: song.title.to_string(),
+                artist: song.by.to_string(),
+                album: song.extra.to_string(),
+                playing: w.get_playing(),
+                position: pos,
+                duration: self.duration,
+                volume: w.get_volume(),
+                repeat: w.get_repeat(),
+                queue,
+            });
+        }
         if !w.get_message().is_empty() && self.notice.elapsed().as_secs() > 5 {
             w.set_message("".into())
         }
@@ -2253,7 +2532,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if !desktop::first(){return Ok(())}
     use slint::winit_030::WinitWindowAccessor;
     let w = App::new()?;
-    w.set_windows_integration(cfg!(windows));
+    w.set_linux_desktop(cfg!(target_os="linux"));
+    w.set_windows_integration(cfg!(any(windows, target_os = "linux")));
     {
         use slint::winit_030::{WinitWindowAccessor,EventResult,winit::event::{WindowEvent,MouseButton,ElementState}};
         let weak=w.as_weak();
@@ -2277,6 +2557,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let captions=Rc::new(CaptionWindow::new()?);
     language::install(&w,&captions,&state.borrow().cfg);
     let _tray=desktop::start(&w);
+    #[cfg(target_os = "linux")]
+    let _linux_desktop = linux_desktop::runtime::start(
+        &w,
+        state.borrow().commands.clone(),
+        state.borrow().post.clone(),
+    );
     w.on_roman(|s|desktop::latin(s.as_str()).into());
     let show=captions.clone();
     let app=w.as_weak();

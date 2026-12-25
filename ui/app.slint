@@ -460,7 +460,7 @@ component Option inherits Rectangle {
             animate background{duration:Skin.fast;}
             Rectangle{
                 private property <float> slide:root.checked ? 1 : 0;
-                animate slide{duration:Skin.motion ? 325ms : 0ms;easing:cubic-bezier(0.28,1.24,0.34,1);}
+                animate slide{duration:Skin.flow*0.81;easing:cubic-bezier(0.28,1.24,0.34,1);}
                 private property <float> stretch:sin(clamp(slide,0,1)*180deg);
                 height:21px - stretch*2px;width:21px + stretch*8px;border-radius:11px;
                 background:Skin.glass ? @linear-gradient(145deg,#fff,#fff8f1 45%,#ebe4ff) : #fff;
@@ -535,6 +535,7 @@ export component App inherits Window {
     private property <bool> can-search:name-filter!="" || ((kind-filter==0 || kind-filter==2) && by-filter!="") || (kind-filter==0 && album-filter!="");
     function close-advanced(){root.advanced-open=false;focus.focus();}
     function run-advanced(){if root.can-search {root.act("advanced",0);}}
+    in property <bool> linux-desktop;
     in property <bool> windows-integration:true;
     in-out property <bool> smtc:true;
     in-out property <bool> skip-segments;
@@ -678,6 +679,12 @@ export component App inherits Window {
     in-out property <bool> colored <=> Skin.colored;
     in-out property <string> hex-color;
     in-out property <bool> theme-sync;
+    in-out property <bool> video-active;
+    in-out property <string> video-title;
+    in-out property <string> preview-info;
+    in-out property <string> pair-input;
+    in-out property <string> pair-code;
+    in-out property <bool> pair-busy;
     in-out property <bool> cinema;
     in-out property <image> frame;
     in-out property <bool> working;
@@ -2334,7 +2341,7 @@ export component App inherits Window {
         Btn{opacity:clamp((root.sheet - 0.28)*3,0,1);x:parent.width - 46px;y:6px;glyph:@image-url("../assets/cross.svg");hit=>{root.act("back",0);}}
         options:=SmoothScroll{
             visible:root.sheet>0.245;
-            height:parent.height - 84px;y:74px;width:parent.width;content-height:max(self.height,root.local-enabled ? 3490px : 3150px);
+            height:parent.height - 84px;y:74px;width:parent.width;content-height:max(self.height,root.local-enabled ? 4120px : 3710px);
             private property <length> col-width:(self.width - 32px)/2;
             VerticalLayout{x:0px;y:(1 - panel.glide)*62px;width:options.col-width;spacing:9px;
                 Hint {opacity:panel.rollout(0);height:30px;text:Words.t("Appearance and playback");font-size:16px;}
@@ -2367,6 +2374,7 @@ export component App inherits Window {
                 if root.windows-integration:Option{label:Words.t("Close to tray");checked:root.to-tray;hit=>{root.act("tray",0);}}
                 Option{label:Words.t("Click-through lyrics");checked:root.through;hit=>{root.lock-hud();}}
                 Option{label:Words.t("Latin script");checked:root.latin;hit=>{root.act("latin",0);}}
+                if root.local-enabled:LiquidChoice{height:46px;index:-1;names:[Words.t("Video folder"),Words.t("Play visual")];choose(i)=>{root.act(i==0 ? "video-folder" : "video-open",0);}}
                 Option{label:Words.t("Video background");note:"Backgrounds · MP4 / WebM · FFmpeg";checked:root.cinema;hit=>{root.act("cinema",0);}}
                 Option{label:Words.t("Discord cover colors");note:"Vencord · Vesktop · BetterDiscord";checked:root.theme-sync;hit=>{root.act("theme-sync",0);}}
                 Option{label:Words.t("Open studio folder");note:"Backgrounds · Playlists · Themes";action:true;hit=>{root.act("folder",0);}}
@@ -2381,7 +2389,7 @@ export component App inherits Window {
                     Label{x:13px;y:0px;height:26px;font-weight:670;text:Words.t("Playback speed");}
                     LiquidChoice{x:0;y:31px;width:parent.width;names:root.rates;index:root.rate-slot;choose(i)=>{root.act("rate",i);}}
                 }
-                if root.windows-integration:Option{label:Words.t("Windows media controls");note:Words.t("Lock screen and headset buttons");checked:root.smtc;hit=>{root.act("smtc",0);}}
+                if root.windows-integration:Option{label:root.linux-desktop ? "MPRIS · Linux" : Words.t("Windows media controls");note:Words.t("Lock screen and headset buttons");checked:root.smtc;hit=>{root.act("smtc",0);}}
                 Option{label:"SponsorBlock";note:Words.t("Skip intros, outros and non-music sections");checked:root.skip-segments;hit=>{root.act("segments",0);}}
                 if root.local-enabled:Option{label:"ReplayGain";note:Words.t("Use file gain tags on next play");checked:root.replay-gain;hit=>{root.act("replay-gain",0);}}
                 Option{label:Words.t("Audio output");action:true;note:root.output-name=="" ? Words.t("System default") : root.output-name;hit=>{root.act("output",0);}}
@@ -2431,6 +2439,16 @@ export component App inherits Window {
                     Entry{x:21px;width:parent.width - 100px;color:Skin.ink;vertical-alignment:center;single-line:true;text <=> root.rpc-id;accepted=>{root.act("saveid",0);}}
                     Btn{x:parent.width - 53px;glyph:@image-url("../assets/check.svg");hint:Words.t("Save");hit=>{root.act("saveid",0);}}
                 }
+                Hint{height:30px;text:Words.t("Library backups");font-size:16px;}
+                LiquidChoice{height:46px;index:-1;names:[Words.t("Save"),Words.t("Folder"),Words.t("Latest")];choose(i)=>{root.act(i==0 ? "backup-export" : i==1 ? "backup-folder" : "backup-preview",0);}}
+                Option{label:Words.t("Share library");checked:root.pair-code!="";note:root.pair-code!="" ? root.pair-code : Words.t("Trusted Wi-Fi · HTTP · 10 min");hit=>{root.act(root.pair-code=="" ? "sync-start" : "sync-stop",0);}}
+                Hint{height:24px;text:Words.t("Receive · IP:port and code");}
+                Rectangle{height:46px;border-radius:23px;background:Skin.film;border-width:1px;border-color:Skin.line;
+                    Entry{x:14px;width:parent.width - 126px;height:parent.height;text<=>root.pair-input;accepted=>{root.act("sync-pull",0);}}
+                    Btn{x:parent.width - 106px;width:104px;height:42px;caption:Words.t("Preview");disabled:root.pair-busy;hit=>{root.act("sync-pull",0);}}
+                }
+                if root.preview-info!="":Hint{height:42px;text:root.preview-info;wrap:word-wrap;}
+                if root.preview-info!="":LiquidChoice{height:46px;index:-1;names:[Words.t("Merge library"),Words.t("Cancel")];choose(i)=>{root.act(i==0 ? "backup-apply" : "backup-cancel",0);}}
                 Option{reveal:panel.rollout(6);label:Words.t("Phone remote");note:root.phone-on ? root.phone : Words.t("Private Wi-Fi  ·  30 minutes");checked:root.phone-on;hit=>{root.act("phone",0);}}
                 Hint{opacity:panel.rollout(0);height:30px;font-size:16px;text:Words.t("Plugin Store   ·   Built-in extensions");}
                 Option{reveal:panel.rollout(7);label:Words.t("Large text");note:Words.t("Larger type on the lyrics screen");checked:root.large-type;hit=>{root.act("large-type",0);}}
@@ -2441,6 +2459,13 @@ export component App inherits Window {
         }
     }
     }
+    }
+    if root.video-active && !root.mini:Rectangle{
+        background:#090910;TouchArea{}
+        Image{source:root.frame;image-fit:contain;height:parent.height - 105px;y:0;width:parent.width;}
+        Label{x:24px;y:20px;width:parent.width - 48px;height:32px;text:root.video-title;color:#fff;}
+        LiquidChoice{smoked:true;y:parent.height - 82px;width:min(500px,parent.width - 32px);height:54px;index:-1;
+            names:[Words.t("Play / pause"),Words.t("Restart"),Words.t("Close")];choose(i)=>{root.act(i==0 ? "video-play" : i==1 ? "video-seek" : "video-stop",0);}}
     }
     if root.sheet>0 && !root.mini:Rectangle{
         x:parent.width - 63px;y:root.browse ? 22px : 11px;width:44px;height:44px;

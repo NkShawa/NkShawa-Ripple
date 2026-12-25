@@ -20,7 +20,7 @@ jobs:
       - name: System libraries
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y libasound2-dev libxkbcommon-dev libxkbcommon-x11-0 libxkbcommon-x11-dev libxcursor1 libxi6 libxrandr2 libwayland-dev libfontconfig1-dev libgl1-mesa-dri xvfb xauth xdotool python3-venv python3-cryptography libsecret-tools imagemagick
+          sudo apt-get install -y libasound2-dev libxkbcommon-dev libxkbcommon-x11-0 libxkbcommon-x11-dev libxcursor1 libxi6 libxrandr2 libwayland-dev libfontconfig1-dev libgl1-mesa-dri xvfb xauth xdotool python3-venv python3-cryptography libsecret-tools imagemagick python3-gi gir1.2-glib-2.0 dbus-daemon libglib2.0-bin
           rustup update stable --no-self-update
           rustup default stable
       - uses: actions/cache/restore@v5

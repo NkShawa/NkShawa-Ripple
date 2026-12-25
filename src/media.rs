@@ -157,6 +157,50 @@ impl Player {
                 }
             }
         }
+        #[cfg(target_os = "linux")]
+        if !active || !w.get_smtc() {
+            if self.media.last.take().is_some() {
+                crate::linux_desktop::runtime::send_worker(json!({"op": "clear"}));
+            }
+        } else if let Some(t) = &self.cfg.current {
+            let pos = self.deck.as_ref().unwrap().pos();
+            let next = !self.cfg.queue.is_empty();
+            let key = (
+                self.epoch,
+                w.get_playing(),
+                next,
+                pos as u32,
+                self.duration as u32,
+                self.cfg.rate,
+            );
+            if self.media.last != Some(key) {
+                let cover_path = if t.art.len() == 36
+                    && t.art.bytes().all(|b| b.is_ascii_hexdigit())
+                {
+                    let p = bridge::base().join("Covers").join(&t.art);
+                    p.is_file().then_some(p)
+                } else {
+                    None
+                };
+                let payload = crate::linux_desktop::MprisPayload {
+                    epoch: self.epoch,
+                    title: t.title.clone(),
+                    artist: t.artist.clone(),
+                    album: t.album.clone(),
+                    cover_path,
+                    playing: w.get_playing(),
+                    next,
+                    position: pos,
+                    duration: self.duration,
+                    rate: flow::speed(self.cfg.rate) as f64,
+                    volume: w.get_volume(),
+                };
+                crate::linux_desktop::runtime::send_worker(
+                    crate::linux_desktop::encode_state_message(&payload),
+                );
+                self.media.last = Some(key);
+            }
+        }
         if !active || !w.get_skip_segments(){
             self.media.requested=None;
             self.media.skips.clear();
@@ -200,6 +244,7 @@ impl Player {
                     "next" if !self.cfg.queue.is_empty()=>self.act(w,"next",0),
                     "stop"=>self.stop(w),
                     "seek" if self.duration>0.=>if let Some(t)=v["time"].as_f64(){self.seek(w,t as f32/self.duration)},
+                    "volume"=>if let Some(vol)=v["volume"].as_f64(){self.gain(w,vol as f32)},
                     _=>{}
                 }
             }

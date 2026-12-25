@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=NkShawa Ripple
+Comment=Music player for YouTube Music, local audio, and local video
+Exec=NkShawa
+Icon=nkshawa
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+StartupWMClass=NkShawa
+MimeType=audio/mpeg;audio/flac;audio/ogg;audio/mp4;audio/wav;video/mp4;video/webm;video/x-matroska;
+Keywords=music;audio;player;lyrics;mpris;
