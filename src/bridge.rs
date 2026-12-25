@@ -105,7 +105,7 @@ extern "system" {
 }
 pub fn choose(id: String, tx: Sender<Value>, files: String, link: String) {
     thread::spawn(move || {
-        let filter: Vec<_> = format!("{files}\0*.m4a;*.aac;*.wav;*.ogg;*.flac;*.mp3\0\0")
+        let filter: Vec<_> = format!("{files}\0*.m4a;*.aac;*.wav;*.ogg;*.opus;*.flac;*.mp3\0\0")
             .encode_utf16()
             .collect();
         let title: Vec<_> = format!("NkShawa · {link}\0").encode_utf16().collect();

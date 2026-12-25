@@ -50,7 +50,7 @@ py -3.15 -m pip install --no-compile --no-deps --target runtime\packages -r requ
 .\runtime\python.exe -I -B -X utf8 -c "import requests, mutagen, ytmusicapi, yt_dlp"
 ```
 
-Use a clean directory for each new runtime to avoid mixing package versions. The pinned dependencies match the portable release.
+Use a clean directory for each new runtime to avoid mixing package versions. The pinned dependencies match the portable release. FFmpeg and Deno are separate optional executables. Place ffmpeg.exe beside the player for local Opus decoding and video backgrounds. See [service configuration](service-signin.md) for the optional account integrations.
 
 ## 4. Run tests and package the build
 

@@ -89,9 +89,9 @@ impl Player {
             self.listening.generation = generation;
             self.listening.play = None;
         }
-        w.set_fm_user(strval(v, "fm").into());
+
         w.set_brainz_user(strval(v, "lb").into());
-        w.set_fm_pending(v["authorizing"] == true);
+
         w.set_scrobbling(v["enabled"] == true);
         w.set_scrobble_count(v["pending"].as_i64().unwrap_or(0) as i32);
         let status = strval(v, "status");
@@ -112,7 +112,7 @@ impl Player {
             w.set_scrobble_status("Service unavailable".into());
             return;
         }
-        if !matches!(action, "fm-create" | "lb-settings") {
+        if action!="lb-settings" {
             self.listening.waiting = Some(Instant::now());
             w.set_scrobble_busy(true);
             w.set_scrobble_status("Connecting…".into());
@@ -333,7 +333,7 @@ pub(super) fn check(w: &App, state: Rc<RefCell<Player>>) -> slint::Timer {
                 }
                 2 => {
                     snap(1);
-                    w.set_listen_tab(1);
+
                 }
                 3 => {
                     snap(2);
@@ -392,8 +392,8 @@ pub(super) fn check(w: &App, state: Rc<RefCell<Player>>) -> slint::Timer {
                     assert_eq!(w.get_queue().row_count(), 4);
                     w.invoke_select_language("en".into());
                     w.set_settings_open(true);
-                    w.set_listen_tab(0);
-                    w.set_fm_pending(true);
+
+
                     w.set_listen_pane(true);
                 }
                 9 => {

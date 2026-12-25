@@ -1,5 +1,5 @@
 <p align="center"><img src="assets/icon.png" width="84" alt="NkShawa"></p>
-<h1 align="center">NkShawa · Ripple</h1>
+<h1 align="center">NkShawa · Ripple 9.0.0</h1>
 <p align="center">
   <a href="README.md" title="English"><img alt="English" src="docs/buttons/en-active.svg" width="101" height="32"></a>
   <a href="docs/uk/README.md" title="Українська"><img alt="Українська" src="docs/buttons/uk.svg" width="126" height="32"></a>
@@ -25,6 +25,8 @@
 ![NkShawa home with the current track, queue and recommendations](docs/home.png)
 
 Search your YouTube Music library, build a queue with AI DJ and adjust the sound in Studio. NkShawa also finds radio stations by name. The player runs in a native window. Google sign-in opens a separate browser window.
+
+[What changed in 9.0.0](CHANGELOG.md) · [Spotify and Apple Music setup](docs/service-signin.md)
 
 ## Get started
 
@@ -62,7 +64,7 @@ Select a station card to open its directory entry. **Listen live** is available 
 | --- | --- |
 | Like a song on YouTube Music | Select the thumbs-up in the player. Select it again to remove the like. Check **Library → Liked music**. |
 | Save a favorite on this PC | Use the heart or **⋯ → Save to NkShawa favorites**. It has no effect on your Google likes. |
-| Track listens | Open **Settings → Scrobbling** to connect [Last.fm or ListenBrainz](Guide.md#scrobbling). |
+| Track listens | Open **Settings → Scrobbling** to connect [ListenBrainz](Guide.md#scrobbling). |
 | Organize upcoming songs | Under **Up next**, choose **Edit** to save a playlist, remove duplicates, clear the queue or undo the last cleanup. |
 | Build a mix | In **Studio → AI DJ**, start from a song, your likes or your history. Reorder the results before replacing the queue. |
 | Adjust the sound | In **Studio → Sound**, choose a preset, edit the equalizer and set the crossfade duration. |

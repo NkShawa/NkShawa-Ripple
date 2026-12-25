@@ -183,3 +183,5 @@ mod tests {
         }
     }
 }
+
+pub(super) fn translation_language(code:&str)->&'static str {language(code).english}

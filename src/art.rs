@@ -141,6 +141,10 @@ pub fn worker() -> (Sender<(String, bool)>, Receiver<Art>) {
                 if let Some(pic) = super::station_logo::load(id) {
                     a.thumb = pic;
                 }
+            } else if let Some(id) = key.strip_prefix("banner:") {
+                if let Some(pic) = read(id) {
+                    a.thumb = pic.thumbnail(1600, 850).to_rgba8();
+                }
             } else if let Some(id) = key.strip_prefix("gallery:") {
                 if let Some(pic)=read(id){
                     let side=pic.width().min(pic.height()).min(900);

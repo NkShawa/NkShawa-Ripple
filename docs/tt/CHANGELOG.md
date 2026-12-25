@@ -20,6 +20,12 @@
 
 # Үзгәрешләр
 
+## [9.0.0 · Ripple](https://github.com/NkShawa/NkShawa-Ripple/releases/tag/v9.0.0)
+
+8.1.4 версиясеннән соң арадаш җыелмалар сынау өчен чыгарылды. 9.0.0 версиясендә плеер, синхрон җыр сүзләре һәм китапханә яңартылды.
+
+[English](../../CHANGELOG.md) · [Українська](../uk/CHANGELOG.md)
+
 ## [8.1.4 · Ripple](https://github.com/NkShawa/NkShawa-Ripple/releases/tag/v8.1.4)
 
 - Last.fm һәм ListenBrainz өчен [скробблинг](Guide.md#scrobbling). Хосусый сеанс скробблингны, Discord статусын, җирле тарихны һәм статистиканы туктатып тора.

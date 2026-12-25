@@ -20,6 +20,12 @@
 
 # Deñişiklikler
 
+## [9.0.0 · Ripple](https://github.com/NkShawa/NkShawa-Ripple/releases/tag/v9.0.0)
+
+8.1.4-ten soñ aralıq sürümler sınav içün çıqtı. 9.0.0-da oynatıcı, sinhron şarqı sözleri ve kitaphane yañartıldı.
+
+[English](../../CHANGELOG.md) · [Українська](../uk/CHANGELOG.md)
+
 ## [8.1.4 · Ripple](https://github.com/NkShawa/NkShawa-Ripple/releases/tag/v8.1.4)
 
 - Last.fm ve ListenBrainz içün [skrobbling](Guide.md#scrobbling). Gizli oturım skrobblingni, Discord vaziyetini, yerli tarihnı ve statistikanı toqtata.

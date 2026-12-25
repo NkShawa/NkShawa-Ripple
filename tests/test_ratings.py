@@ -19,6 +19,7 @@ class AccountTest(unittest.TestCase):
         self.addCleanup(g['db'].close)
         self.events = []
         g['emit'] = lambda **kw: self.events.append(kw)
+        self.client = g['YTMusic']
         g['YTMusic'] = Mock()
         self.yt = g['YTMusic'].return_value
         self.yt.rate_song.return_value = {}
@@ -36,6 +37,164 @@ class AccountTest(unittest.TestCase):
         req.update(kw)
         self.g['handle_ratings'](req, self.g['revision'])
         return self.events[-1]
+
+    def test_sign_in_message_is_not_a_network_failure(self):
+        message = {"button": {"buttonRenderer": {"navigationEndpoint": {"signInEndpoint": {}}}}}
+        section = {"itemSectionRenderer": {"contents": [{"messageRenderer": message}]}}
+        content = {"sectionListRenderer": {"contents": [section]}}
+        tabs = [{"tabRenderer": {"content": content}}]
+        body = {"contents": {"singleColumnBrowseResultsRenderer": {"tabs": tabs}}}
+        # Use the bundled playlist parser and a synthetic HTTP 200 response.
+        with patch.object(self.g["BaseYTMusic"], "_send_request", return_value=body):
+            yt = self.client(location="UA", requests_session=self.g["Http"]())
+            with self.assertRaises(self.g["SessionUnavailable"]):
+                yt.get_playlist("LM", limit=None)
+        self.yt.get_liked_songs.side_effect = self.g["SessionUnavailable"]()
+        event = self.call("likes")
+        self.assertTrue(event["reauth"])
+        self.assertEqual(self.events[-2]["task"], "ratings")
+        self.assertEqual(self.g["store"](), self.pack)
+        message.clear()
+        self.assertFalse(self.g["requires_signin"](body))
+
+    def test_anonymous_library_does_not_replace_saved_account(self):
+        self.yt.get_account_info.side_effect = KeyError("account")
+        self.yt.get_library_playlists.return_value = []
+        self.yt.get_liked_songs.side_effect = self.g["SessionUnavailable"]()
+        with patch.dict(self.g, build_browser_headers=Mock(return_value={})):
+            with self.assertRaises(self.g["SessionUnavailable"]):
+                self.g["verify_and_save_cookie"]("dummy")
+        self.assertEqual(self.g["store"](), self.pack)
+        self.yt.get_library_playlists.assert_not_called()
+
+    def test_unexpected_layout_is_not_signout(self):
+        self.yt.get_liked_songs.side_effect = KeyError("unknown layout")
+        event = self.call("likes")
+        self.assertFalse(event["reauth"])
+        self.assertNotIn("мережу", event["msg"])
+
+    def test_guest_bootstrap_cannot_overwrite_profile(self):
+        g = self.g
+        http = g['BrowserHttp']()
+        reply = g['requests'].Response()
+        reply.status_code = 200
+        reply.url = 'https://music.youtube.com/'
+        reply.cookies.set('sid','guest',domain='.youtube.com',secure=True)
+        with patch.object(g['Http'], 'request', return_value=reply):
+            http.get(reply.url,headers={'User-Agent':'test'})
+            self.assertFalse(http.updates)
+            self.assertEqual(http.renewed('sid=original'),'sid=original')
+            reply.url += 'youtubei/v1/browse'
+            reply._content = b'{"responseContext":{"mainAppWebResponseContext":{"loggedOut":true}}}'
+            http.post(reply.url,headers={'Authorization':'test','cookie':'sid=original'})
+            self.assertFalse(http.updates)
+            reply._content = b'{"error":"invalid"}'
+            http.post(reply.url,headers={'Authorization':'test','cookie':'sid=original'})
+            self.assertFalse(http.updates)
+
+    def test_authentication_rejects_redirected_cookies(self):
+        g=self.g
+        http=g['BrowserHttp']()
+        reply=g['requests'].Response()
+        reply.url='https://music.youtube.com/youtubei/v1/browse'
+        reply.status_code=200
+        reply.history=[Mock()]
+        reply._content=b'{}'
+        reply.cookies.set('sid','guest',domain='.youtube.com',secure=True)
+        with patch.object(g['Http'],'request',return_value=reply):
+            http.post(reply.url,headers={'Cookie':'sid=original','Authorization':'test'})
+        self.assertFalse(http.updates)
+
+    def test_session_renewal_is_persistent_and_scoped(self):
+        g = self.g
+        profile = dict(mode='browser', cookie='sid=first; keep=abc', authuser='0')
+        g['store'](profile)
+        http = g['BrowserHttp']()
+        reply = g['requests'].Response()
+        reply.status_code = 200
+        reply.url = 'https://music.youtube.com/youtubei/v1/browse'
+        reply.cookies.set('sid', 'second', domain='.youtube.com', secure=True)
+        reply.cookies.set('untrusted', 'no', domain='notyoutube.com', secure=True)
+        reply.cookies.set('plain', 'no', domain='.youtube.com')
+        reply.cookies.set('expired', 'no', domain='.youtube.com', secure=True, expires=1)
+        with patch.object(g['Http'], 'request', return_value=reply):
+            reply._content = b'{"responseContext":{}}'
+            http.post(reply.url,headers={'Cookie':'sid=first','Authorization':'test'})
+        updated = dict(profile, cookie=http.renewed(profile['cookie']))
+        self.assertEqual(updated['cookie'], 'sid=second; keep=abc')
+        self.assertTrue(g['save_renewal'](profile, updated, 0))
+        self.assertEqual(g['session_config'](), updated)
+        self.assertNotIn(b'sid=second', self.profile.read_bytes())
+        # A response from an older window cannot overwrite the latest profile.
+        g['save_renewal'](profile, dict(profile, cookie='sid=late'), 0)
+        self.assertEqual(g['store'](), updated)
+        g['change_account'](None, 'logout')
+        g['save_renewal'](updated, profile, 0)
+        self.assertFalse(self.profile.exists())
+
+    def test_profile_changed_by_another_worker(self):
+        g = self.g
+        g['api']()
+        g['api']()
+        self.assertEqual(g['YTMusic'].call_count, 1)
+        g['store'](dict(self.pack, token={'dummy': 'new'}))
+        g['api']()
+        self.assertEqual(g['YTMusic'].call_count, 2)
+        self.assertEqual(g['YTMusic'].call_args.kwargs['auth'], {'dummy': 'new'})
+
+    def test_rejected_read_reopens_profile_without_reposting(self):
+        self.yt.get_liked_songs.side_effect = [
+            self.g['SessionUnavailable'](), {'tracks': [{'videoId': VID}]}]
+        self.assertTrue(self.call()['verified'])
+        self.yt.rate_song.assert_called_once()
+        self.assertEqual(self.g['YTMusic'].call_count, 2)
+
+    def test_renewed_oauth_session_survives_restart(self):
+        g = self.g
+        from types import SimpleNamespace
+        original = dict(self.pack, token=dict(access_token='old', refresh_token='keep', expires_at=5))
+        g['store'](original)
+        client = object.__new__(self.client)
+        client.saved_profile, client.profile_revision = original, 0
+        client._token = SimpleNamespace(access_token='new', expires_at=500)
+        client.save_session()
+        self.assertEqual(g['session_config']()['token'],
+                         dict(access_token='new', refresh_token='keep', expires_at=500))
+
+    def test_artist_groups_and_missing_sections(self):
+        g = self.g
+        record = dict(browseId="MPRE_album", title="North", year="2024")
+        data = dict(name="Artist", monthlyListeners="2 млн слухачів на місяць",
+                    songs=dict(results=[None, dict(videoId=VID, title="Wave", views="14K")]),
+                    albums=dict(results=[record]), singles=dict(results=[record]))
+        header, song, album = g["artist_rows"](data, "UC_test")
+        self.assertEqual(header["listeners"], "2 млн")
+        self.assertEqual(header["counts"], ["14K"])
+        self.assertEqual((header["hits"], header["albums"], header["singles"], header["related"]), (1, 1, 0, 0))
+        self.assertEqual(song["artist_id"], "UC_test")
+        self.assertEqual(album["artist"], "2024")
+
+    def test_artist_language_fallback(self):
+        self.yt.context = {"context": {"client": {"hl": "en"}}}
+        self.yt.get_artist.side_effect = [dict(name="Artist", description="bio"), KeyError("layout")]
+        header, = self.g["get_artist_page"](self.yt, "UC_test", "uk")
+        self.assertEqual(header["bio"], "bio")
+        self.assertEqual(self.yt.context["context"]["client"]["hl"], "en")
+
+    def test_subscription_requires_explicit_choice(self):
+        channel = "UC" + "a" * 22
+        req = dict(id=channel, seq=33)
+        with self.assertRaises(ValueError):
+            self.g["follow_artist"](req, 0)
+        self.yt.subscribe_artist.assert_not_called()
+        self.yt.subscribe_artist.return_value = {}
+        self.yt.unsubscribe_artists.return_value = {}
+        self.g["follow_artist"](dict(req, follow=True), 0)
+        self.yt.subscribe_artist.assert_called_once_with(channel)
+        self.assertTrue(self.events[-1]["following"])
+        self.g["follow_artist"](dict(req, follow=False), 0)
+        self.yt.unsubscribe_artists.assert_called_once_with([channel])
+        self.assertFalse(self.events[-1]["following"])
 
     def test_like_and_unlike(self):
         self.yt.get_liked_songs.return_value = {'tracks': [{'videoId': VID}]}
@@ -91,8 +250,10 @@ class AccountTest(unittest.TestCase):
             self.assertFalse(self.events[-1].get('reauth'))
         with patch.dict(g, store=Mock(side_effect=PermissionError())):
             g['ready']()
-            self.assertTrue(self.events[-1]['reauth'])
-            with self.assertRaises(g['SessionUnavailable']):
+            self.assertFalse(self.events[-1].get('reauth'))
+            self.assertTrue(self.events[-1]['retry_profile'])
+            self.assertFalse(g['needs_login'](g['ProfileBusy']()))
+            with self.assertRaises(g['ProfileBusy']):
                 g['api']()
         self.g['YTMusic'].assert_not_called()
         self.assertTrue(self.call('ratings', refresh=True)['refresh'])

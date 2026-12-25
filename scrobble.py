@@ -1,18 +1,15 @@
 """Optional listening metadata delivery. No catalog requests, media URLs or account cookies."""
-import hashlib
 import os
 import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from urllib.parse import urlencode
 
 import requests
 
-LAST = 'https://ws.audioscrobbler.com/2.0/'
 BRAINZ = 'https://api.listenbrainz.org/1/'
 HEADERS = {'User-Agent': 'NkShawa-Ripple/8.1 (https://github.com/NkShawa/NkShawa-Ripple)'}
-SERVICES = ('fm', 'lb')
+SERVICES = ('lb',)
 AUTOMATIC = {'now', 'listen', 'retry', 'private', 'public', 'status'}
 
 
@@ -37,29 +34,9 @@ def request(method, url, **kwargs):
             raise ServiceError('offline')
         if not isinstance(value, dict):
             raise ServiceError('offline')
-        if url == LAST and 'error' in value:
-            code = str(value['error'])
-            if code in ('11', '16', '29'):
-                raise ServiceError('offline')
-            if code in ('9', '10', '26'):
-                raise ServiceError('auth')
-            if code == '14':
-                raise ServiceError('approve')
-            raise ServiceError('invalid')
         if not 200 <= response.status_code < 300:
             raise ServiceError('invalid')
         return value
-
-
-def lastfm(account, method, **params):
-    body = dict(method=method, api_key=account['key'], **params)
-    if account.get('session'):
-        body['sk'] = account['session']
-    # Last.fm API request signature. format is not part of the signed parameters.
-    signed = ''.join(k + str(body[k]) for k in sorted(body)) + account['secret']
-    body['api_sig'] = hashlib.md5(signed.encode('utf-8'), usedforsecurity=False).hexdigest()
-    body['format'] = 'json'
-    return request('POST', LAST, data=body)
 
 
 def brainz(token, payload=None):
@@ -82,30 +59,19 @@ def clean_track(raw):
 
 
 def deliver(provider, account, item, now):
-    if provider == 'fm':
-        data = dict(artist=item['artist'], track=item['title'], duration=item['duration'])
-        if item['album']:
-            data['album'] = item['album']
-        if now:
-            lastfm(account, 'track.updateNowPlaying', **data)
-        else:
-            data['timestamp'] = item['started']
-            response = lastfm(account, 'track.scrobble', **{k+'[0]': v for k, v in data.items()})
-            result = response.get('scrobbles', {}).get('@attr', {})
-            if str(result.get('accepted')) != '1':
-                raise ServiceError('rejected')
-    else:
-        meta = {'artist_name': item['artist'], 'track_name': item['title'],
-                'additional_info': {'duration_ms': item['duration'] * 1000, 'media_player': 'NkShawa'}}
-        if item['album']:
-            meta['release_name'] = item['album']
-        payload = {'track_metadata': meta}
-        if not now:
-            payload['listened_at'] = item['started']
-        result = brainz(account['token'], {'listen_type': 'playing_now' if now else 'single',
-                                           'payload': [payload]})
-        if result.get('status') != 'ok':
-            raise ServiceError('rejected')
+    if provider != 'lb':
+        raise ServiceError('invalid')
+    meta = {'artist_name': item['artist'], 'track_name': item['title'],
+            'additional_info': {'duration_ms': item['duration'] * 1000, 'media_player': 'NkShawa'}}
+    if item['album']:
+        meta['release_name'] = item['album']
+    payload = {'track_metadata': meta}
+    if not now:
+        payload['listened_at'] = item['started']
+    result = brainz(account['token'], {'listen_type': 'playing_now' if now else 'single',
+                                       'payload': [payload]})
+    if result.get('status') != 'ok':
+        raise ServiceError('rejected')
 
 
 class Scrobbler:
@@ -116,7 +82,6 @@ class Scrobbler:
         self.private = threading.Event()
         self.unlinking = {name: threading.Event() for name in SERVICES}
         self.state = None
-        self.link = None
         self.version = 1
         self.retry_at = {}
 
@@ -126,7 +91,7 @@ class Scrobbler:
             self.private.set()
         elif action in ('now', 'listen') and self.private.is_set():
             return
-        if action in ('fm-off', 'lb-off'):
+        if action == 'lb-off':
             self.unlinking[action[:2]].set()
         self.worker.submit(self.run, req)
 
@@ -158,6 +123,10 @@ class Scrobbler:
         try:
             if self.state is None:
                 self.state = self.storage() or {'queue': [], 'enabled': False}
+                # Retire old provider entries in memory, without deleting the user's profile.
+                self.state = {k:v for k,v in self.state.items() if k in ('lb','queue','enabled')}
+                self.state['queue'] = [r for r in self.state.get('queue', []) if r.get('to') == 'lb']
+                self.state['enabled'] = bool(self.state.get('enabled') and self.state.get('lb'))
             status = self.handle(action, req) or ''
         except ServiceError as exc:
             status = {'offline': 'Service unavailable', 'approve': 'Approve access in the browser first',
@@ -168,9 +137,9 @@ class Scrobbler:
             status = 'Could not open or save the connection'
         state = self.state or {}
         self.emit(op='scrobble', generation=self.version,
-                  fm=state.get('fm', {}).get('name', ''), lb=state.get('lb', {}).get('name', ''),
+                  lb=state.get('lb', {}).get('name', ''),
                   enabled=bool(state.get('enabled')), pending=len(state.get('queue', [])),
-                  authorizing=self.link is not None, done=action not in AUTOMATIC, status=status)
+                  done=action not in AUTOMATIC, status=status)
 
     def handle(self, action, req):
         if action == 'private':
@@ -179,40 +148,9 @@ class Scrobbler:
         if action == 'public':
             self.private.clear()
             return
-        if action in ('fm-create', 'lb-settings'):
-            os.startfile('https://www.last.fm/api/account/create' if action == 'fm-create'
-                         else 'https://listenbrainz.org/settings/')
+        if action == 'lb-settings':
+            os.startfile('https://listenbrainz.org/settings/')
             return
-        if action == 'fm-connect':
-            key, secret = req.get('key', ''), req.get('secret', '')
-            if not all(re.fullmatch('[a-fA-F0-9]{32}', x) for x in (key, secret)):
-                return 'Check your credentials'
-            account = dict(key=key, secret=secret)
-            token = lastfm(account, 'auth.getToken').get('token')
-            if not isinstance(token, str) or not re.fullmatch(r'[a-zA-Z0-9_-]{8,256}', token):
-                return 'Check your credentials'
-            self.link = (account, token, time.monotonic())
-            try:
-                os.startfile('https://www.last.fm/api/auth/?' + urlencode(dict(api_key=key, token=token)))
-            except OSError:
-                self.link = None
-                raise
-            return 'Approve access in the browser first'
-        if action == 'cancel':
-            self.link = None
-            return 'Connection cancelled'
-        if action == 'confirm':
-            if not self.link or time.monotonic() - self.link[2] >= 3600:
-                self.link = None
-                return 'Request expired. Connect again.'
-            account, token, _ = self.link
-            result = lastfm(account, 'auth.getSession', token=token).get('session', {})
-            if not result.get('key') or not result.get('name'):
-                return 'Approve access in the browser first'
-            self.update('fm', dict(account, session=result['key'], name=result['name']))
-            self.unlinking['fm'].clear()
-            self.link = None
-            return 'Connected · starts with the next song'
         if action == 'lb-connect':
             token = req.get('secret', '')
             if not re.fullmatch(r'[a-zA-Z0-9_-]{16,160}', token):
@@ -223,7 +161,7 @@ class Scrobbler:
             self.update('lb', dict(token=token, name=res['user_name']))
             self.unlinking['lb'].clear()
             return 'Connected · starts with the next song'
-        if action in ('fm-off', 'lb-off'):
+        if action == 'lb-off':
             self.update(action[:2], None)
             self.unlinking[action[:2]].clear()
             return 'Disconnected'

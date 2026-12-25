@@ -69,7 +69,10 @@ def main():
     runtime = args.runtime.resolve()
     entries = {"NkShawa-Ripple.exe": args.exe, "bridge.py": ROOT / "bridge.py",
                "scrobble.py": ROOT / "scrobble.py",
+               "studio_tools.py": ROOT / "studio_tools.py",
+               "services.py": ROOT / "services.py",
                "licenses/flag-icons.txt": ROOT / "assets/flags/LICENSE.txt",
+               "docs/service-signin.md": ROOT / "docs/service-signin.md",
                "Guide.md": ROOT / "Guide.md", "docs/uk/Guide.md": ROOT / "docs/uk/Guide.md",
                "requirements.txt": ROOT / "requirements.txt"}
     # Keep relative language links usable when reading the extracted guides offline.

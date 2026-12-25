@@ -4,6 +4,10 @@
 /.cargo/config
 /dist/
 /runtime/
+spotify-client-id.txt
+apple-token-url.txt
+*.p8
+*.dpapi
 /studio-runtime/
 /outputs/
 /work/

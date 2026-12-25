@@ -20,6 +20,12 @@
 
 # Historial de cambios
 
+## [9.0.0 · Ripple](https://github.com/NkShawa/NkShawa-Ripple/releases/tag/v9.0.0)
+
+Las versiones intermedias tras la 8.1.4 se reservaron para pruebas. La 9.0.0 reúne mejoras en el reproductor, las letras sincronizadas y la biblioteca.
+
+[English](../../CHANGELOG.md) · [Українська](../uk/CHANGELOG.md)
+
 ## [8.1.4 · Ripple](https://github.com/NkShawa/NkShawa-Ripple/releases/tag/v8.1.4)
 
 - Los ajustes permiten conectar [Last.fm, ListenBrainz o ambos](Guide.md#scrobbling). La sesión privada pausa el scrobbling, el estado de Discord, el historial local y las estadísticas.

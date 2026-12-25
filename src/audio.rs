@@ -27,6 +27,68 @@ pub(crate) fn open(path: &str) -> Result<Decoder<BufReader<File>>, String> {
         .build()
         .map_err(|_| "Формат аудіофайлу не підтримується".into())
 }
+// User library files only. Keep the native sink, mixer, effects and transport clock.
+struct OpusFile {
+    path:std::path::PathBuf,
+    child:std::process::Child,
+    reader:BufReader<std::process::ChildStdout>,
+}
+impl OpusFile {
+    fn start(path:&Path,at:Duration)->Result<Self,String>{
+        use std::os::windows::process::CommandExt;
+        use std::process::{Command,Stdio};
+        let path=path.canonicalize().map_err(|_|"File unavailable")?;
+        if !path.is_file(){return Err("File unavailable".into())}
+        let mut child=Command::new(super::bridge::home().join("ffmpeg.exe"))
+            .creation_flags(0x08000000)
+            .args(["-nostdin","-v","error","-protocol_whitelist","file,pipe","-f","ogg","-ss"])
+            .arg(at.as_secs_f64().to_string()).arg("-i").arg(&path)
+            .args(["-map","0:a:0","-vn","-sn","-dn","-ac","2","-ar","48000","-f","f32le","pipe:1"])
+            .stdin(Stdio::null()).stderr(Stdio::null()).stdout(Stdio::piped()).spawn()
+            .map_err(|_|"FFmpeg unavailable")?;
+        let reader=BufReader::with_capacity(65536,child.stdout.take().unwrap());
+        Ok(Self{path,child,reader})
+    }
+}
+impl Drop for OpusFile{
+    fn drop(&mut self){let _=self.child.kill();let _=self.child.wait();}
+}
+enum Input{
+    Native(Decoder<BufReader<File>>),
+    Opus(OpusFile),
+}
+impl Input {
+    fn start(path:&str,local:bool)->Result<Self,String>{
+        if local && Path::new(path).extension().and_then(|e|e.to_str()).is_some_and(|e|e.eq_ignore_ascii_case("opus") || e.eq_ignore_ascii_case("ogg")){
+            use std::io::Read;
+            let mut header=[0u8;128];
+            if let Ok(n)=File::open(path).and_then(|mut f|f.read(&mut header)){
+                if header.starts_with(b"OggS") && header[..n].windows(8).any(|w|w==b"OpusHead"){
+                    return OpusFile::start(Path::new(path),Duration::ZERO).map(Self::Opus)
+                }
+            }
+        }
+        open(path).map(Self::Native)
+    }
+    fn seek_to(&mut self,t:Duration)->bool{
+        match self{
+            Self::Native(d)=>d.try_seek(t).is_ok(),
+            Self::Opus(d)=>match OpusFile::start(&d.path,t){Ok(next)=>{*d=next;true},Err(_)=>false}
+        }
+    }
+    fn samples(&mut self,count:usize)->Vec<f32>{
+        match self{
+            Self::Native(d)=>d.by_ref().take(count).collect(),
+            Self::Opus(d)=>{
+                use std::io::Read;
+                let mut buf=Vec::with_capacity(count*4);
+                let _=d.reader.by_ref().take((count*4) as u64).read_to_end(&mut buf);
+                buf.chunks_exact(4).map(|b|f32::from_le_bytes(b.try_into().unwrap())).collect()
+            }
+        }
+    }
+}
+
 pub enum Report {
     Ready(u64, f32),
     End(u64),
@@ -34,9 +96,10 @@ pub enum Report {
 }
 pub struct Deck {
     sink: Sink,
+    factor:AtomicU32,
     dead: AtomicBool,
     seek: AtomicU32,
-    position: AtomicU32,
+    position: Arc<AtomicU32>,
     pub level:Arc<AtomicU32>,
     pub progress: AtomicU32,
     pub started: AtomicBool,
@@ -47,13 +110,17 @@ impl Deck {
         sink.set_volume(volume);
         Arc::new(Self {
             sink,
+            factor:AtomicU32::new(1f32.to_bits()),
             dead: AtomicBool::new(false),
             seek: AtomicU32::new(u32::MAX),
-            position: AtomicU32::new(0),
+            position: Arc::new(AtomicU32::new(0)),
             level:Arc::new(AtomicU32::new(0)),
             progress: AtomicU32::new(0),
             started: AtomicBool::new(false),
         })
+    }
+    pub fn set_gain_db(&self,db:f32){
+        if db.is_finite(){self.factor.store(10f32.powf(db.clamp(-24.,12.)/20.).to_bits(),Relaxed);}
     }
     pub fn volume(&self, v: f32) {
         self.sink.set_volume(v)
@@ -69,7 +136,9 @@ impl Deck {
             self.sink.play()
         }
     }
+    pub fn rate(&self,speed:f32){self.sink.set_speed(speed);}
     pub fn seek(&self, t: f32) {
+        self.position.store((t.max(0.)*1000.) as u32,Relaxed);
         self.seek.store((t.max(0.) * 1000.) as u32, Relaxed)
     }
     pub fn pos(&self) -> f32 {
@@ -88,15 +157,17 @@ impl Deck {
                 return;
             }
 
-            let mut dec = match open(&path) {
+            let mut dec = match Input::start(&path,fx.is_some()) {
                 Ok(t) => t,
                 Err(e) => {
                     let _ = tx.send(Report::Error(seq, e));
                     return;
                 }
             };
-            let duration = dec.total_duration().map(|v| v.as_secs_f32()).unwrap_or(0.);
-            let (ch, hz) = (dec.channels(), dec.sample_rate());
+            let (duration,ch,hz)=match &dec{
+                Input::Native(d)=>(d.total_duration().map_or(0.,|v|v.as_secs_f32()),d.channels(),d.sample_rate()),
+                Input::Opus(_)=>(0.,2,48000),
+            };
             let mut start = 0.;
             let mut blocks = 0usize;
             let mut eof = false;
@@ -121,8 +192,9 @@ impl Deck {
                     if !paused {
                         d.sink.play()
                     }
-                    if dec.try_seek(Duration::from_millis(t as u64)).is_ok() {
+                    if dec.seek_to(Duration::from_millis(t as u64)) {
                         start = t as f32 / 1000.;
+                        d.position.store(t,Relaxed);
                         if filter.is_some() {
                             filter = Some(super::effects::Filter::new(ch as usize, hz as usize));
                         }
@@ -134,10 +206,7 @@ impl Deck {
                     }
                 }
                 let queued = d.sink.len();
-                let pos = start
-                    + blocks.saturating_sub(queued) as f32 * step
-                    + d.sink.get_pos().as_secs_f32().min(step);
-                d.position.store((pos * 1000.) as u32, Relaxed);
+                let pos = d.pos();
                 if queued == 0 && eof {
                     let _ = tx.send(if blocks == 0 || (duration > 0. && pos + 2. < duration) {
                         Report::Error(seq, "Аудіопотік перервано".into())
@@ -147,7 +216,9 @@ impl Deck {
                     return;
                 }
                 if queued < (if fx.is_some() { 3 } else { 12 }) && !eof {
-                    let mut v: Vec<_> = dec.by_ref().take(block).collect();
+                    let mut v=dec.samples(block);
+                    let factor=f32::from_bits(d.factor.load(Relaxed));
+                    if factor!=1.{for x in &mut v{*x=(*x*factor).clamp(-1.,1.);}}
                     if v.is_empty() {
                         eof = true;
                         continue;
@@ -173,8 +244,14 @@ impl Deck {
                             let rms = (slice.iter().map(|x| x*x).sum::<f32>() / slice.len() as f32).sqrt();
                             (rms * 3200.).min(1000.) as u32
                         }).collect::<Vec<_>>().into_iter();
+                    // Timestamp the consumed source frames. Sink wall time is different at 0.75–1.5x.
                     let meter = d.level.clone();
+                    let clock=d.position.clone();
+                    let origin=start+blocks as f32*step;
+                    let mut slice=0u32;
                     let source = SamplesBuffer::new(ch, hz, v).periodic_access(Duration::from_millis(20),move |_| {
+                        clock.store((origin*1000.).round() as u32 + slice*20,Relaxed);
+                        slice+=1;
                         if let Some(v)=levels.next(){meter.store(v,Relaxed)}
                     });
                     d.sink.append(source);

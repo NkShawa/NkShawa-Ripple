@@ -14,6 +14,8 @@ pub(super) struct Ratings {
     generation: u64,
     next: u64,
     loading: Option<Instant>,
+    retry_at: Option<Instant>,
+    retries: u8,
     synced: bool,
     liked: HashSet<String>,
     pending: HashMap<String, Change>,
@@ -141,7 +143,16 @@ impl Player {
         if v["reauth"] == true {
             w.set_reconnect(true);
         }
+        if err && change.is_none() && !self.ratings.synced && self.ratings.retry_at.is_none() {
+            self.schedule_check();
+        }
         if let Some(ids) = v["ids"].as_array() {
+            let name=strval(v,"account").trim();
+            if !name.is_empty() && w.get_account_name().is_empty() {
+                w.set_account_name(name.into());
+                w.set_initial(name.chars().next().unwrap().to_uppercase().to_string().into());
+            }
+            self.ratings.retry_at=None;self.ratings.retries=0;
             self.ratings.synced = true;
             self.ratings.liked = ids
                 .iter()
@@ -191,7 +202,22 @@ impl Player {
         self.render_ratings(w);
     }
 
+    fn schedule_check(&mut self) {
+        if let Some(&delay)=[6u64,30,120].get(self.ratings.retries as usize) {
+            self.ratings.retry_at=Some(Instant::now()+Duration::from_secs(delay));
+        }
+    }
     pub(super) fn expire_ratings(&mut self, w: &App) {
+        // Retry only a read. Never repeat a rating, login or logout action.
+        if w.get_logged_in() && self.net.is_some() && self.ratings.loading.is_none() {
+            if w.get_reconnect() && self.ratings.retry_at.is_none(){self.schedule_check();}
+            if self.ratings.retry_at.is_some_and(|t|t<=Instant::now()){
+                self.ratings.retry_at=None;
+                self.ratings.retries+=1;
+                self.ratings.loading=Some(Instant::now());
+                self.send(w,json!({"op":"ratings","revision":self.ratings.generation,"refresh":true}));
+            }
+        }
         let n = self.ratings.pending.len();
         self.ratings
             .pending
@@ -203,6 +229,7 @@ impl Player {
         if timeout || n != self.ratings.pending.len() {
             if timeout {
                 self.ratings.loading = None;
+                if !self.ratings.synced {self.schedule_check();}
             }
             if n != self.ratings.pending.len() {
                 self.note(w, "YouTube Music не відповів. Перевір «Сподобалося».");

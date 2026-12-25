@@ -172,7 +172,7 @@ class DirectoryTest(unittest.TestCase):
             row("Radio One", 4, "jazz,news,talk"), row("No category", 5, ""),
             row("Dead", 6) | {"lastcheckok": 0}, None, {}])
         self.assertEqual(len(rows), 4)
-        self.assertEqual(len(links), 1)
+        self.assertEqual(set(links), {r["id"] for r in rows})
         self.assertEqual(rows[0]["name"], "News")
         self.assertTrue(rows[0]["playable"])
         self.assertIn("128 kbps", rows[0]["description"])
@@ -186,7 +186,7 @@ class DirectoryTest(unittest.TestCase):
         self.assertEqual(rows[0]["description"], "Ukraine  ·  Ukrainian  ·  MP3  ·  320 kbps")
         self.assertEqual(rows[0]["homepage"], station["homepage"])
         self.assertNotIn("tags", rows[0])
-        self.assertFalse(links)
+        self.assertEqual(links, {rows[0]["id"]: "https://station.example/talk"})
 
     def test_private_addresses_and_schemes(self):
         for uri in ["file:///C:/test", "https://127.0.0.1/", "http://localhost/",

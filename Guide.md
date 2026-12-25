@@ -15,9 +15,75 @@
 
 # NkShawa Ripple user guide
 
+## Sidebar shortcuts
+
+Choose Spotify or Apple Music under Player in the sidebar. Hover over a compact icon for its name. A green dot indicates a saved connection. Opening the service refreshes playlist access.
+
+Choose **Sign in** and approve access on the service page. A disabled button means the publisher has not enabled this service. CSV and JSON import works without signing in.
+
+## Player
+
+Click the lyric preview under the cover or use the lyrics button. In wide windows lyrics sit between the queue and artwork. In smaller windows they temporarily replace the queue. Scroll to browse, click a line to seek and use Follow lyrics to return. Approximate timing distributes plain text lines evenly when no timestamps are available.
+
+Details on the artwork and the information button in the player open the same panel with album, source, lyric information, play count in retained history and the next track.
+
+
+
+## Music services and downloads
+
+Open **Settings → Music services**. Sign-in opens in the system browser. Keep passwords and private keys out of the app.
+
+- **Spotify** opens the Spotify consent page using PKCE.
+- **Apple Music** opens MusicKit. First authorization may require another click in the browser.
+- **Import** matches titles and artists using YouTube Music. New linked playlists refresh when the Playlists tab opens and every five minutes while open. Local edits pause replacement. [Connection guide](docs/service-signin.md)
+- **Downloads** shows jobs for the current app session. Cancel or retry a job, save available queue artwork, or open `%LOCALAPPDATA%\NkShawa\Native8\Studio\Downloads` to view JSON metadata and images. No audio is downloaded. Clearing completed entries keeps saved files.
+- Tokens are protected with Windows DPAPI and shared across YouTube Music profiles under the same Windows user. Disconnect removes the local credentials. Imported lists and files remain. Revoke access in the provider's account settings if needed.
+- Whisper was removed. The regular LRC editor remains available.
+
+## New
+
+- Drag volume and effects to hear changes immediately. The timeline seeks at 105 ms intervals while dragging and commits the final position on release.
+- Scroll timed LRC lyrics and click a line to seek. Use **Follow lyrics** to resume automatic scrolling. **Lat** transliterates Cyrillic for display. Toggle click-through for the floating lyrics window in the main settings.
+- Choose an accent swatch or enter a hex color such as `#79DBBD`. Auto restores the default palette.
+- Enable **Close to tray** to keep playing in the background. Left-click the tray icon to restore the window. Right-click for playback controls and Quit.
+- Use **Open studio folder** and put your own MP4 or WebM videos in `Backgrounds`. The player prefers a file named after the track, otherwise it cycles through videos. Video requires FFmpeg, motion and active playback. Video audio stays off.
+- **Discord cover colors** writes `NkShawa-Ripple.theme.css` to `Themes` and any existing Vencord, Vesktop and BetterDiscord theme directories. Enable the theme in your client. Disabling the option removes the generated file. Live updates depend on the client's CSS reloading support.
+- Import a Spotify CSV with `Track Name` and `Artist Name(s)` columns or a single playlist JSON. Titles and artists are sent to YouTube Music search. Matches go into a new NkShawa list. Each import makes a separate copy, up to 500 entries and 16 MB. There is no account sync.
+
+## Finding things
+
+- **Home** has quick access to personal mixes, Rediscover, subscription releases and Wrapped. The sliders beside Wrapped let you move a shelf to the top.
+- **Explore** has charts by country, moods and genres, and new releases. Open an artist to see their concert calendar.
+- **Library** puts sorting, genre filters, smart playlists and Taste Match above the list. History has its own day controls. You can also start a smart playlist beside New playlist in the sidebar.
+- Click the round profile initial in the top bar for profile switching, account settings and statistics. The panel icon beside the current track opens song information.
+- Right-click a song for actions, a collection cover for a preview, or the current track in the player for details. Hover over buttons to see their labels. Use the mouse side buttons or Alt + Left and Alt + Right to revisit pages.
+
+## Library tools
+
+- **Concert calendar** on the artist page sends the artist name to MusicBrainz when clicked. It shows upcoming dates with an exact performer name match. No upcoming listings and a failed lookup have separate messages. The concert list depends on MusicBrainz coverage. **Live performances** still opens videos.
+- **Translate** in Lyrics uses the timed LRC from Studio. It targets the interface language, keeps your original file intact and shows the result for the current track. **Aa** hides or shows the translation. If your LRC already includes a translation after ` // `, the app uses it directly. Local translation needs Ollama at `127.0.0.1:11434` and the `translategemma:4b` model. Ollama runs on your computer. Switching songs discards late results. Machine translation can make mistakes.
+- Smart playlists remember up to 24 recent rules. Click a rule to rerun it or use the cross to forget it. With a connected account, the pool also includes up to 500 liked tracks and 500 library tracks. Rediscover considers likes and avoids the last 60 online history entries and 20 recent tracks on this PC. Taste Match adds the number of shared artist IDs after the music note.
+- A sign-in prompt on a private collection means the saved session needs confirmation. Use Google sign-in inside NkShawa. The app keeps your local lists.
+
+## Discovery and playlists
+
+- Enter a two-letter country code for charts. Leave it blank for global charts. Subscription picks come from releases and albums in the current Home and Explore results. Rediscover looks for NkShawa favorites outside your last 20 tracks.
+- On artist pages use the row below the biography. Appearances use secondary artist credits from search. Live performances are video search results. The album header uses the year, label or copyright when supplied and adds known track lengths.
+- Copy a YouTube Music playlist link using the arrow in the header of a PL playlist. Paste a link in search to open it. Sharing preserves existing access permissions. For **Taste Match**, paste a link in Library → Taste Match. The score is the share of distinct compared playlist IDs found among your liked tracks, up to 250 playlist entries and 500 likes. This comparison runs on this PC.
+- Combine an artist, album or title fragment with `>120` for longer than two minutes and `#3` for three or more recorded plays. Rules are saved outside private sessions. Reopen it to refresh the selection. Drag a song by its grip onto a visible sidebar playlist to add a copy. Dropping on a Google playlist requests an online change.
+- Sort the library by title, artist, duration or play count on this PC. Date added opens your newest library songs. Enter a genre to match the songs or artists returned for that category against up to 250 library songs. This can miss artists without a category entry.
+- In History, cycle through day groups. Press the cross on a row and confirm with the check mark to request removal from YouTube Music. A changed or ambiguous record requires a refresh.
+- The search field uses local suggestions and retains up to 32 queries outside private sessions. Focus an empty field to clear the history. Wrapped uses this profile's listening log over rolling periods. Click the summary card to switch highlights.
+- If lyrics are late, press **+** to show them 100 ms earlier. If they appear too soon, press **−**. Click the value to reset it. The correction is saved for that track. Scrolling pauses automatic following for about 4.5 seconds.
+- When the track changes, NkShawa checks Studio, the `.lrc` beside the audio file and `LyricsCache`. It then looks for timed lines on YouTube Music, SimpMusic and [LRCLIB](https://lrclib.net/docs). Private sessions skip online lyrics requests. SimpMusic receives the video ID. LRCLIB receives the cleaned title, artist and, when available, album and duration. Matches may differ by up to five seconds. Use **Refresh timing** to retry. Local timing takes priority.
+- Click a timed line to seek. Enhanced LRC highlights words with individual timestamps. Plain lyrics scroll manually. The **Video** tab searches for clips and lets you copy a link.
+- In the player, select **0.75×**, **1×**, **1.25×** or **1.5×**. This also changes pitch. Outside private sessions, tracks longer than 15 minutes have individual bookmarks. Finish the track to clear its bookmark.
+- In the Studio LRC editor, put your own translation after ` // ` on the same timed line. Toggle it with **Aa** in Lyrics. Click a timed line to seek. Escape exits full screen. Closing normally saves the position for the next manual start, except in private sessions and the last two seconds.
+- Each of the three profile slots uses its own state and Google sign-in. Switching restarts the app. Profiles 2 and 3 use separate data directories beneath `%LOCALAPPDATA%\NkShawa\Profiles`. These are not security boundaries between users of the same Windows account.
+
 ## First run
 
-Extract the entire archive and launch `NkShawa-Ripple.exe`. Keep `bridge.py`, `scrobble.py` and `runtime\python.exe` in the same folder structure. When upgrading, close the previous version and extract the update into a separate folder. Both versions use the same Windows profile.
+Extract the entire archive and launch `NkShawa-Ripple.exe`. Keep `bridge.py`, `scrobble.py`, `studio_tools.py`, `services.py` and `runtime\python.exe` in the same folder structure. When upgrading, close the previous version and extract the update into a separate folder. Both versions use the same Windows profile.
 
 Choose a language and select **Continue**. Search by native name, English name or code. Try `uk` for Ukrainian, `be` for Belarusian or `crh` for both scripts of Crimean Tatar. Translations and flags are bundled with the app. Some translations are machine-assisted. Catalog titles come from their providers.
 
@@ -53,6 +119,14 @@ Radio Browser does not need your Google account. Listening connects Windows to t
 
 The heart saves a track to **NkShawa favorites** on this PC. Existing favorites are never automatically liked on YouTube Music.
 
+### Library and playlists
+
+Open **⋯ → YouTube Music · Library** next to a song to save it, remove it from your library, give it a thumbs-down or clear its rating. These actions affect the signed-in YouTube Music account. Some tracks lack library controls.
+
+Choose **⋯ → Add to playlist** and select **YouTube Music** or **NkShawa**. New YouTube Music playlists are private. When signed in, check the destination before selecting **Create**. NkShawa playlists stay on this PC.
+
+For a YouTube Music playlist you own, use **⋯** in the header to rename it. Open the library menu on a track to move it to the top or remove it. If a track appears more than once, NkShawa skips those edits to avoid changing the wrong copy. If the service does not confirm an edit, refresh before trying again.
+
 ### If your library disappears
 
 - Wait for sign-in to finish restoring. Check your network, then use **Settings → YouTube Music account → Check connection** to reload your session and likes.
@@ -64,12 +138,11 @@ The heart saves a track to **NkShawa favorites** on this PC. Existing favorites 
 
 ## Scrobbling and private sessions
 
-Scrobbling records the songs you play in your music profile. It is off by default. Open the settings ring, choose **Scrobbling** and connect either service or both.
+Scrobbling records the songs you play in your music profile. It is off by default. Open the settings ring, choose **Scrobbling** and connect ListenBrainz.
 
 - **ListenBrainz**. Copy your personal token from [ListenBrainz settings](https://listenbrainz.org/settings/), paste it in the token field and choose **Connect**.
-- **Last.fm**. [Create a personal API application](https://www.last.fm/api/account/create) and paste its **API key** and **Shared secret** into NkShawa. Choose **Connect**, grant access in your browser, then return to NkShawa and choose **Confirm access**. Never paste your Last.fm password into the player.
 
-Starting with the next song, connected services receive Now Playing updates. For listening history, NkShawa needs a title, artist and known duration over 30 seconds. Listen for half the track or four minutes, whichever comes first. Pauses and seeking add no time. NkShawa uses [Last.fm’s threshold](https://www.last.fm/api/scrobbling) for [ListenBrainz](https://listenbrainz.readthedocs.io/en/latest/users/api/core.html) too. Radio broadcasts are excluded.
+Starting with the next song, connected services receive Now Playing updates. For listening history, NkShawa needs a title, artist and known duration over 30 seconds. Listen for half the track or four minutes, whichever comes first. Pauses and seeking add no time. Radio broadcasts are excluded.
 
 Connected services receive the title, artist, album when available, duration and start time. This includes local songs if enabled. Your listening profile may be public. NkShawa keeps up to 500 unsent entries across both services and retries temporary failures. Disconnecting deletes that service’s keys and pending entries from this PC. Past submissions remain on the service.
 

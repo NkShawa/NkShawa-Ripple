@@ -2715,7 +2715,7 @@ dependencies = [
 
 [[package]]
 name = "nkshawa-native"
-version = "8.1.4"
+version = "9.0.0"
 dependencies = [
  "discord-rich-presence",
  "image",
@@ -4064,6 +4064,7 @@ dependencies = [
  "const-field-offset",
  "i-slint-backend-linuxkms",
  "i-slint-backend-selector",
+ "i-slint-backend-winit",
  "i-slint-common",
  "i-slint-core",
  "i-slint-core-macros",

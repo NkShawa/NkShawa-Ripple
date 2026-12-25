@@ -1,5 +1,5 @@
 <p align="center"><img src="../../assets/icon.png" width="84" alt="NkShawa"></p>
-<h1 align="center">NkShawa · Ripple</h1>
+<h1 align="center">NkShawa · Ripple 9.0.0</h1>
 <p align="center">
   <a href="../../README.md" title="English"><img alt="English" src="../buttons/en.svg" width="101" height="32"></a>
   <a href="../uk/README.md" title="Українська"><img alt="Українська" src="../buttons/uk.svg" width="126" height="32"></a>
@@ -50,7 +50,7 @@
 ## Магчымасці
 
 - 👍 змяняе адзнаку ў YouTube Music. Сэрцайка захоўвае песню ў абраным на гэтым ПК.
-- [Скроблінг](Guide.md#scrobbling) перадае гісторыю праслухоўванняў у Last.fm або ListenBrainz.
+- [Скроблінг](Guide.md#scrobbling) перадае гісторыю праслухоўванняў у ListenBrainz.
 - У чарзе можна захаваць плэйліст, прыбраць паўторы, ачысціць спіс і адмяніць апошнюю ачыстку.
 - У наладах ёсць светлая і цёмная тэмы, OLED, анімацыі Fluid, кіраванне з тэлефона і статус Discord.
 

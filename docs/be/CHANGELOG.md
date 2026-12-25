@@ -20,6 +20,12 @@
 
 # Змены
 
+## [9.0.0 · Ripple](https://github.com/NkShawa/NkShawa-Ripple/releases/tag/v9.0.0)
+
+Прамежкавыя зборкі пасля 8.1.4 атрымлівалі тэставальнікі. У 9.0.0 сабраныя змены ў плэеры, сінхранізаваных тэкстах і бібліятэцы.
+
+[English](../../CHANGELOG.md) · [Українська](../uk/CHANGELOG.md)
+
 ## [8.1.4 · Ripple](https://github.com/NkShawa/NkShawa-Ripple/releases/tag/v8.1.4)
 
 - [Скроблінг](Guide.md#scrobbling) у Last.fm і ListenBrainz. Прыватны сеанс прыпыняе скроблінг, статус Discord, лакальную гісторыю і статыстыку.

@@ -20,6 +20,34 @@
 
 # Changelog
 
+## [9.0.0 · Ripple](https://github.com/NkShawa/NkShawa-Ripple/releases/tag/v9.0.0)
+
+**9.0.0 is the first public release since 8.1.4.** Testers used the intervening 8.x builds to try new features and report issues. We kept those builds out of GitHub Releases. This update brings their changes together.
+
+### Player and interface
+
+- The sidebar, library filters, music services and Studio share sliding selection indicators. Panels open from their controls, and the cloud library renders only visible rows plus a small buffer.
+- Follow timed lyrics alongside the queue and artwork. Click a line to seek, scroll to browse, then resume following. Added automatic timing lookup, a local cache, word highlighting for enhanced LRC, and timing adjustments in Studio.
+- Choose 0.75×, 1×, 1.25× or 1.5× playback. Long tracks remember their position. Windows media controls support headset buttons and the lock screen. SponsorBlock is optional.
+- Added a tray menu, close-to-tray, a single-instance guard, custom accent colors, click-through lyrics and optional Discord theme colors.
+
+### Library and discovery
+
+- Search for artists, channels and songs, filter by source, and explore artist and album pages, charts and new releases. Search also accepts playlist links.
+- Customize Home, build rule-based playlists, drag tracks into playlists and revisit listening statistics, Wrapped and Taste Match.
+- Switch YouTube Music profiles, manage listening history and check the connection when account access expires. ListenBrainz remains available for scrobbling. Last.fm was removed.
+- Import playlists from CSV or JSON and manage import and artwork jobs. Source badges identify imported tracks. The downloads panel also supports copying files from an enabled local library.
+
+### Connected services
+
+Spotify and Apple Music library connections are experimental. They require separate app configuration. The public ZIP contains no publisher credentials. With a configured connection, the player can browse playlists, albums and artists, plus Spotify liked tracks or Apple Music library songs. Imports match metadata against YouTube Music. Direct Spotify and Apple Music playback is unavailable.
+
+New playlist imports check for changes when you open the service’s Playlists tab and every five minutes while it stays open. The check is one-way. Local edits, missing matches and empty remote lists preserve the local copy. Older imports need to be imported again to establish a link.
+
+### Windows installation
+
+Extract the entire unsigned Windows x64 ZIP to a new folder, verify it against `SHA256SUMS.txt` and launch `NkShawa-Ripple.exe`. Keep your previous folder until you have checked your setup. FFmpeg and Deno are separate optional tools. FFmpeg is needed for local Opus decoding and video backgrounds. Some online sources may require Deno.
+
 ## [8.1.4 · Ripple](https://github.com/NkShawa/NkShawa-Ripple/releases/tag/v8.1.4)
 
 - Connect Last.fm, ListenBrainz or both in Settings. [Setup and privacy](Guide.md#scrobbling)

@@ -6,11 +6,11 @@ struct Point {
 }
 
 #[repr(C)]
-struct Msg {
+pub(crate) struct Msg {
     hwnd: *mut c_void,
-    message: u32,
+    pub(crate) message: u32,
     w_param: usize,
-    l_param: isize,
+    pub(crate) l_param: isize,
     time: u32,
     pt: Point,
     private: u32,
@@ -19,7 +19,7 @@ struct Msg {
 #[link(name = "user32")]
 extern "system" {
     fn RegisterHotKey(hwnd: *mut c_void, id: i32, fs_modifiers: u32, vk: u32) -> i32;
-    fn GetMessageW(lp_msg: *mut Msg, hwnd: *mut c_void, min: u32, max: u32) -> i32;
+    pub(crate) fn GetMessageW(lp_msg: *mut Msg, hwnd: *mut c_void, min: u32, max: u32) -> i32;
 }
 
 pub fn listen(tx: std::sync::mpsc::Sender<String>) {

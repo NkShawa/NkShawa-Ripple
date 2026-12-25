@@ -43,34 +43,107 @@ fn mark(pos: f32) -> String {
     let t = (pos.max(0.) * 100.).round() as u32;
     format!("[{:02}:{:02}.{:02}]", t / 6000, t / 100 % 60, t % 100)
 }
-fn parse(s: &str) -> Vec<(f32, String)> {
-    let mut out = Vec::new();
-    for l in s.lines() {
-        let mut rest = l.trim();
-        let mut tags = vec![];
-        while let Some((tm, end)) = rest.strip_prefix('[').and_then(|v| v.split_once(']')) {
-            if let Some((m, s)) = tm.split_once(':') {
-                if let (Ok(m), Ok(s)) = (m.parse::<u16>(), s.parse::<f32>()) {
-                    if (0.0..60.).contains(&s) {
-                        tags.push(m as f32 * 60. + s)
-                    }
-                }
-            }
-            rest = end;
+fn seconds(tag: &str) -> Option<f32> {
+    let (m,s)=tag.split_once(':')?;
+    let s=s.parse::<f32>().ok()?;
+    let m=m.parse::<u16>().ok()?;
+    (0.0..60.).contains(&s).then_some(m as f32*60.+s)
+}
+
+type Words = Vec<(f32,String)>;
+pub(super) fn has_cues(text:&str)->bool {
+    text.trim_start_matches('\u{feff}').lines().any(|line|{
+        let line=line.trim();
+        let tagged=line.strip_prefix('[').and_then(|v|v.split_once(']'))
+            .or_else(||line.strip_prefix('<').and_then(|v|v.split_once('>')));
+        tagged.is_some_and(|(stamp,body)|seconds(stamp).is_some() && !body.trim().is_empty())
+    })
+}
+
+fn escape_lyric(text:&str)->String{
+    let mut out=String::new();
+    for ch in text.chars(){
+        if ch.is_ascii_punctuation(){out.push('\\');}
+        if ch=='\n'{out.push_str("  ");}
+        out.push(ch);
+    }
+    out
+}
+
+// Sequential matching handles repeated words, syllable boundaries and punctuation.
+fn word_span(line:&str,words:&Words,index:usize)->Option<(usize,usize)>{
+    let mut cursor=0;
+    for (i,(_,word)) in words.iter().enumerate(){
+        if word.is_empty(){continue}
+        let start=cursor+line[cursor..].find(word)?;
+        cursor=start+word.len();
+        if i==index{return Some((start,cursor))}
+    }
+    None
+}
+fn highlight(w:&App,n:i32,words:&Words,index:i32)->Option<slint::StyledText>{
+    if index<0{return None}
+    let text=w.get_timed_lines().row_data(n as usize)?;
+    let converted;
+    let words=if w.get_latin(){
+        converted=words.iter().map(|(t,s)|(*t,super::desktop::latin(s))).collect::<Words>();
+        &converted
+    }else{words};
+    let (a,b)=word_span(&text,words,index as usize)?;
+    let color=if w.get_light(){"#9d3533"}else{"#ffd0a0"};
+    let md=format!("**{}<font color=\"{}\">{}</font>{}**",escape_lyric(&text[..a]),color,
+        escape_lyric(&text[a..b]),escape_lyric(&text[b..]));
+    slint::StyledText::from_markdown(&md).ok()
+}
+fn timeline(text:&str) -> (Words,Vec<Words>) {
+    let text=text.trim_start_matches('\u{feff}');
+    let shift=text.lines().find_map(|l|{
+        let (name,val)=l.trim().strip_prefix('[')?.strip_suffix(']')?.split_once(':')?;
+        if !name.eq_ignore_ascii_case("offset"){return None}
+        val.trim().parse::<i32>().ok()
+    }).unwrap_or_default() as f32/1000.;
+    let mut out=Vec::new();
+    for line in text.lines(){
+        let mut rest=line.trim();
+        let mut tags=Vec::new();
+        while let Some((tag,end))=rest.strip_prefix('[').and_then(|l|l.split_once(']')){
+            let Some(time)=seconds(tag) else {break};
+            tags.push(time);
+            rest=end.trim_start();
         }
-        for t in tags {
-            out.push((
-                t,
-                rest.trim()
-                    .split_whitespace()
-                    .map(|word| word.rsplit_once('>').map_or(word, |(_, v)| v))
-                    .collect::<Vec<_>>()
-                    .join(" "),
-            ))
+        if tags.is_empty(){
+            if let Some(time)=rest.strip_prefix('<').and_then(|v|v.split_once('>')).and_then(|(t,_)|seconds(t)){
+                tags.push(time);
+            }
+        }
+        let Some(&first)=tags.first() else {continue};
+        let mut words=Vec::new();
+        let mut plain=String::new();
+        for (i,part) in rest.split('<').enumerate(){
+            if i>0 {
+                if let Some((time,word))=part.split_once('>').and_then(|(t,w)|seconds(t).map(|t|(t,w))){
+                    words.push((time-first,word.trim().to_string()));
+                    plain.push_str(word);
+                    continue
+                }
+                plain.push('<');
+            }
+            plain.push_str(part);
+        }
+        words.sort_by(|a,b|a.0.total_cmp(&b.0));
+        for time in tags {
+            let at=time-shift;
+            let cues:Words=words.iter().map(|(delta,w)|(at+delta,w.clone())).collect();
+            out.push(((at,plain.trim().to_owned()),cues));
         }
     }
-    out.sort_by(|a, b| a.0.total_cmp(&b.0));
-    out
+    out.sort_by(|a,b|a.0.0.total_cmp(&b.0.0));
+    out.into_iter().unzip()
+}
+#[cfg(test)]
+fn parse(text:&str)->Words { timeline(text).0 }
+fn current_index(rows:&Words,pos:f32)->i32 {
+    rows.partition_point(|r| r.0 <= pos+0.001) as i32-1
 }
 pub fn key(id: &str) -> String {
     use std::hash::{Hash, Hasher};
@@ -185,7 +258,11 @@ pub struct Studio {
     pub length: f32,
     target: Option<Item>,
     rows: Vec<(f32, String)>,
+    translation_id:u64,
+    translated:Vec<String>,
     active: i32,
+    words: Vec<Words>,
+    last_word:(i32,i32,bool,bool,bool),
 }
 impl Studio {
     pub fn new() -> Self {
@@ -211,8 +288,10 @@ impl Studio {
                 .and_then(|b| serde_json::from_slice(&b).ok())
                 .unwrap_or_default(),
             target: None,
-            rows: vec![],
+            rows: vec![],translation_id:0,translated:vec![],
             active: -2,
+            words:Vec::new(),
+            last_word:(-2,-2,false,false,false),
         }
     }
     pub fn record(&mut self, t: Item) {
@@ -230,19 +309,88 @@ impl Studio {
             );
         });
     }
+    pub(super) fn counts(&self)->HashMap<(String,String),u32>{
+        let mut map=HashMap::new();
+        for (_,artist,title) in &self.log.plays{*map.entry((artist.clone(),title.clone())).or_insert(0)+=1;}
+        map
+    }
+    pub(super) fn play_total(&self,t:&Item)->i32{
+        self.log.plays.iter().filter(|(_,by,name)|by==&t.artist && name==&t.title).count() as i32
+    }
+    pub(super) fn display_text(&mut self,w:&App,t:&Item,text:&str,_duration:f32,credit:&str){
+        if w.get_dirty_text(){return}
+        self.target=Some(t.clone());
+        (self.rows,self.words)=timeline(text);
+        if self.rows.iter().all(|r|r.1.is_empty()) {
+            self.rows.clear();
+            self.words.clear();
+        }
+        self.active=-2;
+        w.set_lyrics(text.into());
+        w.set_approximate(self.rows.is_empty());
+        w.set_lyric_credit(credit.into());
+        self.timed(w);
+    }
+    pub(super) fn refresh_lines(&mut self,w:&App){self.active=-2;self.translations(w,w.get_show_both());}
+    pub(super) fn line_at(&self,i:usize,t:&Item)->Option<f32>{
+        self.target.as_ref().filter(|x|x.id==t.id)?;
+        self.rows.get(i).map(|r|r.0)
+    }
+    pub(super) fn invalidate_translation(&mut self,w:&App){
+        self.translation_id=self.translation_id.wrapping_add(1);
+        self.translated.clear();w.set_translating(false);
+    }
+    pub(super) fn translate(&mut self,w:&App,target:&str,post:std::sync::mpsc::Sender<Value>){
+        if w.get_translating() || !w.get_timed_match() || self.rows.is_empty(){return}
+        self.invalidate_translation(w);w.set_translating(true);
+        let seq=self.translation_id;
+        let req=json!({"kind":"translate","language":target,"lines":self.rows.iter().map(|r|r.1.as_str()).collect::<Vec<_>>()});
+        thread::spawn(move||{
+            let result=lens::request(req).unwrap_or_default();
+            let _=post.send(json!({"op":"translation-result","seq":seq,"lines":result["translated"]}));
+        });
+    }
+    pub(super) fn finish_translation(&mut self,w:&App,v:&Value,t:&Item)->bool{
+        if v["seq"].as_u64()!=Some(self.translation_id){return false}
+        w.set_translating(false);
+        if self.line_at(0,t).is_none(){return false}
+        let Ok(lines)=serde_json::from_value::<Vec<String>>(v["lines"].clone()) else{return true};
+        if lines.len()!=self.rows.len(){return true}
+        self.translated=lines;self.translations(w,true);false
+    }
+    pub(super) fn translations(&self,w:&App,both:bool){
+        w.set_bilingual(!self.translated.is_empty() || self.rows.iter().any(|r|r.1.contains(" // ")));
+        w.set_timed_lines(ModelRc::new(VecModel::from(self.rows.iter().enumerate().map(|(i,r)|{
+            let text=match r.1.split_once(" // "){
+                Some((a,b)) if both=>format!("{a}\n{b}"),
+                Some((a,_))=>a.to_owned(),
+                None if both && self.translated.get(i).is_some_and(|line|!line.is_empty()&&line!=&r.1)=>format!("{}\n{}",r.1,self.translated[i]),
+                None=>r.1.clone()
+            };slint::SharedString::from(if w.get_latin(){super::desktop::latin(&text)}else{text})
+        }).collect::<Vec<_>>())));
+    }
+    fn timed(&mut self,w:&App){self.invalidate_translation(w);
+        w.set_active_line(-1);self.active=-2;w.set_cue("".into());w.set_karaoke(false);self.last_word.0=-2;
+        self.translations(w,true);
+    }
     fn stats(&self, w: &App, days: u64) {
         let mut map = HashMap::new();
         let mut count = 0;
         let mut titles = HashSet::new();
+        let mut hits=HashMap::new();
         for (date, artist, title) in &self.log.plays {
             if date.saturating_add(days * 86400) >= now() {
                 count += 1;
                 *map.entry(artist).or_insert(0usize) += 1;
                 titles.insert((artist, title));
+                *hits.entry((title,artist)).or_insert(0usize)+=1;
             }
         }
         let mut list = map.into_iter().collect::<Vec<_>>();
         list.sort_by_key(|a| std::cmp::Reverse(a.1));
+        w.set_top_title(hits.iter().max_by_key(|(k,n)|(**n,**k)).map(|((t,_),_)|t.as_str()).unwrap_or("—").into());
+        w.set_total_plays(count.to_string().into());
+        w.set_highlight(list.first().map(|(a,_)|a.as_str()).unwrap_or("").into());
         w.set_stats(
             format!(
                 "{count} {}   ·   {} {}   ·   {} {}\n\n{}",
@@ -264,6 +412,7 @@ impl Studio {
         w.set_fade_seconds(self.length as i32);
     }
     pub fn editor(&mut self, w: &App, t: Item) {
+        w.set_approximate(false);
         self.target = Some(t.clone());
         self.active = -2;
         w.set_line_no(0);
@@ -278,7 +427,7 @@ impl Studio {
                 }
             })
             .unwrap_or_default();
-        self.rows = parse(&text);
+        (self.rows,self.words)=timeline(&text);self.timed(w);
         w.set_line_no(text.lines().position(usable).unwrap_or(0) as i32);
         w.set_word_no(0);
         w.set_draft(text.into());
@@ -377,16 +526,31 @@ impl Player {
                 w.set_splitting(false);
             }
         }
+        let matches=s.target.as_ref().is_some_and(|t| Some(&t.id)==self.cfg.current.as_ref().map(|x|&x.id));
+        if w.get_timed_match()!=matches{w.set_timed_match(matches);}
         if !s.rows.is_empty()
             && s.target
                 .as_ref()
                 .is_some_and(|t| Some(&t.id) == self.cfg.current.as_ref().map(|x| &x.id))
         {
-            let pos = self.deck.as_ref().map_or(0., |d| d.pos());
-            let n = s.rows.partition_point(|v| v.0 <= pos) as i32 - 1;
+            let pos = if w.get_buffering(){self.cfg.resume}else{self.deck.as_ref().map_or(self.cfg.resume, |d| d.pos())};
+            let ms=self.cfg.current.as_ref().and_then(|t|self.cfg.lyric_ms.get(&t.id)).copied().unwrap_or_default();
+            if w.get_lyric_ms()!=ms{w.set_lyric_ms(ms);}
+            let pos=pos+ms as f32/1000.;
+            let n=current_index(&s.rows,pos);
+            let words=s.words.get(n as usize);
+            let idx=words.map_or(-1,|c|current_index(c,pos));
+            let key=(n,idx,w.get_latin(),w.get_light(),w.get_bilingual() && w.get_show_both());
+            if key!=s.last_word || s.active == -2 {
+                s.last_word=key;
+                let text=words.and_then(|c|highlight(w,n,c,idx));
+                w.set_karaoke(text.is_some());
+                if let Some(t)=text{w.set_word_line(t);}
+            }
             if n != s.active {
-                s.active = n;
-                w.set_cue(s.rows.get(n as usize).map_or("", |v| v.1.as_str()).into());
+                s.active = n;w.set_active_line(n);
+                let cue=s.rows.get(n as usize).map_or("", |v| v.1.as_str());
+                w.set_cue(if w.get_latin(){super::desktop::latin(cue).into()}else{cue.into()});
             }
         } else if !w.get_cue().is_empty() {
             w.set_cue("".into());
@@ -398,6 +562,7 @@ impl Player {
         let s = &mut self.studio;
         match k {
             "studio" => {
+                self.verse_id.clear();
                 if w.get_page() == 8 {
                     self.act(w, "back", 0);
                     return;
@@ -547,7 +712,9 @@ impl Player {
                     s.display(w)
                 }
             }
-            "preset" | "fx" | "length" => {
+            "preset" | "fx" | "length" | "live-fx" | "live-length" => {
+                let live=k.starts_with("live-");
+                let k=k.trim_start_matches("live-");
                 let mut p = s.fx.lock().unwrap();
                 if k == "length" {
                     s.length = (value * 11.).round() + 1.
@@ -564,6 +731,7 @@ impl Player {
                     };
                     p[..8].copy_from_slice(&base);
                 }
+                if live{drop(p);s.controls(w);return}
                 let data = serde_json::to_vec(&(*p, s.length)).unwrap();
                 drop(p);
                 s.controls(w);
@@ -638,7 +806,7 @@ impl Player {
                 }
                 if k == "save" {
                     if store(&key(&track.id), text.as_bytes()).is_ok() {
-                        s.rows = parse(&text);
+                        (s.rows,s.words)=timeline(&text);s.timed(w);
                         s.active = -2;
                         w.set_cue("".into());
                         w.set_dirty_text(false);
@@ -728,7 +896,7 @@ impl Player {
                         lines[n] = stamp + &content;
                         w.set_word_no(0);
                     }
-                    s.rows = parse(&lines.join("\n"));
+                    (s.rows,s.words)=timeline(&lines.join("\n"));s.timed(w);
                     s.active = -2;
                     if advance {
                         n += 1;
@@ -756,6 +924,37 @@ mod tests {
         let l = parse("[00:10.4][00:03]b\n[00:05.25]a\n[x]");
         assert_eq!(l.len(), 3);
         assert_eq!(l[1], (5.25, "a".to_owned()));
+    }
+    #[test]
+    fn syllables_and_repeated_words(){
+        let raw="<00:01.00>Go <00:02.00>Go <00:02.50>Go";
+        assert!(has_cues(raw));
+        let (lines,words)=timeline(raw);
+        assert_eq!(lines[0],(1.,"Go Go Go".into()));
+        assert_eq!(word_span(&lines[0].1,&words[0],1),Some((3,5)));
+        assert_eq!(word_span(&lines[0].1,&words[0],2),Some((6,8)));
+    }
+    #[test]
+    fn no_guessed_timestamps() {
+        assert!(parse("First\n\nSecond").is_empty());
+    }
+    #[test]
+    fn enhanced_lrc_and_repeat() {
+        let (rows,words)=timeline("\u{feff}[offset:+250]\n[00:04][00:10]<00:04>First <00:05.50>next<00:06>");
+        assert_eq!(rows[0],(3.75,"First next".into()));
+        assert_eq!(words[1][1],(11.25,"next".into()));
+        assert_eq!(current_index(&words[0],5.75),2);
+        assert_eq!(current_index(&rows,2.),-1);
+        assert_eq!(current_index(&rows,9.75),1);
+        assert_eq!(current_index(&rows,4.),0);
+    }
+    #[test]
+    fn negative_shift_and_gaps() {
+        let rows=parse("[offset:-200]\n[00:02.100]A\n[00:07.000]\n[00:10.000]B");
+        assert_eq!(current_index(&rows,2.2),-1);
+        assert_eq!(current_index(&rows,2.3),0);
+        assert_eq!(rows[current_index(&rows,8.) as usize].1,"");
+        assert_eq!(current_index(&rows,10.2),2);
     }
     #[test]
     fn escape() {

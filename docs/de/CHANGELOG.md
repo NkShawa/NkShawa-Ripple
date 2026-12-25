@@ -20,6 +20,12 @@
 
 # Änderungen
 
+## [9.0.0 · Ripple](https://github.com/NkShawa/NkShawa-Ripple/releases/tag/v9.0.0)
+
+Die Versionen nach 8.1.4 waren Testversionen. 9.0.0 vereint die Änderungen am Player, an synchronisierten Liedtexten und an der Mediathek.
+
+[English](../../CHANGELOG.md) · [Українська](../uk/CHANGELOG.md)
+
 ## [8.1.4 · Ripple](https://github.com/NkShawa/NkShawa-Ripple/releases/tag/v8.1.4)
 
 - In den Einstellungen lassen sich [Last.fm, ListenBrainz oder beide Dienste](Guide.md#scrobbling) verbinden. Private Sitzungen pausieren Scrobbling, Discord-Status, lokalen Verlauf und Statistik.
