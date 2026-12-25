@@ -21,6 +21,17 @@ global Tooltip {
     in-out property <length> cx;
     in-out property <length> cy;
 }
+// Dock material and motion tokens. Blur is bounded by the user's setting.
+global DockStyle {
+    out property <length> blur:28px;
+    out property <float> refraction:0.16;
+    out property <color> rim:#ffffffa6;
+    out property <color> shade:#ffffff0c;
+    out property <duration> rise:Skin.flow*0.91;
+    out property <duration> fall:Skin.flow*0.76;
+    out property <float> tint:Skin.light ? 0.17 : 0.26;
+    out property <brush> edge:@linear-gradient(146deg,rim,#ffffff42 19%,shade 47%,#ffffff05 73%,#ffffff30);
+}
 global Skin {
     // Position and velocity both settle at the ends. The last 30% dissipates a small overshoot.
     pure public function settle(t:float)->float {
@@ -310,11 +321,18 @@ component Btn inherits Rectangle {
     callback hit();
     accessible-role:button; accessible-label:hint; accessible-action-default => { if (!disabled) { root.hit(); } }
     width:44px;height:44px;
-    background:active ? (tap.has-hover ? #ffe1c8 : #fffdf9) : tap.has-hover ? Skin.over : plain ? transparent : Skin.film;
+    if root.frosted && root.active:Rectangle{
+        border-radius:self.height/2;border-width:1px;border-color:DockStyle.edge;
+        background:@linear-gradient(141deg,#ffffff52,root.pigment.with-alpha(0.31) 47%,#ffffff0a);
+        if Skin.glass:Glint{radius:parent.border-radius;light:0.35 + root.bias*0.55;opacity:0.68;}
+    }
+    background:frosted && active ? (Skin.light ? #f4f7ffd9 : #141e36c8) : active ? (tap.has-hover ? #ffe1c8 : #fffdf9) : tap.has-hover ? Skin.over : plain ? transparent : Skin.film;
     border-radius:self.height/2; border-width:plain || active ? 0px : 1px;border-color:Skin.line;
     opacity:disabled ? 0.35 : 1;
     animate background {duration:Skin.fast;}
-    private property <color> fg:active ? #191622 : colored ? Skin.accent : Skin.ink;
+    in property <bool> frosted;
+    in property <color> pigment;
+    private property <color> fg:frosted && active ? Skin.ink : active ? #191622 : colored ? Skin.accent : Skin.ink;
     private property <bool> graphic: glyph.width > 0;
     HorizontalLayout {
         alignment:center; spacing:8px;
@@ -377,6 +395,8 @@ component Range inherits Rectangle {
         Rectangle {x:0;width:parent.width*max(0,min(1,t.pressed ? root.fraction : root.value));border-radius:10px;background:Skin.ink;}
         Rectangle {width:12px + root.grip*11px; height:12px + root.grip*6px; x:(parent.width - self.width)*max(0,min(1,t.pressed ? root.fraction : root.value));y:(parent.height - self.height)/2;background:Skin.ink;border-radius:10px;}
     }
+    out property <bool> tracking:t.pressed;
+    out property <float> cursor:fraction;
     in property <bool> scrub;
     callback preview(float);
     private property <float> last:-1;
@@ -1009,12 +1029,24 @@ export component App inherits Window {
     function go(n:int){root.act("nav",n);}
     function toggle-details(){root.details=!root.details;}
     function play(){root.act("play",0);}
-    if root.old-bg.width>0 && root.fly<1:Image{source:root.old-bg;width:parent.width;height:parent.height;image-fit:cover;opacity:(Skin.light ? 0.34 : 0.83)*(1 - root.fly);}
-    Image {source:root.ambient;width:parent.width;height:parent.height;image-fit:cover;transform-scale:1 + root.swell*0.085;opacity:(Skin.light ? 0.34 : 0.83)*(root.old-bg.width>0 ? root.fly : 1);}
-    Rectangle{background:Skin.light ? @linear-gradient(131deg,#ff914faf,#ffdcc25a 42%,#fffbf6ab 90%) : @linear-gradient(151deg,#22142674,#10151a94 68%,#0e0e18d9);}
-    Rectangle{background:Skin.light ? @linear-gradient(0deg,#f6eee8b8,transparent 72%) : @linear-gradient(0deg,#100e19dc,transparent 77%);}
-    if root.browse:Rectangle{
-        background:root.light ? @linear-gradient(150deg,#dfd7f99c,#fffaf0ae 90%) : @linear-gradient(145deg,#41265780,#130e2470 54%,#110e1bd9);
+    in-out property <color> album-light:#89a4c3;
+    in-out property <color> album-shadow:#5b6c94;
+    in-out property <int> dock-seconds;
+    private property <color> key-light:root.ambient.width>0 ? root.album-light : #89a4c3;
+    private property <color> fill-light:root.ambient.width>0 ? root.album-shadow : #5b6c94;
+    animate key-light,fill-light {duration:Skin.flow*1.34;easing:cubic-bezier(0.18,0.82,0.22,1);}
+    if !root.oled:Rectangle{
+        clip:true;
+        background:Skin.light ? #f3f5ff : #080e1d;
+        private property <float> drift:Skin.motion ? sin(clamp(root.progress,0,1)*360deg) : 0;
+        animate drift {duration:Skin.flow*1.2;easing:cubic-bezier(0.2,0.82,0.27,1);}
+        if root.old-bg.width>0 && root.fly<1:Image{source:root.old-bg;width:parent.width;height:parent.height;image-fit:cover;transform-scale:1.085;opacity:(Skin.light ? 0.26 : 0.87)*(1 - root.fly);}
+        Image {source:root.ambient;width:parent.width;height:parent.height;image-fit:cover;
+            transform-scale:1.085 + root.swell*0.042;
+            x:parent.width*0.032*parent.drift;
+            y:parent.height*0.023*parent.drift;
+            opacity:(Skin.light ? 0.26 : 0.87)*(root.old-bg.width>0 ? root.fly : 1);}
+        Rectangle{background:Skin.light ? @linear-gradient(155deg,#ffffff26,#edf2ff98) : @linear-gradient(156deg,#08112728,#080c1c75 46%,#070a17c9);}
     }
     if root.cinema && root.frame.width>0 && !root.mini:Image{source:root.frame;image-fit:cover;opacity:root.light ? 0.22 : 0.39;}
     if root.colored:Rectangle{background:@linear-gradient(135deg,root.chosen,transparent 85%);opacity:0.27;}
@@ -2306,33 +2338,46 @@ export component App inherits Window {
     }
     dock:=Rectangle{
         visible:root.live-station.id=="";
-        x:root.mini ? 10px : root.browse ? 17px : max(25px,root.left - 18px);
-        // Animate insets only. The outside edges must follow the OS resize synchronously.
-        private property <length> bottom-gap:root.mini ? 9px : root.browse ? 11px : 16px;
-        width:root.width - 2*self.x;height:root.mini ? 138px : 85px;y:root.height - self.height - bottom-gap;
-        border-radius:root.mini ? 32px : root.browse ? 44px : 54px;border-width:1px;border-color:Skin.line;
-        background:root.light ? @linear-gradient(132deg,#fffffff0,#fffaf5ab) : @linear-gradient(125deg,#ffffff24,#ffffff0e);
-        backdrop-blur:root.glass ? min(22,root.blur-amount)*1px : 0px;
-        animate x,bottom-gap,border-radius{duration:Skin.flow;easing:cubic-bezier(0.19,0.95,0.22,1);}
-        private property <color> left-tone:root.song.color-a;
-        private property <color> right-tone:root.song.color-b;
-        animate left-tone,right-tone{duration:Skin.flow*1.02;easing:ease-out;}
+        // The seek hit area stays fixed against the bottom edge while the shell opens.
+        mode:=Glide{goal:root.browse ? 0 : 1;forward:DockStyle.rise;back:DockStyle.fall;}
+        scrubber:=Glide{goal:seek.tracking && !root.mini && root.dock-seconds>0 ? 1 : 0;forward:DockStyle.rise;back:DockStyle.fall;}
+        private property <float> lift:root.mini ? 0 : clamp(scrubber.value,0,1);
+        private property <length> extension:lift*45px;
+        private property <float> stage:clamp(mode.value,0,1);
+        x:root.mini ? 10px : 17px + stage*(max(25px,root.left - 18px) - 17px);
+        private property <length> bottom-gap:root.mini ? 9px : 11px + stage*5px;
+        width:root.width - 2*self.x;height:root.mini ? 138px : 85px + extension;y:root.height - self.height - bottom-gap;
+        border-radius:root.mini ? 32px : 42px - lift*12px - abs(mode.strain)*4px;
+        border-width:1px;border-color:DockStyle.edge;
+        background:root.light ? @linear-gradient(129deg,#f7fbfff5,#ebf2ffdf 54%,#f9f9ffed) : @linear-gradient(127deg,#19243be8,#0b1225dc 58%,#101932ef);
+        backdrop-blur:root.glass ? min(DockStyle.blur,root.blur-amount*1px) : 0px;
         if Skin.glass:Rectangle{
             border-radius:parent.border-radius;clip:true;
-            background:@linear-gradient(106deg,dock.left-tone.with-alpha(0.23),transparent 49%,dock.right-tone.with-alpha(0.17));
-            Rectangle{x:0;y:0;width:parent.width;height:2px;
-                background:@linear-gradient(90deg,transparent,dock.left-tone.brighter(60%) 19%,#ffffffb0 48%,dock.right-tone.brighter(60%) 80%,transparent);}
-            Glint{radius:parent.border-radius;light:root.progress;}
+            background:@linear-gradient(109deg,root.key-light.with-alpha(DockStyle.tint),transparent 46%,root.fill-light.with-alpha(DockStyle.tint*0.73));
+            Rectangle{width:parent.width*0.48;height:parent.height;
+                x:controls.x + controls.width/2 - self.width/2;
+                transform-scale-x:1 + root.energy*0.19 + root.swell*0.14;
+                opacity:0.64 + 0.32*root.energy;
+                background:@radial-gradient(circle,root.key-light.with-alpha(DockStyle.refraction),transparent 88%);}
+            Rectangle{x:0;y:0;width:parent.width;height:1px;
+                background:@linear-gradient(90deg,transparent,#ffffff8c 12%,root.key-light.with-alpha(0.36) 32%,transparent 64%);}
             if root.exchange<1:Reflection{phase:root.exchange;radius:parent.border-radius;}
         }
-        if Skin.glass && root.energy>0.005:Rectangle{
-            width:116px + root.energy*92px;height:2px;x:20px;y:0px;
-            opacity:root.energy;background:@linear-gradient(90deg,transparent,#a8faff,#ffdafc,transparent);
+        if dock.lift>0:stamp-panel:=Rectangle{
+            x:32px;width:parent.width - 64px;height:38px;y:6px;
+            opacity:Skin.ease(Skin.part(dock.lift,0.22,0.78));
+            transform-scale-y:0.82 + 0.18*dock.lift;
+            private property <int> stamp:round(seek.cursor*root.dock-seconds);
+            private property <int> secs:Math.mod(stamp,60);
+            private property <length> marker-x:clamp(timeline.x + seek.x + seek.width*seek.cursor - self.x,46px,self.width - 46px);
+            Rectangle{x:parent.marker-x - 44px;width:88px;height:31px;border-radius:16px;
+                background:root.key-light.with-alpha(0.21);border-color:DockStyle.edge;border-width:1px;
+                Label{horizontal-alignment:center;text:floor(stamp-panel.stamp/60)+":"+(stamp-panel.secs<10 ? "0" : "")+stamp-panel.secs;font-weight:720;}}
+            Rectangle{height:1px;y:37px;background:@linear-gradient(90deg,transparent,root.key-light.with-alpha(0.55),transparent);}
         }
-        if Skin.glass && root.swell>0.001:Reflection{radius:parent.border-radius;phase:root.transfer<1 ? root.transfer : root.arrival;}
         private property <bool> slim:root.width<1200px;
         if !root.mini:Rectangle {
-            x:root.dock-inset;width:parent.width*0.244;height:root.dock-art;
+            x:root.dock-inset;y:dock.extension + (85px - root.dock-art)/2;width:parent.width*0.244;height:root.dock-art;
             if root.caption-out>0:Rectangle{
                 opacity:root.caption-out;y:-14px*(1 - root.caption-out);x:0;
                 Picture{x:0;y:0;width:60px;height:60px;item:root.outgoing;transform-scale:0.84 + root.caption-out*0.16;}
@@ -2348,16 +2393,16 @@ export component App inherits Window {
         }
         controls:=HorizontalLayout {
             x:root.mini ? (parent.width - self.width)/2 : parent.width*0.26;
-            y:root.mini ? 11px : 14px;width:root.mini ? 157px : (dock.slim ? 139px : 168px);height:56px;alignment:center;spacing:dock.slim ? 3px : 8px;
+            y:root.mini ? 11px : 14px + dock.extension;width:root.mini ? 157px : (dock.slim ? 139px : 168px);height:56px;alignment:center;spacing:dock.slim ? 3px : 8px;
             Btn{width:42px;height:56px;plain:true;glyph:@image-url("../assets/prev.svg");hint:Words.t("Previous");hit=>{root.act("prev",0);}}
-            Btn{width:55px;height:55px;active:true;glyph:root.playing ? @image-url("../assets/pause.svg") : @image-url("../assets/play.svg");size:24px;hint:Words.t("Plays");hit=>{root.play();}}
+            Btn{width:55px;height:55px;active:true;frosted:true;pigment:root.key-light;glyph:root.playing ? @image-url("../assets/pause.svg") : @image-url("../assets/play.svg");size:24px;hint:Words.t("Plays");hit=>{root.play();}}
             Btn{width:42px;height:56px;plain:true;glyph:@image-url("../assets/next.svg");hint:Words.t("Next");hit=>{root.act("next",0);}}
         }
         if !root.mini:HorizontalLayout{
-            x:parent.width - self.width - 17px;width:dock.slim ? 258px : 375px;height:46px;alignment:end;spacing:dock.slim ? 0px : 5px;
-            if root.cloud-track:RatingButton{width:42px;height:42px;cloud:true;checked:root.liked;pending:root.rating-busy;plain:true;hit=>{root.act("like",0);}}
-            Btn {width:42px;plain:true;active:root.repeat || root.repeat-all;glyph:@image-url("../assets/repeat.svg");hint:root.repeat ? Words.t("Repeat song") : root.repeat-all ? Words.t("Repeat queue") : Words.t("Repeat");hit=>{root.act("repeat",0);}}
-            Btn {width:42px;plain:true;active:root.verse-open && root.page==0;glyph:@image-url("../assets/lyrics.svg");hint:Words.t("Lyrics");hit=>{root.act("lyrics",0);}}
+            x:parent.width - self.width - 17px;y:19.5px + dock.extension;width:dock.slim ? 258px : 375px;height:46px;alignment:end;spacing:dock.slim ? 0px : 5px;
+            if root.cloud-track:RatingButton{frosted:true;pigment:root.fill-light;width:42px;height:42px;cloud:true;checked:root.liked;pending:root.rating-busy;plain:true;hit=>{root.act("like",0);}}
+            Btn {width:42px;plain:true;frosted:true;pigment:root.fill-light;active:root.repeat || root.repeat-all;glyph:@image-url("../assets/repeat.svg");hint:root.repeat ? Words.t("Repeat song") : root.repeat-all ? Words.t("Repeat queue") : Words.t("Repeat");hit=>{root.act("repeat",0);}}
+            Btn {width:42px;plain:true;frosted:true;pigment:root.fill-light;active:root.verse-open && root.page==0;glyph:@image-url("../assets/lyrics.svg");hint:Words.t("Lyrics");hit=>{root.act("lyrics",0);}}
             Btn {width:42px;plain:true;glyph:@image-url("../assets/queue.svg");hint:Words.t("Queue");hit=>{root.act("queue",0);}}
             Btn {width:42px;plain:true;glyph:root.volume>0 ? @image-url("../assets/volume.svg") : @image-url("../assets/mute.svg");hint:Words.t("Sound");hit=>{root.act("mute",0);}}
             if !dock.slim:Range{width:87px;height:46px;value:root.volume;preview(v)=>{root.gain(v);}update(v)=>{root.gain(v);}}
@@ -2367,11 +2412,11 @@ export component App inherits Window {
         if root.mini:Btn{x:13px;y:16px;plain:true;glyph:@image-url("../assets/volume.svg");hit=>{root.act("mute",0);}}
         if root.mini:Range{x:38px;width:parent.width - 76px;y:102px;height:26px;value:root.volume;preview(v)=>{root.gain(v);}update(v)=>{root.gain(v);}}
         timeline:=Rectangle{
-            height:40px;y:root.mini ? 63px : 22px;
+            height:40px;y:root.mini ? 63px : 22px + dock.extension;
             x:root.mini ? 14px : controls.x + controls.width + 12px;
             width:parent.width - self.x - (root.mini ? 14px : dock.slim ? 284px : 409px);
             Hint{x:0;width:50px;text:root.time-now;font-size:13px;horizontal-alignment:center;}
-            Range{x:54px;width:parent.width - 108px;value:root.progress;scrub:true;update(v)=>{root.seek(v);}}
+            seek:=Range{x:54px;width:parent.width - 108px;value:root.progress;scrub:true;update(v)=>{root.seek(v);}}
             Hint{x:parent.width - 50px;width:50px;text:root.time-end;font-size:13px;horizontal-alignment:center;}
         }
     }

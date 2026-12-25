@@ -8,7 +8,7 @@ use std::{
 pub struct Art {
     pub key: String,
     pub thumb: RgbaImage,
-    pub large: Option<(RgbaImage, RgbaImage)>,
+    pub large: Option<(RgbaImage, RgbaImage, Palette)>,
 }
 pub fn img(i: &RgbaImage) -> Image {
     Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
@@ -19,7 +19,7 @@ pub fn img(i: &RgbaImage) -> Image {
 }
 impl Art {
     pub fn apply(&self, w: &super::App) {
-        if let Some((a, c)) = &self.large {
+        if let Some((a, c, tones)) = &self.large {
             if w.get_mono(){
                 let mut mono=a.clone();
                 for p in mono.pixels_mut(){
@@ -29,6 +29,9 @@ impl Art {
                 w.set_carved(img(&mono));
             }else{w.set_carved(img(a));}
 
+            let ink = |[r, g, b]: [u8; 3]| slint::Color::from_rgb_u8(r, g, b);
+            w.set_album_light(ink(tones[0]));
+            w.set_album_shadow(ink(tones[1]));
             w.set_ambient(img(c));
         }
     }
@@ -86,14 +89,55 @@ fn read(key: &str) -> Option<image::DynamicImage> {
     reader.limits(limits);
     reader.decode().ok()
 }
-fn carve(art: &image::DynamicImage) -> (RgbaImage, RgbaImage) {
-    let mut bg = art.resize_exact(56, 36, Triangle).blur(6.).to_rgba8();
-    for p in bg.pixels_mut() {
-        let m = (p[0] as f32 + p[1] as f32 + p[2] as f32) / 3.;
-        for i in 0..3 {
-            p[i] = (m * 0.86 + 1.6 * (p[i] as f32 - m) + [34., 18., 43.][i]) as u8;
+type Palette = [[u8; 3]; 2];
+
+// Sample once per hero on the artwork worker. Group hues before ranking so
+// near-identical shades cannot crowd the second light out of the palette.
+fn palette(sample: &RgbaImage) -> Palette {
+    let mut bins = [[0f32; 4]; 24];
+    for p in sample.pixels() {
+        let [r, g, b, alpha] = p.0.map(f32::from);
+        let hi = r.max(g).max(b);
+        let lo = r.min(g).min(b);
+        let chroma = hi - lo;
+        if alpha < 96. || hi < 42. || chroma < 18. { continue; }
+        let h = if hi == r { (g-b)/chroma }
+            else if hi == g { 2. + (b-r)/chroma }
+            else { 4. + (r-g)/chroma };
+        let bin = &mut bins[(h*4.).round().rem_euclid(24.) as usize];
+        let weight = chroma * alpha;
+        bin[0] += weight;
+        for (k, c) in [r,g,b].into_iter().enumerate() {
+            bin[k+1] += weight * (36. + 192. * (c-lo)/chroma);
         }
     }
+    let best = |exclude: Option<usize>| (0..24usize)
+        .filter(|&i| exclude.is_none_or(|j| (4..=20).contains(&i.abs_diff(j))))
+        .max_by(|&i,&j| bins[i][0].total_cmp(&bins[j][0])).unwrap();
+    let first = best(None);
+    let second = best(Some(first));
+    let tone = |i: usize| std::array::from_fn(|k| (bins[i][k+1]/bins[i][0]) as u8);
+    if bins[first][0] == 0. { return [[137,164,195],[91,108,148]]; }
+    let main = tone(first);
+    let fill = if bins[second][0] > bins[first][0]*0.04 { tone(second) }
+        else { main.map(|c| (c as f32 * 0.52 + 78.) as u8) };
+    [main, fill]
+}
+
+fn carve(art: &image::DynamicImage) -> (RgbaImage, RgbaImage, Palette) {
+    let tones = palette(&art.resize_exact(56, 36, Triangle).to_rgba8());
+    let bg = RgbaImage::from_fn(96, 60, |x,y| {
+        let x = x as f32 / 96.;
+        let y = y as f32 / 60.;
+        let light = |cx:f32,cy:f32| (-5.2*(x-cx).powi(2)-3.8*(y-cy).powi(2)).exp();
+        let a = light(0.18,0.06)*0.67 + light(0.91,1.03)*0.32;
+        let b = light(0.87,0.22)*0.59 + light(0.1,0.93)*0.22;
+        let mut rgb = [12u8,16,33,255];
+        for k in 0..3 {
+            rgb[k] = (rgb[k] as f32 + tones[0][k] as f32*a + tones[1][k] as f32*b) as u8;
+        }
+        image::Rgba(rgb)
+    });
     const N: u32 = 680;
     let mut open = art.resize_to_fill(N, N, Triangle).to_rgba8();
 
@@ -112,7 +156,7 @@ fn carve(art: &image::DynamicImage) -> (RgbaImage, RgbaImage) {
         let alpha = |z: f32| (255. * (z * N as f32 + 0.5).clamp(0., 1.)) as u8;
         p[3] = alpha(d);
     }
-    (open, bg)
+    (open, bg, tones)
 }
 pub fn worker() -> (Sender<(String, bool)>, Receiver<Art>) {
     let (tx, queue) = channel::<(String, bool)>();
@@ -162,4 +206,22 @@ pub fn worker() -> (Sender<(String, bool)>, Receiver<Art>) {
         }
     });
     (tx, rx)
+}
+
+#[cfg(test)]
+mod palette_tests {
+    use super::*;
+    #[test]
+    fn two_lights_ignore_transparent_pixels() {
+        let sample = RgbaImage::from_fn(10, 10, |x,_| image::Rgba(match x {
+            0..=2 => [205,25,34,255], 3..=4 => [12,48,201,255], _ => [0,255,0,0],
+        }));
+        let [a,b] = palette(&sample);
+        assert!(a[0] > 200 && b[2] > 200 && b[1] < 100);
+    }
+    #[test]
+    fn neutral_cover_keeps_cool_fill() {
+        let [a,b] = palette(&RgbaImage::from_pixel(6,6,image::Rgba([90,90,90,255])));
+        assert!(a[2] > a[0] && a != b);
+    }
 }

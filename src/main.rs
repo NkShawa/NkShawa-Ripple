@@ -604,7 +604,7 @@ impl Player {
         let changed = self.hero != k;
         w.set_song_plays(self.studio.play_total(&t));
         self.duration = t.duration as f32;
-        w.set_time_end(if t.duration > 0 {
+        w.set_dock_seconds(t.duration as i32);w.set_time_end(if t.duration > 0 {
             clock(t.duration).into()
         } else {
             "–:––".into()
@@ -1008,7 +1008,7 @@ impl Player {
         self.play_at=Instant::now();
         w.set_playing(playing);
         w.set_sleep_ready(true);
-        if duration>0.{self.duration=duration;w.set_time_end(clock(duration as u32).into());}
+        if duration>0.{self.duration=duration;w.set_dock_seconds(duration as i32);w.set_time_end(clock(duration as u32).into());}
         self.listening_started(w);
         self.prefetch_next(w);self.rpc(w,None);
     }
@@ -1398,7 +1398,7 @@ impl Player {
                         w.set_song(Row{title:"NkShawa".into(),by:"YouTube Music".into(),..Default::default()});
                         w.set_origin("YouTube Music".into());w.set_carved(Image::default());
                         w.set_history_art(Image::default());w.set_ambient(Image::default());w.set_old_bg(Image::default());
-                        w.set_time_end("–:––".into());self.render_ratings(w);
+                        w.set_dock_seconds(0);w.set_time_end("–:––".into());self.render_ratings(w);
                     }
                 }
                 self.cfg.local_enabled=on;w.set_local_enabled(on);
@@ -2159,7 +2159,7 @@ impl Player {
                             if let Some(d) = v["duration"].as_u64() {
                                 if d > 0 && self.duration == 0. {
                                     self.duration = d as f32;
-                                    w.set_time_end(clock(d as u32).into());
+                                    w.set_dock_seconds(d as i32);w.set_time_end(clock(d as u32).into());
                                 }
                             }
                             self.start_deck(w, path);
@@ -2479,7 +2479,7 @@ impl Player {
                     if w.get_notify() && !w.get_private_session(){let track=self.current();self.note(w,&format!("{}  ·  {}",track.artist,track.title));}
                     if d > 0. {
                         self.duration = d;
-                        w.set_time_end(clock(d as u32).into())
+                        w.set_dock_seconds(d as i32);w.set_time_end(clock(d as u32).into())
                     }
                     w.set_sleep_ready(true);
                     let start=std::mem::take(&mut self.cfg.resume);
