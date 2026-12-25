@@ -1,5 +1,5 @@
 <p align="center"><img src="../../assets/icon.png" width="84" alt="NkShawa"></p>
-<h1 align="center">NkShawa · Ripple 9.0.0</h1>
+<h1 align="center">NkShawa · Ripple 9.1.0</h1>
 <p align="center">
   <a href="../../README.md" title="English"><img alt="English" src="../buttons/en.svg" width="101" height="32"></a>
   <a href="../uk/README.md" title="Українська"><img alt="Українська" src="../buttons/uk.svg" width="126" height="32"></a>
@@ -28,8 +28,8 @@ YouTube Music kitaphaneñizde yırları, radio stantsiyalarını ise adına kör
 
 ## Başlav
 
-1. [Soñki sürümden][release] **windows-x64.zip** arhivini ve `SHA256SUMS.txt` faylını yüklep alıñız. Programmanıñ raqamlı imzası yoq. SHA-256 kontrol summasını teñleştiriñiz.
-2. Arhivni tamamen açıñız ve **NkShawa-Ripple.exe** faylını işletip başlañız. `bridge.py`, `scrobble.py` ve `runtime` qlasörü programmanıñ yanında qalsın. Python paketke kirsetilgen.
+1. [Windows x64 · NkShawa-Setup.exe](https://github.com/NkShawa/NkShawa-Ripple/releases/latest/download/NkShawa-Setup.exe) · [Linux x86_64 · NkShawa.AppImage](https://github.com/NkShawa/NkShawa-Ripple/releases/latest/download/NkShawa.AppImage)
+2. Raqamlı imzası olmağan quruv programmasını çalıştırıñız.
 3. [Tilni](LANGUAGES.md) saylañız. İlk açılışta İngliz tili saylanğan. Google esabıñıznen kiriñiz ya da musafir olaraq devam etiñiz. Tilni deñiştirmek ya da tanışuvnı tekrarlamaq içün yuqarı sağ köşedeki alqağa basıñız.
 
 <details>

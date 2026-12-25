@@ -1,5 +1,5 @@
 <p align="center"><img src="../../assets/icon.png" width="84" alt="NkShawa"></p>
-<h1 align="center">NkShawa · Ripple 9.0.0</h1>
+<h1 align="center">NkShawa · Ripple 9.1.0</h1>
 <p align="center">
   <a href="../../README.md" title="English"><img alt="English" src="../buttons/en.svg" width="101" height="32"></a>
   <a href="../uk/README.md" title="Українська"><img alt="Українська" src="../buttons/uk.svg" width="126" height="32"></a>
@@ -28,8 +28,8 @@
 
 ## С чего начать
 
-1. На [странице последнего выпуска][release] скачай архив **windows-x64.zip** и файл `SHA256SUMS.txt`. У сборки нет цифровой подписи. Сверь SHA-256 архива с опубликованной контрольной суммой.
-2. Распакуй архив целиком и запусти **NkShawa-Ripple.exe**. Оставь `bridge.py`, `scrobble.py` и папку `runtime` рядом с программой. Python уже в комплекте.
+1. [Windows x64 · NkShawa-Setup.exe](https://github.com/NkShawa/NkShawa-Ripple/releases/latest/download/NkShawa-Setup.exe) · [Linux x86_64 · NkShawa.AppImage](https://github.com/NkShawa/NkShawa-Ripple/releases/latest/download/NkShawa.AppImage)
+2. Запусти установщик без цифровой подписи.
 3. Выбери [язык интерфейса](LANGUAGES.md). По умолчанию выбран английский. Войди через Google для доступа к библиотеке или продолжи как гость. Кольцо в правом верхнем углу позволяет сменить язык и повторить обзор.
 
 <details>

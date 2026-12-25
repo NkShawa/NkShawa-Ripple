@@ -20,6 +20,13 @@
 
 # Changelog
 
+## [9.1.0 · Ripple](https://github.com/NkShawa/NkShawa-Ripple/releases/tag/v9.1.0)
+
+- Confirm downloads and installation in the player. NkShawa checks the GitHub release digest before launch.
+- Windows radio now shows station metadata and recent tracks when available.
+- Seek and volume labels follow the slider. Cover colors tint the dock and navigation responds to changes of direction.
+- SoundCloud tracks use separate library and Discord links.
+
 ## [9.0.0 · Ripple](https://github.com/NkShawa/NkShawa-Ripple/releases/tag/v9.0.0)
 
 **9.0.0 is the first public release since 8.1.4.** Testers used the intervening 8.x builds to try new features and report issues. We kept those builds out of GitHub Releases. This update brings their changes together.

@@ -1,5 +1,5 @@
 <p align="center"><img src="../../assets/icon.png" width="84" alt="NkShawa"></p>
-<h1 align="center">NkShawa · Ripple 9.0.0</h1>
+<h1 align="center">NkShawa · Ripple 9.1.0</h1>
 <p align="center">
   <a href="../../README.md" title="English"><img alt="English" src="../buttons/en.svg" width="101" height="32"></a>
   <a href="../uk/README.md" title="Українська"><img alt="Українська" src="../buttons/uk.svg" width="126" height="32"></a>
@@ -28,8 +28,8 @@ YouTube Music китапханәсеннән җырларны, радиоста�
 
 ## Эшне башлау
 
-1. [Соңгы чыгарылыштан][release] **windows-x64.zip** архивын һәм `SHA256SUMS.txt` файлын йөкләп алыгыз. Җыелманың санлы имзасы юк. SHA-256 контроль суммасын чагыштырыгыз.
-2. Архивны тулысынча ачып, **NkShawa-Ripple.exe** файлын эшләтегез. Янәшәсендә `bridge.py`, `scrobble.py` һәм `runtime` папкасы калсын. Python җыелмага керә.
+1. [Windows x64 · NkShawa-Setup.exe](https://github.com/NkShawa/NkShawa-Ripple/releases/latest/download/NkShawa-Setup.exe) · [Linux x86_64 · NkShawa.AppImage](https://github.com/NkShawa/NkShawa-Ripple/releases/latest/download/NkShawa.AppImage)
+2. Цифрлы имзасы булмаган урнаштыру программасын эшләт.
 3. [Телне](LANGUAGES.md) сайлагыз. Башта инглиз теле тәкъдим ителә. Google хисабы аша керегез яки кунак булып дәвам итегез. Телне үзгәртү яки танышуны кабатлау өчен өске уң почмактагы боҗрага басыгыз.
 
 <details>

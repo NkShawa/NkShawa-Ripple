@@ -1,5 +1,5 @@
 <p align="center"><img src="../../assets/icon.png" width="84" alt="NkShawa"></p>
-<h1 align="center">NkShawa · Ripple 9.0.0</h1>
+<h1 align="center">NkShawa · Ripple 9.1.0</h1>
 <p align="center">
   <a href="../../README.md" title="English"><img alt="English" src="../buttons/en.svg" width="101" height="32"></a>
   <a href="../uk/README.md" title="Українська"><img alt="Українська" src="../buttons/uk.svg" width="126" height="32"></a>
@@ -28,8 +28,8 @@ Przeszukuj bibliotekę YouTube Music, układaj kolejkę z AI DJ i dostosuj brzmi
 
 ## Pierwsze kroki
 
-1. Pobierz archiwum **windows-x64.zip** oraz `SHA256SUMS.txt` ze [strony najnowszego wydania][release]. Pakiet nie ma podpisu cyfrowego. Porównaj sumę SHA-256 archiwum z opublikowaną wartością.
-2. Rozpakuj całe archiwum i uruchom **NkShawa-Ripple.exe**. Pozostaw obok niego `bridge.py`, `scrobble.py` i folder `runtime`. Pakiet zawiera Pythona.
+1. [Windows x64 · NkShawa-Setup.exe](https://github.com/NkShawa/NkShawa-Ripple/releases/latest/download/NkShawa-Setup.exe) · [Linux x86_64 · NkShawa.AppImage](https://github.com/NkShawa/NkShawa-Ripple/releases/latest/download/NkShawa.AppImage)
+2. Uruchom instalator bez podpisu cyfrowego.
 3. Wybierz [język interfejsu](LANGUAGES.md). Domyślnie wybrany jest angielski. Zaloguj się przez Google, żeby otworzyć bibliotekę, albo kontynuuj jako gość. Pierścień w prawym górnym rogu pozwala zmienić język i powtórzyć samouczek.
 
 <details>

@@ -1,5 +1,5 @@
 <p align="center"><img src="../../assets/icon.png" width="84" alt="NkShawa"></p>
-<h1 align="center">NkShawa · Ripple 9.0.0</h1>
+<h1 align="center">NkShawa · Ripple 9.1.0</h1>
 <p align="center">
   <a href="../../README.md" title="English"><img alt="English" src="../buttons/en.svg" width="101" height="32"></a>
   <a href="README.md" title="Українська"><img alt="Українська" src="../buttons/uk-active.svg" width="126" height="32"></a>
@@ -14,7 +14,7 @@
   <a href="../tt/README.md" title="Татарча"><img alt="Татарча" src="../buttons/tt.svg" width="111" height="32"></a>
 </p>
 <p align="center">Музичний плеєр для Windows x64 і Linux x86_64 на Rust і Slint</p>
-<p align="center"><a href="https://github.com/NkShawa/NkShawa-Ripple/releases/latest"><strong>Завантажити для Windows</strong></a> · <a href="https://github.com/NkShawa/NkShawa-Ripple/releases/download/v9.0.0/NkShawa-Ripple-9.0.0-linux-x86_64.tar.gz"><strong>Linux x86_64 (Ubuntu 24.04)</strong></a></p>
+<p align="center"><a href="https://github.com/NkShawa/NkShawa-Ripple/releases/latest"><strong>Завантажити для Windows</strong></a> · <a href="https://github.com/NkShawa/NkShawa-Ripple/releases/latest/download/NkShawa.AppImage"><strong>Linux x86_64 (Ubuntu 24.04)</strong></a></p>
 <p align="center">
   <a href="Guide.md">Посібник</a> ·
   <a href="BUILD.md">Збірка</a> ·
@@ -26,14 +26,14 @@
 
 Шукай пісні в YouTube Music, збирай чергу за допомогою AI DJ і налаштовуй звучання у студії. У NkShawa можна також знайти радіостанцію за назвою. Плеєр працює у власному вікні. Для входу в Google відкривається окреме вікно браузера.
 
-[Що змінилося у 9.0.0](CHANGELOG.md) · [Налаштування Spotify та Apple Music](../service-signin.md)
+[Що змінилося у 9.1.0](CHANGELOG.md) · [Налаштування Spotify та Apple Music](../service-signin.md)
 
 [Запуск Linux-версії та її обмеження](../LINUX.md)
 
 ## Перший запуск у Windows
 
-1. Завантаж архів **windows-x64.zip** і файл `SHA256SUMS.txt` зі [сторінки останнього релізу](https://github.com/NkShawa/NkShawa-Ripple/releases/latest). Збірка не має цифрового підпису. Звір SHA-256 архіву з опублікованою контрольною сумою.
-2. Розпакуй усю теку та запусти **NkShawa-Ripple.exe**. Залиш поруч із програмою `bridge.py`, `scrobble.py` та теку `runtime`. Python уже є в архіві.
+1. [Windows x64 · NkShawa-Setup.exe](https://github.com/NkShawa/NkShawa-Ripple/releases/latest/download/NkShawa-Setup.exe) · [Linux x86_64 · NkShawa.AppImage](https://github.com/NkShawa/NkShawa-Ripple/releases/latest/download/NkShawa.AppImage)
+2. Запусти інсталятор без цифрового підпису. З версії 9.1 плеєр сам пропонує оновлення під час запуску.
 3. Вибери [мову інтерфейсу](LANGUAGES.md). Спочатку вибрано англійську. Увійди через Google для доступу до своєї бібліотеки або продовж як гість. Кільце вгорі праворуч відкриває налаштування мови й повторний огляд.
 
 <details>

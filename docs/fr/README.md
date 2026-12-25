@@ -1,5 +1,5 @@
 <p align="center"><img src="../../assets/icon.png" width="84" alt="NkShawa"></p>
-<h1 align="center">NkShawa · Ripple 9.0.0</h1>
+<h1 align="center">NkShawa · Ripple 9.1.0</h1>
 <p align="center">
   <a href="../../README.md" title="English"><img alt="English" src="../buttons/en.svg" width="101" height="32"></a>
   <a href="../uk/README.md" title="Українська"><img alt="Українська" src="../buttons/uk.svg" width="126" height="32"></a>
@@ -28,8 +28,8 @@ Parcourez votre bibliothèque YouTube Music, composez une file d’attente avec 
 
 ## Premiers pas
 
-1. Téléchargez **windows-x64.zip** et `SHA256SUMS.txt` depuis la [dernière version][release]. Le programme n’est pas signé. Comparez la somme SHA-256 de l’archive à la valeur publiée.
-2. Décompressez toute l’archive et lancez **NkShawa-Ripple.exe**. Gardez `bridge.py`, `scrobble.py` et le dossier `runtime` à côté de l’exécutable. Python est inclus.
+1. [Windows x64 · NkShawa-Setup.exe](https://github.com/NkShawa/NkShawa-Ripple/releases/latest/download/NkShawa-Setup.exe) · [Linux x86_64 · NkShawa.AppImage](https://github.com/NkShawa/NkShawa-Ripple/releases/latest/download/NkShawa.AppImage)
+2. Lancez le programme d’installation non signé.
 3. Choisissez la [langue de l’interface](LANGUAGES.md). L’anglais est présélectionné. Connectez-vous avec Google pour accéder à votre bibliothèque ou continuez en tant qu’invité. L’anneau en haut à droite permet de changer de langue et de revoir la visite guidée.
 
 <details>
