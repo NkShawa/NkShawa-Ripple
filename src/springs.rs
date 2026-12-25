@@ -33,6 +33,13 @@ impl Spring {
         for _ in 0..4 {
             self.v += h * (w * w * (self.goal - self.p) - 2. * z * w * self.v);
             self.p += h * self.v;
+            // Slint clips the phase to [0,1]. A hidden overshoot would otherwise
+            // revive a dismissed overlay when the spring crosses back into view.
+            if (self.goal == 1. && self.p >= 1.) || (self.goal == 0. && self.p <= 0.) {
+                self.p = self.goal;
+                self.v = 0.;
+                break;
+            }
         }
         if (self.p - self.goal).abs() < 0.0005 && self.v.abs() < 0.01 {
             self.p = self.goal;
@@ -86,6 +93,25 @@ mod tests {
         s.step(0.045, false);
         s.target(false, 0., false);
         assert!(!s.moving());
+    }
+    #[test]
+    fn settled_surfaces_never_reappear() {
+        for panel in [false, true] {
+            for fps in [30., 60., 75., 144.] {
+                let mut s = Spring::default();
+                for open in [true, false] {
+                    s.target(open, 0., false);
+                    let mut last = s.p;
+                    for _ in 0..fps as usize {
+                        s.step(1. / fps, panel);
+                        assert!((0.0..=1.0).contains(&s.p));
+                        assert!(if open { s.p >= last } else { s.p <= last });
+                        last = s.p;
+                    }
+                    assert!(!s.moving());
+                }
+            }
+        }
     }
     #[test]
     fn neck_hysteresis() {

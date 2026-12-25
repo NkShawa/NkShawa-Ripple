@@ -2635,6 +2635,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if !desktop::first(){return Ok(())}
     use slint::winit_030::WinitWindowAccessor;
     let w = App::new()?;
+    // Opt-in frame intervals, without titles, contents, or input coordinates.
+    #[cfg(not(feature="lab"))]
+    if std::env::var_os("NS_FRAME_TIMES").is_some() {
+        let origin = Instant::now();
+        let _ = w.window().set_rendering_notifier(move |stage, _| {
+            if matches!(stage, slint::RenderingState::AfterRendering) {
+                eprintln!("frame_us {}", origin.elapsed().as_micros());
+            }
+        });
+    }
     let _glass = droplet::attach(&w);
     w.set_linux_desktop(cfg!(target_os="linux"));
     w.set_windows_integration(cfg!(any(windows, target_os = "linux")));

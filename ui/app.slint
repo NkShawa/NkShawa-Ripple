@@ -97,11 +97,13 @@ component LiquidChoice inherits Rectangle {
     animate front{duration:Skin.flow*0.6;easing:cubic-bezier(0.18,0.92,0.24,1.04);}
     animate tail{duration:Skin.flow*0.78;easing:cubic-bezier(0.28,0.79,0.22,1);}
     private property <float> lane:clamp((front + tail)/2,0,max(0,names.length - 1));
+    out property <float> lane-pos:root.lane;
     private property <float> show:index>=0 || over>=0 ? 1 : 0;
     animate show{duration:Skin.motion ? 130ms : 0ms;}
     opacity:locked ? 0.52 : 1;
 
     private property <float> stretch:Skin.motion ? min(1,abs(front - tail)*1.55) : 0;
+    out property <float> stretch-amt:root.stretch;
     height:42px;border-radius:self.height/2;
     border-width:1px;border-color:Skin.glass ? @linear-gradient(155deg,#ffffff92,#ffffff15 46%,#ddc3fc60) : Skin.line;
     background:smoked ? #161020cc : Skin.film;
@@ -236,7 +238,7 @@ component MotionPhase inherits Rectangle {
     changed opened=>{
         let pos=phase;
         let goal=opened ? 1 : 0;
-        let length-ms=(opened ? enter : exit-time)*(0.36 + 0.64*abs(goal - pos));
+        let length-ms=max(1ms,(opened ? enter : exit-time)*(0.36 + 0.64*abs(goal - pos)));
         let impulse=rate*(length-ms/span);
         slope=clamp(impulse,-4*pos,4*(1 - pos));
         span=length-ms;start=pos;dest=goal;since=animation-tick();
@@ -714,7 +716,8 @@ export component App inherits Window {
     private property <string> brainz-secret;
     private property <string> chosen-user:brainz-user;
     private property <bool> can-link:!scrobble-busy && brainz-secret!="";
-    private property <float> listen-open:listen-pane ? 1 : 0;
+    listen-open-clock:=MotionPhase{opened:listen-pane;enter:Skin.flow*1.025;exit-time:Skin.flow*0.725;}
+    private property <float> listen-open:listen-open-clock.phase;
     callback scrobble-control(string,string,string);
     function clear-keys(){root.brainz-secret="";}
     function close-listen(){root.listen-pane=false;root.clear-keys();focus.focus();}
@@ -937,7 +940,8 @@ export component App inherits Window {
     private property <length> rail-head:root.top + 107px + root.edit-flow*(6px + root.stacked*36px);
     private property <int> first-bud:max(0,floor(-root.rail-offset/root.row-height));
     private property <float> sprout-direction:1 - 2*root.player-side;
-    private property <float> bubble:details && !mini ? 1 : 0;
+    bubble-clock:=MotionPhase{opened:details && !mini;enter:Skin.flow*1.0125;exit-time:Skin.flow*0.7375;}
+    private property <float> bubble:bubble-clock.phase;
     private property <float> folded:collapsed ? 1 : 0;
     animate folded {duration:Skin.motion ? 385ms : 0ms;easing:cubic-bezier(0.23,0.9,0.25,1);}
     private property <float> tab-y:tab==0 ? 3 : clamp(tab - 1,0,2);
@@ -951,25 +955,28 @@ export component App inherits Window {
     private property <Launch> title-source;
     private property <Launch> action-source;
     private property <Launch> tour-source;
-    private property <float> filter-open:advanced-open ? 1 : 0;
-    private property <float> account-open:account-pane ? 1 : 0;
-    private property <float> tour-open:welcome>=0 ? 1 : 0;
-    animate filter-open,account-open,tour-open,action-open,title-open,login-open,listen-open,tuner {
-        duration:Skin.motion ? 425ms : 0ms;
-        easing:cubic-bezier(0.38,0.02,0.22,1);
-    }
-    private property <float> action-open:picking>=0 ? 1 : 0;
-    private property <float> title-open:making ? 1 : 0;
-    private property <float> login-open:login-pane ? 1 : 0;
-    private property <float> gallery-open:gallery>=0 ? 1 : 0;
+    filter-open-clock:=MotionPhase{opened:advanced-open;enter:Skin.flow*1.025;exit-time:Skin.flow*0.725;}
+    private property <float> filter-open:filter-open-clock.phase;
+    account-open-clock:=MotionPhase{opened:account-pane;enter:Skin.flow*1.025;exit-time:Skin.flow*0.725;}
+    private property <float> account-open:account-open-clock.phase;
+    tour-open-clock:=MotionPhase{opened:welcome>=0;enter:Skin.flow*1.025;exit-time:Skin.flow*0.725;}
+    private property <float> tour-open:tour-open-clock.phase;
+    animate tuner {duration:Skin.motion ? 425ms : 0ms;easing:cubic-bezier(0.38,0.02,0.22,1);}
+    action-open-clock:=MotionPhase{opened:picking>=0;enter:Skin.flow*1.025;exit-time:Skin.flow*0.725;}
+    private property <float> action-open:action-open-clock.phase;
+    title-open-clock:=MotionPhase{opened:making;enter:Skin.flow*1.025;exit-time:Skin.flow*0.725;}
+    private property <float> title-open:title-open-clock.phase;
+    login-open-clock:=MotionPhase{opened:login-pane;enter:Skin.flow*1.025;exit-time:Skin.flow*0.725;}
+    private property <float> login-open:login-open-clock.phase;
+    gallery-open-clock:=MotionPhase{opened:gallery>=0;enter:Skin.flow*0.9;exit-time:Skin.flow*0.675;}
+    private property <float> gallery-open:gallery-open-clock.phase;
     private property <Row> focus-item;
     private property <Row> gallery-item;
     changed gallery=>{if gallery>=0 && gallery<songs.length {
         if gallery!=zoom-source {zoom-source=-1;}
         gallery-item=songs[gallery];
     }}
-    animate gallery-open{duration:Skin.motion ? 340ms : 0ms;easing:cubic-bezier(0.21,0.84,0.27,1);}
-    animate bubble {duration:Skin.flow;easing:cubic-bezier(0.22,0.91,0.21,1);}
+
     private property <float> player-side:side ? 1 : 0;
     animate player-side{duration:Skin.flow;easing:cubic-bezier(0.22,0.88,0.22,1);}
     private property <float> queue-dock:max(Skin.ease(Skin.part(queue-phase,0,0.54)),Skin.ease(min(1,split*2)));
@@ -1019,16 +1026,20 @@ export component App inherits Window {
             in-out property <int> hover-slot:-1;
             private property <float> selected-slot:root.hub && root.provider<2 ? root.provider : max(0,hover-slot);
             private property <float> trail:selected-slot;
-            animate trail{duration:Skin.motion ? 310ms : 0ms;easing:cubic-bezier(0.21,1.12,0.29,1);}
+            animate trail{duration:Skin.flow*0.78;easing:cubic-bezier(0.21,1.12,0.29,1);}
             private property <float> glow:hover-slot>=0 || (root.hub && root.provider<2) ? 1 : 0;
             animate glow{duration:Skin.fast;}
             Rectangle{x:14px;y:46.5px;width:parent.width - 28px;height:1px;background:Skin.line;opacity:1 - services-bubble.glow;}
             if services-bubble.glow>0:Rectangle{
-                private property <float> tension:sin(clamp(services-bubble.trail,0,1)*180deg);
+                private property <float> stretch:Skin.motion ? min(1,abs(services-bubble.selected-slot - services-bubble.trail)*1.4) : 0;
+                private property <float> tension:Skin.motion ? max(sin(clamp(services-bubble.trail,0,1)*180deg),self.stretch*0.65) : 0;
+                private property <color> active-tint:services-bubble.trail<0.5 ? #20dc75 : #ff4771;
+                animate active-tint{duration:Skin.fast;}
                 x:4px + tension*2px;y:4px + services-bubble.trail*45px - tension*6px;
                 width:parent.width - 8px - tension*4px;height:41px + tension*12px;border-radius:22px;
-                opacity:services-bubble.glow;border-width:1px;border-color:Skin.line;
-                background:@linear-gradient(124deg,Skin.over,Skin.film);
+                opacity:services-bubble.glow;border-width:1px;
+                border-color:Skin.glass ? self.active-tint.with-alpha(0.32) : Skin.line;
+                background:@linear-gradient(124deg,Skin.over,self.active-tint.with-alpha(Skin.light ? 0.14 : 0.11));
                 if Skin.glass:Glint{radius:22px;light:0.25 + 0.48*services-bubble.trail;}
             }
             for name[idx] in ["Spotify","Apple Music"]:Rectangle{
@@ -1362,10 +1373,12 @@ export component App inherits Window {
                     animate height{duration:Skin.motion ? 66ms : 0ms;easing:ease-out;}
                 }
             }
-            private property <float> video-phase:root.video-mode ? 1 : 0;
-            animate video-phase{duration:Skin.flow;easing:cubic-bezier(0.19,0.84,0.18,1);}
-            private property <float> speed-phase:root.speed-open ? 1 : 0;
-            animate speed-phase{duration:Skin.motion ? 425ms : 0ms;easing:cubic-bezier(0.18,0.95,0.21,1);}
+            video-phase-clock:=MotionPhase{opened:root.video-mode;enter:Skin.flow*0.85;exit-time:Skin.flow*0.6;}
+            private property <float> video-phase:video-phase-clock.phase;
+
+            speed-phase-clock:=MotionPhase{opened:root.speed-open;enter:Skin.flow*0.7125;exit-time:Skin.flow*0.525;}
+            private property <float> speed-phase:speed-phase-clock.phase;
+
             if !root.mini && root.song.service!="":Rectangle{
                 x:parent.width - self.width - parent.width*0.067;y:parent.height*0.09;width:38px;height:38px;
                 border-radius:19px;background:#171323b8;border-color:#ffffff54;border-width:1px;
@@ -2604,8 +2617,9 @@ export component App inherits Window {
     private property <[string]> last-hints;
     changed hints=>{if root.hints.length>0 {root.last-hints=root.hints;}}
     changed suggest-phase=>{if root.suggest-phase==0 && root.hints.length==0 {root.last-hints=[];}}
-    private property <float> suggest-phase:!root.mini && root.search-active && root.hints.length>0 && !root.lens ? 1 : 0;
-    animate suggest-phase{duration:Skin.motion ? (root.search-active && root.hints.length>0 ? 270ms : 155ms) : 0ms;easing:cubic-bezier(0.2,0.87,0.22,1);}
+    suggest-phase-clock:=MotionPhase{opened:!root.mini && root.search-active && root.hints.length>0 && !root.lens;enter:Skin.flow*0.625;exit-time:Skin.flow*0.3875;}
+    private property <float> suggest-phase:suggest-phase-clock.phase;
+
     if !root.mini && root.suggest-phase>0.001 && root.last-hints.length>0:Glass{
         x:root.browse ? root.left : 250px;y:(root.browse ? 72px : 61px) - (1 - root.suggest-phase)*18px;
         width:min(480px,parent.width - self.x - (root.width>=1120px ? 584px : 467px));height:root.last-hints.length*40px + 54px;animate height{duration:Skin.fast;easing:ease-out;}
@@ -3078,51 +3092,66 @@ export component App inherits Window {
     in-out property <bool> cloud-loading;
     Timer{interval:300000ms;running:root.hub && root.provider<2 && !root.cloud-loading && (root.provider==0 ? root.spotify-on : root.apple-on);
         triggered=>{root.act("hub-refresh",root.provider);}}
-    hub-phase-clock:=MotionPhase{opened:root.hub;enter:365ms;exit-time:245ms;}
+    hub-phase-clock:=MotionPhase{opened:root.hub;enter:Skin.soft-motion ? 490ms : 365ms;exit-time:Skin.soft-motion ? 330ms : 245ms;}
     private property <float> hub-phase:hub-phase-clock.phase;
     if root.hub-phase>0 && !root.mini:Rectangle{
         opacity:Skin.ease(Skin.part(root.hub-phase,0,0.65));background:#060411ac;
         Click{enabled:root.hub;clicked=>{root.hub=false;}scroll-event(e)=>{return accept;}}
         hub-card:=Rectangle{
             width:min(830px,parent.width - 54px);height:min(630px,parent.height - 48px);
-            border-radius:36px;border-width:1px;border-color:Skin.line;clip:true;
+            border-radius:36px;border-width:1px;clip:true;
+            private property <color> hub-tint:root.provider==0 ? #20dc75 : root.provider==1 ? #ff4771 : Skin.accent;
+            animate hub-tint{duration:Skin.flow*0.65;easing:ease-out;}
+            border-color:Skin.glass ? self.hub-tint.with-alpha(Skin.light ? 0.34 : 0.28) : Skin.line;
             background:Skin.light ? @linear-gradient(143deg,#f8e7e3,#e7e7fa) : @linear-gradient(143deg,#372c49,#181929);
-            private property <float> curl:sin(root.hub-phase*180deg);
+            private property <float> curl:Skin.motion ? sin(root.hub-phase*180deg) : 0;
             private property <float> depth:Skin.ease(Skin.part(root.hub-phase,0,0.78));
+            // Content displacement and stretch are locked to the provider pill's live lane position.
+            private property <float> slide:Skin.motion ? clamp(root.provider - provider-bar.lane-pos,-1.25,1.25) : 0;
+            private property <float> glide-stretch:provider-bar.stretch-amt;
+            private property <float> pane-opacity:Skin.motion ? clamp(1 - abs(self.slide)*0.62,0.22,1) : 1;
+            private property <float> pane-entry:Skin.motion ? Skin.ease(Skin.part(root.hub-phase,0.22,0.78)) : 1;
             x:(parent.width - self.width)/2 + (root.hub-x - parent.width/2)*(1 - root.hub-phase);
             y:(parent.height - self.height)/2 + (root.hub-y - parent.height/2)*(1 - root.hub-phase) - curl*24px;
-            private property <float> follower:root.provider;
-            animate follower{duration:Skin.motion ? 310ms : 0ms;easing:cubic-bezier(0.2,0.84,0.23,1);}
-            private property <float> slide:clamp(root.provider - follower,-1,1);
             transform-scale-x:0.08 + 0.92*root.hub-phase + curl*(0.08 - 0.115*root.hub-phase);
             transform-scale-y:0.07 + 0.93*root.hub-phase - curl*0.053*(1 - depth);
-            if Skin.glass:Glint{radius:parent.border-radius;light:root.hub-phase*0.75;}
+            // Ambient glass wash sweeps along the exact same horizontal track as the active provider pill.
+            if Skin.glass:Rectangle{
+                y:0px;height:190px;width:parent.width*0.62;
+                x:clamp(parent.width*(provider-bar.lane-pos + 0.5)/4 - self.width/2,-self.width*0.2,parent.width - self.width*0.8);
+                opacity:0.22*root.hub-phase;
+                background:@radial-gradient(circle,hub-card.hub-tint.with-alpha(Skin.light ? 0.34 : 0.42),transparent 72%);
+            }
+            if Skin.glass:Glint{radius:parent.border-radius;light:clamp(0.12 + provider-bar.lane-pos*0.22 + root.hub-phase*0.18,0.08,0.92);}
             if Skin.glass && root.hub-phase<1:Reflection{phase:root.hub-phase;radius:parent.border-radius;}
             Click{scroll-event(e)=>{return accept;}}
             Label{x:28px;y:17px;height:45px;font-size:28px;font-weight:720;width:parent.width - 94px;text:Words.t("Music services");}
             Btn{x:parent.width - 67px;y:17px;glyph:@image-url("../assets/cross.svg");hit=>{root.hub=false;}}
-            LiquidChoice{x:27px;y:77px;width:parent.width - 54px;height:45px;
+            provider-bar:=LiquidChoice{x:27px;y:77px;width:parent.width - 54px;height:45px;
                 names:["Spotify","Apple Music",Words.t("Downloads"),"YouTube Music"];index:root.provider;
                 choose(i)=>{if i==3 {root.hub=false;root.settings-open=false;if root.logged-in && !root.reconnect {root.account-pane=true;}else{root.login-pane=true;}}else{root.cloud-section=0;root.provider=i;root.act("hub-refresh",i);}}
             }
             if root.provider<2:connection:=Rectangle{
-                x:28px + hub-card.slide*30px;y:137px;opacity:1 - abs(hub-card.slide)*0.83;width:parent.width - 56px;height:parent.height - 202px;
+                x:28px + hub-card.slide*36px;y:137px + 8px*(1 - hub-card.pane-entry);
+                opacity:hub-card.pane-opacity*hub-card.pane-entry;
+                transform-scale-x:1 - 0.025*hub-card.glide-stretch;
+                transform-scale-y:1 - 0.014*min(1,abs(hub-card.slide));
+                width:parent.width - 56px;height:parent.height - 202px;
                 private property <bool> sp:root.provider==0;
                 private property <bool> linked:sp ? root.spotify-on : root.apple-on;
                 private property <bool> configured:sp ? root.spotify-ready : root.apple-ready;
                 private property <bool> pending:root.signing-in==root.provider;
-                private property <float> entry:Skin.ease(Skin.part(root.hub-phase,0.25,0.75));
+                private property <float> entry:hub-card.pane-entry;
                 private property <float> waiting:pending ? 1 : 0;
-                animate waiting{duration:Skin.motion ? 220ms : 0ms;easing:ease-out;}
+                animate waiting{duration:Skin.fast*1.5;easing:ease-out;}
                 if !linked:Glass{
                     x:0;y:0;width:parent.width;height:parent.height;border-radius:32px;
                     private property <length> badge:clamp((self.height - 155px)*0.4,0px,86px);
-                    private property <color> tint:root.provider==0 ? #20dc75 : #ff4771;
-                    animate tint{duration:Skin.fast;}
+                    private property <color> tint:hub-card.hub-tint;
                     opacity:parent.entry;
-                    transform-origin:{x:self.width*(root.provider==0 ? 0.125 : 0.375),y:0px};
-                    transform-scale-x:0.8 + 0.2*parent.entry;
-                    transform-scale-y:0.65 + 0.35*parent.entry;
+                    transform-origin:{x:self.width*(0.125 + 0.25*clamp(provider-bar.lane-pos,0,1)),y:0px};
+                    transform-scale-x:0.86 + 0.14*parent.entry;
+                    transform-scale-y:0.74 + 0.26*parent.entry;
                     background:@linear-gradient(155deg,self.tint.with-alpha(0.17),Skin.film 48%,self.tint.with-alpha(0.05));
                     border-color:self.tint.with-alpha(0.34);
                     Image{x:(parent.width - self.width)/2;y:parent.height*0.06;width:parent.badge;height:self.width;
@@ -3145,15 +3174,15 @@ export component App inherits Window {
                 }
                 if linked:linked-pane:=Rectangle{
                     width:parent.width;height:parent.height;
-                    private property <float> follow:root.cloud-section;
-                    animate follow{duration:Skin.motion ? 365ms : 0ms;easing:cubic-bezier(0.18,0.86,0.24,1);}
-                    private property <float> drift:clamp(root.cloud-section - follow,-1,1);
+                    // Locked to section-bar's live pill lane and stretch (zero desync, honors Skin.motion).
+                    private property <float> drift:Skin.motion ? clamp(root.cloud-section - section-bar.lane-pos,-1.25,1.25) : 0;
+                    private property <float> section-stretch:section-bar.stretch-amt;
                     Image{x:4px;y:6px;width:30px;height:30px;source:root.source-icons[root.provider + 1];}
                     Label{x:45px;y:0px;height:42px;width:parent.width - 355px;font-weight:650;
                         text:root.cloud-loading ? Words.t("Syncing…") : Words.t("Connected")+"  ·  "+root.libraries.length;}
                     Btn{x:parent.width - 300px;y:0;width:136px;height:42px;caption:Words.t("Refresh");hit=>{if !root.cloud-loading {root.act("hub-refresh",root.provider);}}}
                     Btn{x:parent.width - 156px;y:0;width:156px;height:42px;caption:Words.t("Disconnect");hit=>{root.act("hub-unlink",root.provider);}}
-                    LiquidChoice{x:0;y:52px;width:parent.width;height:42px;
+                    section-bar:=LiquidChoice{x:0;y:52px;width:parent.width;height:42px;
                         names:[Words.t("Playlists"),connection.sp ? Words.t("Liked songs") : Words.t("Songs"),Words.t("Albums"),Words.t("Artists")];
                         index:root.cloud-section;
                         choose(i)=>{if i!=root.cloud-section {root.cloud-section=i;root.act("hub-refresh",root.provider);}}
@@ -3167,16 +3196,17 @@ export component App inherits Window {
                     if root.library-service==root.provider && root.loaded-section==root.cloud-section:cloud-view:=SmoothScroll{
                         y:141px;height:max(1px,parent.height - 141px);width:parent.width;
                         content-height:max(self.height,root.libraries.length*62px);
-                        private property <float> reveal:0;
-                        Timer{interval:16ms;running:cloud-view.reveal==0;triggered=>{cloud-view.reveal=1;}}
-                        animate reveal{duration:Skin.motion ? 410ms : 0ms;easing:cubic-bezier(0.18,0.82,0.26,1);}
+                        private property <float> reveal:Skin.motion ? 0 : 1;
+                        Timer{interval:16ms;running:Skin.motion && cloud-view.reveal==0;triggered=>{cloud-view.reveal=1;}}
+                        animate reveal{duration:Skin.flow;easing:cubic-bezier(0.18,0.82,0.26,1);}
                         for slot in ceil(self.height/62px)+2:Rectangle{
                             private property <int> pos:slot + max(0,floor(-cloud-view.content-y/62px));
-                            private property <float> f:Skin.part(cloud-view.reveal,min(0.35,slot*0.055),0.65);
+                            private property <float> f:Skin.motion ? Skin.part(cloud-view.reveal,min(0.35,slot*0.055),0.65) : 1;
                             visible:pos<root.libraries.length;
-                            y:pos*62px + 12px*(1 - f);height:56px;width:cloud-view.width;opacity:f;
-                            x:linked-pane.drift*24px;border-radius:22px;background:Skin.film;
-                            transform-scale-x:1 - 0.035*(1 - f);
+                            y:pos*62px + 12px*(1 - f);height:56px;width:cloud-view.width;
+                            opacity:f*clamp(1 - abs(linked-pane.drift)*0.45,0.4,1);
+                            x:linked-pane.drift*28px;border-radius:22px;background:Skin.film;
+                            transform-scale-x:1 - 0.035*(1 - f) - 0.02*linked-pane.section-stretch;
                             transform-scale-y:1 - 0.13*(1 - f) - 0.018*abs(cloud-view.momentum);
                             border-width:1px;border-color:Skin.glass ? @linear-gradient(155deg,#ffffff38,#ffffff08 58%,#d4b8ff2b) : transparent;
                             Image{x:14px;width:24px;height:24px;source:root.source-icons[root.provider + 1];}
@@ -3188,7 +3218,12 @@ export component App inherits Window {
                     }
                 }
             }
-            if root.provider==2:Rectangle{x:28px + hub-card.slide*30px;y:137px;opacity:1 - abs(hub-card.slide)*0.83;width:parent.width - 56px;height:parent.height - 201px;
+            if root.provider==2:downloads-pane:=Rectangle{
+                x:28px + hub-card.slide*36px;y:137px + 8px*(1 - hub-card.pane-entry);
+                opacity:hub-card.pane-opacity*hub-card.pane-entry;
+                transform-scale-x:1 - 0.025*hub-card.glide-stretch;
+                transform-scale-y:1 - 0.014*min(1,abs(hub-card.slide));
+                width:parent.width - 56px;height:parent.height - 201px;
                 Btn{x:0;y:0px;width:222px;caption:Words.t("Queue artwork");hit=>{root.act("hub-art",0);}}
                 Btn{x:230px;y:0px;width:172px;caption:Words.t("Open folder");hit=>{root.act("hub-folder",0);}}
                 Btn{x:parent.width - 190px;y:0px;width:190px;caption:Words.t("Clear completed");hit=>{root.act("hub-clear",0);}}
@@ -3196,7 +3231,7 @@ export component App inherits Window {
                 if root.local-enabled:Btn{x:0;y:49px;height:36px;width:parent.width;caption:Words.t("Copy local queue files for offline use");hit=>{root.act("hub-audio",0);}}
                 if root.jobs.length==0:Label{y:86px;height:parent.height - 86px;horizontal-alignment:center;text:Words.t("No downloads yet");}
                 SmoothScroll{y:90px;height:parent.height - 90px;content-height:max(self.height,root.jobs.length*85px);
-                    for t in root.jobs:Rectangle{y:t.index*85px;animate y{duration:Skin.motion ? 285ms : 0ms;easing:ease-out;}height:78px;border-radius:22px;background:Skin.film;
+                    for t in root.jobs:Rectangle{y:t.index*85px;animate y{duration:Skin.motion ? (Skin.soft-motion ? 390ms : 285ms) : 0ms;easing:ease-out;}height:78px;border-radius:22px;background:Skin.film;
                         Label{x:18px;y:7px;width:parent.width - 175px;height:26px;text:t.name;font-weight:650;}
                         Hint{x:18px;y:33px;width:parent.width - 175px;height:23px;text:Words.t(t.state)+"   ·   "+t.info;}
                         Rectangle{x:18px;y:61px;height:5px;width:parent.width - 185px;border-radius:3px;background:Skin.line;
