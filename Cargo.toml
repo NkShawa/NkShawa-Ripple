@@ -23,6 +23,7 @@ serde_json="1"
 url="2"
 discord-rich-presence = "0.2"
 rand="0.9"
+[target.'cfg(windows)'.dependencies]
 windows = { version = "=0.62.2", features = ["Foundation","Media_Core","Storage_Streams","Media_Playback","Win32_System_WinRT"] }
 [profile.release]
 opt-level=2

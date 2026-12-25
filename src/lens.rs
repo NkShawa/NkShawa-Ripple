@@ -1,9 +1,10 @@
 use super::*;
-use std::{io::Write, os::windows::process::CommandExt, process::Stdio};
+use crate::platform::CommandExt;
+use std::{io::Write,  process::Stdio};
 
 pub(super) fn request(req: Value) -> Option<Value> {
     let root = bridge::home();
-    let mut p = Command::new(root.join("runtime/python.exe"))
+    let mut p = Command::new(root.join(crate::platform::PYTHON))
         .current_dir(root)
         .creation_flags(0x08000000)
         .args(["-I", "-B", "-X", "utf8", "-c", include_str!("discover.py")])

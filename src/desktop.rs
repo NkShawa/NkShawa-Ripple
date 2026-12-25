@@ -2,6 +2,9 @@ use super::*;
 use slint::winit_030::WinitWindowAccessor;
 use std::sync::atomic::{AtomicBool, Ordering};
 pub static READY: AtomicBool = AtomicBool::new(false);
+#[cfg(windows)]
+mod win_tray {
+use super::*;
 type H = isize;
 use crate::hotkeys::{GetMessageW, Msg};
 #[repr(C)]
@@ -212,6 +215,13 @@ pub fn start(w: &App) -> Tray {
     });
     Tray(rx.recv().unwrap_or_default())
 }
+}
+#[cfg(windows)]
+pub use win_tray::{first,start};
+#[cfg(not(windows))]
+pub fn first() -> bool { true }
+#[cfg(not(windows))]
+pub fn start(_: &App) {}
 pub fn latin(s: &str) -> String {
     let mut out = String::new();
     for c in s.chars() {
@@ -274,9 +284,10 @@ pub fn latin(s: &str) -> String {
     }
     out
 }
+use crate::platform::CommandExt;
 use std::{
     io::{Read, Write},
-    os::windows::process::CommandExt,
+
     path::PathBuf,
     process::{Child, Stdio},
     sync::{Arc, Mutex},
@@ -433,7 +444,7 @@ fn start_video(w: &App) -> Movie {
                 == name
         })
         .unwrap_or(&paths[m.key as usize % paths.len()]);
-    let mut cmd = Command::new("ffmpeg.exe");
+    let mut cmd = Command::new(if cfg!(windows) {"ffmpeg.exe"} else {"ffmpeg"});
     if let Ok(mut c) = cmd
         .creation_flags(0x08000000)
         .args([
@@ -534,7 +545,7 @@ pub fn action(p: &mut Player, w: &App, k: &str, i: usize) -> bool {
         }
         "folder" => {
             dirs();
-            let _ = Command::new("explorer.exe").arg(folder()).spawn();
+            let _ = Command::new(crate::platform::OPEN).arg(folder()).spawn();
         }
         "latin" => {
             w.set_latin(!w.get_latin());
@@ -568,7 +579,7 @@ pub fn action(p: &mut Player, w: &App, k: &str, i: usize) -> bool {
             std::thread::spawn(move || {
                 let home = bridge::home();
                 let run = || -> std::io::Result<Value> {
-                    let mut child = Command::new(home.join("runtime/python.exe"))
+                    let mut child = Command::new(home.join(crate::platform::PYTHON))
                         .creation_flags(0x08000000)
                         .args(["-I", "-B", "-X", "utf8"])
                         .arg(home.join("studio_tools.py"))

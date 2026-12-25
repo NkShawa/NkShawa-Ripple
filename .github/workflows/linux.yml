@@ -1,0 +1,55 @@
+name: Linux x86_64
+on:
+  workflow_dispatch:
+  push:
+    branches: [linux-9.0.0]
+permissions:
+  contents: read
+jobs:
+  ubuntu:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    env:
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: '1'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '64'
+      CARGO_BUILD_JOBS: '3'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: System libraries
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libasound2-dev libxkbcommon-dev libwayland-dev libfontconfig1-dev libgl1-mesa-dri xvfb xauth xdotool python3-venv
+          rustup update stable --no-self-update
+          rustup default stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: linux-x64-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: linux-x64-${{ hashFiles('Cargo.lock') }}-
+      - name: Compile Rust and Slint
+        run: cargo build --release --locked
+      - name: Check window on X11
+        run: |
+          mkdir -p "$RUNNER_TEMP/profile"
+          export HOME="$RUNNER_TEMP/profile" SLINT_BACKEND=winit-software
+          xvfb-run -a bash -ec '
+            target/release/NkShawa &
+            pid=$!
+            trap "kill $pid || true" EXIT
+            timeout 30 xdotool search --sync --onlyvisible --pid "$pid" --name NkShawa
+            sleep 2
+            kill -0 "$pid"
+          '
+      - name: Package binary
+        run: |
+          ldd target/release/NkShawa
+          tar -C target/release -czf linux-x86_64.tar.gz NkShawa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-x86_64
+          path: linux-x86_64.tar.gz
+          retention-days: 5

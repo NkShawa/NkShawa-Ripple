@@ -35,11 +35,11 @@ struct OpusFile {
 }
 impl OpusFile {
     fn start(path:&Path,at:Duration)->Result<Self,String>{
-        use std::os::windows::process::CommandExt;
+        use crate::platform::CommandExt;
         use std::process::{Command,Stdio};
         let path=path.canonicalize().map_err(|_|"File unavailable")?;
         if !path.is_file(){return Err("File unavailable".into())}
-        let mut child=Command::new(super::bridge::home().join("ffmpeg.exe"))
+        let mut child=Command::new(if cfg!(windows) {super::bridge::home().join("ffmpeg.exe")} else {"ffmpeg".into()})
             .creation_flags(0x08000000)
             .args(["-nostdin","-v","error","-protocol_whitelist","file,pipe","-f","ogg","-ss"])
             .arg(at.as_secs_f64().to_string()).arg("-i").arg(&path)

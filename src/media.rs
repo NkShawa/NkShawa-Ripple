@@ -1,5 +1,6 @@
 use super::*;
 use slint::winit_030::{WinitWindowAccessor,winit::raw_window_handle::{HasWindowHandle,RawWindowHandle}};
+#[cfg(windows)]
 use windows::{
     core::{factory,Result as WinResult,HSTRING},
     Foundation::{TimeSpan,TypedEventHandler},
@@ -15,9 +16,11 @@ struct State {
     rate:f64,playing:bool, next:bool, position:f32, duration:f32,
 }
 
+#[cfg(windows)]
 fn time(seconds:f32)->TimeSpan {
     TimeSpan{Duration:(seconds.max(0.) as f64*10_000_000.).round() as i64}
 }
+#[cfg(windows)]
 fn set_art(display:&windows::Media::SystemMediaTransportControlsDisplayUpdater,key:&str)->WinResult<bool>{
     if key.len()!=36 || !key.bytes().all(|b|b.is_ascii_hexdigit()){return Ok(true)}
     let path=bridge::base().join("Covers").join(key);
@@ -27,6 +30,7 @@ fn set_art(display:&windows::Media::SystemMediaTransportControlsDisplayUpdater,k
     Ok(true)
 }
 
+#[cfg(windows)]
 fn run(hwnd:isize,rx:Receiver<Option<State>>,post:Sender<Value>)->WinResult<()>{
     unsafe{RoInitialize(RO_INIT_MULTITHREADED)?;}
     struct Apartment;
@@ -121,6 +125,7 @@ impl Player {
     pub(super) fn media_tick(&mut self,w:&App){
         let active=self.deck.is_some() && !w.get_buffering() && !w.get_private_session()
             && w.get_live_station().id.is_empty() && self.cfg.current.is_some();
+        #[cfg(windows)]
         if !active || !w.get_smtc(){
             if self.media.last.take().is_some(){
                 if let Some(tx)=&self.media.tx{let _=tx.send(None);}

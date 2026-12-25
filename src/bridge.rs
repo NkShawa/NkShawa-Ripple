@@ -1,7 +1,8 @@
 use serde_json::{json, Value};
+use crate::platform::CommandExt;
 use std::{
     io::{BufRead, BufReader, Write},
-    os::windows::process::CommandExt,
+
     path::PathBuf,
     process::{Child, Command, Stdio},
     sync::mpsc::{channel, Sender},
@@ -31,11 +32,11 @@ impl Bridge {
     pub fn start(out: Sender<Value>) -> std::io::Result<Self> {
         let root = home();
         let (exe, script) = if root.join("bridge.py").is_file() {
-            ("runtime/python.exe", "bridge.py")
+            (crate::platform::PYTHON, "bridge.py")
         } else if cfg!(feature = "lab") {
             ("runtime80/python.exe", "nk80/bridge.py")
         } else {
-            ("runtime/python.exe", "bridge.py")
+            (crate::platform::PYTHON, "bridge.py")
         };
         let mut child = Command::new(root.join(exe))
             .creation_flags(0x08000000)
@@ -73,6 +74,7 @@ impl Bridge {
     }
 }
 // The dialog is owned by a worker so disk and shell extensions never block Slint.
+#[cfg(windows)]
 #[repr(C)]
 struct OpenFile {
     size: u32,
@@ -99,10 +101,12 @@ struct OpenFile {
     dw: u32,
     ex: u32,
 }
+#[cfg(windows)]
 #[link(name = "comdlg32")]
 extern "system" {
     fn GetOpenFileNameW(ofn: *mut OpenFile) -> i32;
 }
+#[cfg(windows)]
 pub fn choose(id: String, tx: Sender<Value>, files: String, link: String) {
     thread::spawn(move || {
         let filter: Vec<_> = format!("{files}\0*.m4a;*.aac;*.wav;*.ogg;*.opus;*.flac;*.mp3\0\0")
@@ -123,5 +127,15 @@ pub fn choose(id: String, tx: Sender<Value>, files: String, link: String) {
             String::new()
         };
         let _ = tx.send(json!({"op":"choose","path":path,"id":id}));
+    });
+}
+
+#[cfg(target_os="linux")]
+pub fn choose(id:String, tx:Sender<Value>, _:String, _:String) {
+    thread::spawn(move || {
+        let path=Command::new("zenity").args(["--file-selection","--title=NkShawa"])
+            .output().ok().filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim_end().to_string()).unwrap_or_default();
+        let _=tx.send(json!({"op":"choose","path":path,"id":id}));
     });
 }

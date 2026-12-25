@@ -1,8 +1,9 @@
 //! Metadata workers, local lyric cache and transport state for the player.
 use super::*;
+use crate::platform::CommandExt;
 use std::{
     io::{Read, Write},
-    os::windows::process::CommandExt,
+
     process::Stdio,
     sync::atomic::{AtomicBool, Ordering},
     thread,
@@ -42,7 +43,7 @@ pub(super) fn normal() -> i32 {
 }
 fn lookup(req: &Value, flag: &AtomicBool) -> Option<Value> {
     let home = bridge::home();
-    let mut child = Command::new(home.join("runtime/python.exe"))
+    let mut child = Command::new(home.join(crate::platform::PYTHON))
         .creation_flags(0x08000000)
         .args([
             "-I",

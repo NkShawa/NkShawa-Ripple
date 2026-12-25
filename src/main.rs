@@ -17,7 +17,9 @@ mod listening;
 mod audio;
 mod bridge;
 mod discord;
+#[cfg(windows)]
 mod hotkeys;
+mod platform;
 mod remote;
 use audio::{Deck, Report};
 use rand::seq::SliceRandom;
@@ -279,6 +281,7 @@ impl Player {
         w.set_local_enabled(cfg.local_enabled);
         if !cfg.local_enabled {cfg.hide_files();}
         let net = bridge::Bridge::start(post.clone()).ok();
+        #[cfg(windows)]
         if !cfg!(feature = "lab") {
             hotkeys::listen(commands.clone())
         }
@@ -1607,7 +1610,7 @@ impl Player {
             "verify-account" => self.verify_account(w),
             "logout" => self.send(w, json!({"op":"logout"})),
             "folder" => {
-                let _ = Command::new("explorer.exe")
+                let _ = Command::new(crate::platform::OPEN)
                     .arg(bridge::base().join("Import"))
                     .spawn();
             }
@@ -2164,6 +2167,7 @@ impl Player {
     }
 }
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    platform::init()?;
     if !desktop::first(){return Ok(())}
     use slint::winit_030::WinitWindowAccessor;
     let w = App::new()?;

@@ -1,7 +1,8 @@
 use super::*;
+use crate::platform::CommandExt;
 use std::{
     io::{BufRead, BufReader, Write},
-    os::windows::process::CommandExt,
+
     process::Stdio,
 };
 
@@ -66,7 +67,7 @@ pub fn action(p: &mut Player, w: &App, k: &str, i: usize) -> bool {
     if k == "hub-folder" {
         let path = bridge::base().join("Studio/Downloads");
         let _ = fs::create_dir_all(&path);
-        let _ = Command::new("explorer.exe").arg(path).spawn();
+        let _ = Command::new(crate::platform::OPEN).arg(path).spawn();
         return true;
     }
     let mut req = json!({"cmd":k,"service":service(w.get_provider() as usize),"id":i});
@@ -132,7 +133,7 @@ fn start(post: Sender<Value>) -> Sender<Value> {
     std::thread::spawn(move || {
         let run = || -> std::io::Result<()> {
             let home = bridge::home();
-            let mut command = Command::new(home.join("runtime/python.exe"));
+            let mut command = Command::new(home.join(crate::platform::PYTHON));
             command.env("NKSHAWA_APPLE_TOKEN_URL",issuer_url().unwrap_or_default());
             let mut child = command
                 .creation_flags(0x08000000)

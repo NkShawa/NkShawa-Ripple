@@ -2,12 +2,14 @@ fn main() {
     println!("cargo:rerun-if-changed=assets/icon.ico");
     println!("cargo:rerun-if-changed=assets/icon.png");
     println!("cargo:rerun-if-changed=assets/app.manifest");
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
     let mut res = tauri_winres::WindowsResource::new();
     res.set_icon("assets/icon.ico")
         .set("ProductName", "NkShawa")
         .set("FileDescription", "NkShawa · Ripple")
         .set_manifest_file("assets/app.manifest");
     res.compile().unwrap();
+    }
     println!("cargo:rerun-if-changed=locales");
     println!("cargo:rerun-if-changed=assets/flags");
     let mut langs = String::from("&[\n");

@@ -1,7 +1,8 @@
 use super::*;
 use rodio::Source;
+use crate::platform::CommandExt;
 use std::{
-    os::windows::process::CommandExt,
+
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -782,7 +783,7 @@ impl Player {
             }
             "dir" => {
                 let _ = fs::create_dir_all(dir());
-                let _ = Command::new("explorer.exe").arg(dir()).spawn();
+                let _ = Command::new(crate::platform::OPEN).arg(dir()).spawn();
             }
             "load" => {
                 if w.get_dirty_text() {

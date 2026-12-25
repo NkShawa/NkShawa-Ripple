@@ -1,6 +1,7 @@
 //! Live speech radio stays separate from the on-demand deck, queue and prefetcher.
 use super::*;
 use std::{sync::mpsc::RecvTimeoutError, thread};
+#[cfg(windows)]
 use windows::{
     core::HSTRING,
     Foundation::Uri,
@@ -129,7 +130,7 @@ pub(super) fn open_station_site(w: &App, index: usize) {
     if station_site(&url).is_empty() {
         return;
     }
-    if std::process::Command::new("explorer.exe")
+    if std::process::Command::new(crate::platform::OPEN)
         .arg(url)
         .spawn()
         .is_err()
@@ -343,6 +344,12 @@ impl Player {
 }
 
 // Initialize WinRT on a dedicated thread. The UI never waits on DNS, a codec or a socket.
+#[cfg(not(windows))]
+fn play_live(_: &str, _: f32, _: u64, _: &Sender<Value>, _: Receiver<Control>) -> Result<(), ()> {
+    Err(())
+}
+
+#[cfg(windows)]
 fn play_live(
     uri: &str,
     volume: f32,
