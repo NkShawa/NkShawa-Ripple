@@ -2,7 +2,7 @@ name: Linux x86_64
 on:
   workflow_dispatch:
   push:
-    branches: [linux-9.0.0]
+    branches: [linux-9.0.0, release/9.1.0]
 permissions:
   contents: read
 jobs:
@@ -20,7 +20,7 @@ jobs:
       - name: System libraries
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y libasound2-dev libxkbcommon-dev libxkbcommon-x11-0 libxkbcommon-x11-dev libxcursor1 libxi6 libxrandr2 libwayland-dev libfontconfig1-dev libgl1-mesa-dri xvfb xauth xdotool python3-venv python3-cryptography libsecret-tools imagemagick python3-gi gir1.2-glib-2.0 dbus-daemon libglib2.0-bin
+          sudo apt-get install -y squashfs-tools python3-cffi-backend libasound2-dev libxkbcommon-dev libxkbcommon-x11-0 libxkbcommon-x11-dev libxcursor1 libxi6 libxrandr2 libwayland-dev libfontconfig1-dev libgl1-mesa-dri xvfb xauth xdotool python3-venv python3-cryptography libsecret-tools imagemagick python3-gi gir1.2-glib-2.0 dbus-daemon libglib2.0-bin
           rustup update stable --no-self-update
           rustup default stable
       - uses: actions/cache/restore@v5
@@ -42,12 +42,14 @@ jobs:
       - name: Package and test extracted files
         run: |
           bash scripts/linux/package.sh
+          python3 -B -m unittest discover -s tests -p test_release_check.py
+          bash scripts/linux/appimage.sh
           bash scripts/linux/smoke.sh dist/*.tar.gz
       - uses: actions/upload-artifact@v6
         with:
           name: linux-x86_64
           path: |
-            dist/*.tar.gz
+            out/NkShawa.AppImage
             dist/*.sha256
             dist/linux-window.png
           retention-days: 5
