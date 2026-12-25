@@ -1,0 +1,98 @@
+//! Damped motion in seconds. Reverse only the destination, preserving velocity.
+#[derive(Default, Clone, Copy)]
+pub struct Spring {
+    pub p: f32,
+    v: f32,
+    goal: f32,
+    delay: f32,
+}
+impl Spring {
+    pub fn target(&mut self, open: bool, delay: f32, snap: bool) {
+        let dest = if open { 1. } else { 0. };
+        if snap {
+            *self = Self {
+                p: dest,
+                goal: dest,
+                ..Default::default()
+            };
+        } else if self.goal != dest {
+            self.delay = if self.p == self.goal { delay } else { 0. };
+            self.goal = dest;
+        }
+    }
+    pub fn moving(&self) -> bool {
+        self.p != self.goal || self.v != 0.
+    }
+    pub fn step(&mut self, dt: f32, panel: bool) {
+        if !self.moving() {
+            return;
+        }
+        let h = (dt - self.delay).max(0.) / 4.;
+        self.delay = (self.delay - dt).max(0.);
+        let (w, z) = if panel { (15., 0.72) } else { (17., 0.74) };
+        for _ in 0..4 {
+            self.v += h * (w * w * (self.goal - self.p) - 2. * z * w * self.v);
+            self.p += h * self.v;
+        }
+        if (self.p - self.goal).abs() < 0.0005 && self.v.abs() < 0.01 {
+            self.p = self.goal;
+            self.v = 0.;
+        }
+    }
+}
+#[derive(Default)]
+pub struct Neck {
+    separated: bool,
+    decay: f32,
+}
+impl Neck {
+    pub fn width(&mut self, gap: f32, dt: f32) -> f32 {
+        if gap > 13. {
+            self.separated = true
+        }
+        if gap < 9. {
+            self.separated = false
+        }
+        let (goal, rate) = if self.separated { (1., 30.) } else { (0., 18.) };
+        self.decay += (goal - self.decay) * (rate * dt).min(1.);
+        26. * (1. - self.decay)
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn repeated_reverse_preserves_velocity() {
+        let mut s = Spring::default();
+        for i in 0..5 {
+            let before = (s.p, s.v);
+            s.target(i % 2 == 0, 0.045, false);
+            assert_eq!(before, (s.p, s.v));
+            for _ in 0..7 {
+                s.step(0.016, false);
+            }
+            assert!(s.p > 0. && s.p < 1.);
+        }
+        for _ in 0..80 {
+            s.step(0.016, false);
+        }
+        assert_eq!(s.p, 1.);
+        assert!(!s.moving());
+    }
+    #[test]
+    fn reverse_during_delay_cancels() {
+        let mut s = Spring::default();
+        s.target(true, 0.135, false);
+        s.step(0.045, false);
+        s.target(false, 0., false);
+        assert!(!s.moving());
+    }
+    #[test]
+    fn neck_hysteresis() {
+        let mut n = Neck::default();
+        assert_eq!(n.width(11., 1.), 26.);
+        assert_eq!(n.width(14., 1.), 0.);
+        assert_eq!(n.width(11., 1.), 0.);
+        assert_eq!(n.width(8., 1.), 26.);
+    }
+}

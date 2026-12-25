@@ -17,6 +17,8 @@ mod listening;
 mod updates;
 mod output;
 mod droplet;
+mod springs;
+mod queue_fluid;
 mod tempo;
 mod audio;
 mod bridge;
@@ -234,6 +236,7 @@ struct Player {
     commands: Sender<String>,
     inputs: Receiver<String>,
     remote: remote::Remote,
+    queue_fluid: queue_fluid::QueueFluid,
     video: video_player::LocalVideoPlayer,
     sync: sync::SyncManager,
     pending_restore: Option<backup::BackupEnvelope>,
@@ -335,6 +338,7 @@ impl Player {
             commands,
             inputs,
             remote: Default::default(),
+            queue_fluid: queue_fluid::QueueFluid::default(),
             video: video_player::LocalVideoPlayer::new(),
             sync: sync::SyncManager::default(),
             pending_restore: None,
@@ -482,6 +486,7 @@ impl Player {
                 && self.cached_stream(&next).is_none()
             {
                 self.send(w, json!({"op":"prefetch","id":next.id}));
+                self.queue_fluid.note_prefetch_started(Instant::now());
             }
         }
     }
@@ -586,6 +591,7 @@ impl Player {
         }else{w.set_songs(self.rows(false))}
     }
     fn changed(&mut self, w: &App) {
+        self.queue_fluid.note_manual_queue_change();
         self.discard_undo(w);
         self.original = None;
         w.set_shuffle(false);
@@ -979,6 +985,7 @@ impl Player {
         }
         let (_,deck,duration)=self.pending_deck.take().unwrap();
         self.completed(w);
+        self.queue_fluid.record_known_next_transition(true, Instant::now());
         if let Some(prev)=self.deck.take(){prev.retire();}
         let track=if w.get_repeat(){self.current()}else{
             self.rotate_queue(w);
@@ -1022,6 +1029,7 @@ impl Player {
         w.set_message("".into());
         self.advance = false;
         self.radio += 1;
+        self.queue_fluid.reset_playback_timers();
         if push {
             if let Some(old) = self.cfg.current.take() {
                 if old.id != t.id {
@@ -1157,7 +1165,14 @@ impl Player {
             let t = self.cfg.queue.remove(i);self.shift_queue(w,i,false);
             self.changed(w);
             let play = self.playable_track(&t);
+            let ready = auto && play && (self.path(&t).is_some() || self.cached_stream(&t).is_some());
+            if auto && play {
+                let _ = self.queue_fluid.snapshot_prefetch_lead(Instant::now());
+            }
             self.select(w, t, play, true);
+            if auto && play {
+                self.queue_fluid.record_known_next_transition(ready, Instant::now());
+            }
             if !play {
                 self.note(w, "Трек недоступний у YouTube Music.")
             }
@@ -1180,6 +1195,10 @@ impl Player {
     }
     fn mix(&mut self, w: &App, auto: bool) {
         if let Some(t) = self.linked(&self.current()) {
+            self.queue_fluid.cancel_proactive();
+            if auto {
+                self.queue_fluid.begin_queue_empty_wait(Instant::now());
+            }
             self.radio += 1;
             self.advance = auto;
             self.note(w, "Підбираю пісні в YouTube Music…");
@@ -1189,6 +1208,38 @@ impl Player {
                 w,
                 "Обери пісню з YouTube Music для радіо.",
             )
+        }
+    }
+    fn maybe_proactive_mix(&mut self, w: &App) {
+        if !w.get_auto_mix() || !self.cfg.queue.is_empty() || !w.get_playing() || self.advance {
+            return;
+        }
+        let pos = self.deck.as_ref().map_or(0.0, |d| d.pos());
+        if !queue_fluid::is_proactive_lead_reached(self.duration, pos) {return;}
+        let Some(seed) = self.linked(&self.current()) else {
+            return;
+        };
+        let ctx = queue_fluid::MixTickContext {
+            auto_mix: w.get_auto_mix(),
+            playing: w.get_playing(),
+            buffering: w.get_buffering(),
+            repeat: w.get_repeat(),
+            repeat_all: w.get_repeat_all(),
+            sleep_end: w.get_sleep_end(),
+            epoch: self.epoch,
+            duration_secs: self.duration,
+            position_secs: pos,
+            queue_len: self.cfg.queue.len(),
+            has_seed: true,
+        };
+        if self.queue_fluid.should_request_proactive(ctx) {
+            self.radio += 1;
+            self.advance = false;
+            self.queue_fluid
+                .record_proactive_sent(self.radio, self.epoch, Instant::now());
+            self.send(w, json!({"op":"mix","seq":self.radio,"id":seed.id}));
+            // Reserve the sequence so a cancelled response cannot enter the manual mix branch.
+            self.radio += 1;
         }
     }
     fn rpc(&self, w: &App, pos: Option<f32>) {
@@ -1434,6 +1485,7 @@ impl Player {
                 self.changed(w)
             }
             "shuffle" => {
+                self.queue_fluid.note_manual_queue_change();
                 self.discard_undo(w);
                 if let Some(q) = self.original.take() {
                     self.cfg.queue = q;
@@ -2144,8 +2196,43 @@ impl Player {
                 }
             }
             "mix" => {
+                if self.queue_fluid.is_proactive_seq(seq) {
+                    let verdict = self.queue_fluid.validate_proactive_response(
+                        seq,
+                        self.epoch,
+                        w.get_auto_mix(),
+                        self.cfg.queue.len(),
+                        w.get_repeat(),
+                        w.get_repeat_all(),
+                        w.get_sleep_end(),
+                        err || rows.is_empty(),
+                        Instant::now(),
+                    );
+                    if let queue_fluid::MixResponseVerdict::Accept { .. } = verdict {
+                        let mut seen: HashSet<_> = self
+                            .cfg
+                            .queue
+                            .iter()
+                            .chain(self.cfg.current.iter())
+                            .map(|t| t.id.clone())
+                            .collect();
+                        rows.retain(|t| t.kind == "song" && seen.insert(t.id.clone()));
+                        if rows.iter().any(|t| self.playable_track(t)) {
+                            self.cfg.queue.extend(rows);
+                            self.render_queue(w);
+                            self.save();
+                        } else {
+                            self.queue_fluid
+                                .record_proactive_empty_after_filter(self.epoch);
+                        }
+                    }
+                    return;
+                }
                 if seq == self.radio {
                     if err || rows.is_empty() {
+                        if self.advance {
+                            let _ = self.queue_fluid.finish_queue_empty_wait(Instant::now());
+                        }
                         self.note(w, "Радіо зараз недоступне.");
                         return;
                     }
@@ -2154,8 +2241,12 @@ impl Player {
                     let has = rows.iter().any(|t| self.playable_track(t));
                     let n = rows.len();
                     if self.advance && !has {
+                        let _ = self.queue_fluid.finish_queue_empty_wait(Instant::now());
                         self.note(w, "У рекомендаціях немає доступних пісень.");
                         return;
+                    }
+                    if self.advance {
+                        let _ = self.queue_fluid.finish_queue_empty_wait(Instant::now());
                     }
                     self.cfg.queue.extend(rows);
                     self.changed(w);
@@ -2377,6 +2468,7 @@ impl Player {
                 Report::Ready(n,len) if n==self.epoch+1=>{if let Some((_,_,length))=&mut self.pending_deck{*length=len;}}
                 Report::Error(n,_) if n==self.epoch+1=>{self.pending_deck=None;}
                 Report::Ready(n, d) if n == self.epoch => {
+                    let _ = self.queue_fluid.finish_prefetch_stall(Instant::now());
                     w.set_buffering(false);
                     w.set_playing(true);
                     if w.get_notify() && !w.get_private_session(){let track=self.current();self.note(w,&format!("{}  ·  {}",track.artist,track.title));}
@@ -2461,6 +2553,7 @@ impl Player {
         }
         self.media_tick(w);
         self.studio_tick(w);
+        self.maybe_proactive_mix(w);
 
         self.ui_at = Instant::now();
         if w.get_playing() {
@@ -2542,7 +2635,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if !desktop::first(){return Ok(())}
     use slint::winit_030::WinitWindowAccessor;
     let w = App::new()?;
-    droplet::attach(&w);
+    let _glass = droplet::attach(&w);
     w.set_linux_desktop(cfg!(target_os="linux"));
     w.set_windows_integration(cfg!(any(windows, target_os = "linux")));
     {
@@ -2674,6 +2767,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let _test = if std::env::var_os("NS_FILTERS_CHECK").is_some(){filters_check(&w)}else if std::env::var_os("NS_LISTEN_CHECK").is_some(){listening::check(&w,state.clone())}else if std::env::var_os("NS_LOGO_CHECK").is_some(){station_logo::check(&w)}else if std::env::var_os("NS_SEARCH_CHECK").is_some(){search_check(&w)}else if std::env::var_os("NS_WELCOME_CHECK").is_some(){welcome_check(&w)}else if std::env::var_os("NS_ONLINE_CHECK").is_some(){online_check(&w,state.clone())}else if std::env::var_os("NS_PROFILE").is_some(){profile(&w,state.clone())}else{lab(&w,state.clone())};
     w.run()?;
     let mut p = state.borrow_mut();
+    if std::env::var_os("NS_QUEUE_DIAGNOSTICS").is_some() {
+        eprintln!("{}", queue_fluid::format_metrics_summary(&p.queue_fluid.snapshot()));
+    }
     if let Some(deck)=p.deck.as_ref(){
         let pos=deck.pos();
         p.cfg.resume=if !w.get_private_session() && pos+2.<p.duration{pos}else{0.};

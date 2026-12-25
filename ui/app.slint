@@ -513,6 +513,8 @@ component StationMatch inherits Rectangle {
     tap:=Click{accessible-role:button;accessible-label:root.entry.name;clicked=>{root.open-directory();}}
 }
 
+export struct Lens {slot:int,w:float,h:float,radius:float,dx:float,dy:float,side:float,cx:float,cy:float,screen-w:float,screen-h:float}
+export struct Buds {a:float,b:float,c:float,d:float}
 export component App inherits Window {
     title:"NkShawa · Ripple";icon:@image-url("../assets/icon.png");
     min-width:mini ? 356px : 960px;min-height:mini ? 510px : 650px;
@@ -690,7 +692,11 @@ export component App inherits Window {
     in-out property <string> tool-status;
     callback lock-hud();
     pure callback roman(string)->string;
-    pure callback droplet(bool,float)->image;
+    pure callback droplet(Lens,image)->image;
+    callback retarget();
+    in-out property <Buds> buds;
+    changed motion=>{root.retarget();}
+    changed queue-visible=>{root.retarget();}
     in-out property <bool> square;
     in-out property <bool> private-session;
     in-out property <bool> sleep-end;
@@ -843,7 +849,7 @@ export component App inherits Window {
     in-out property <int> shelf-index:-1;
     in-out property <float> shelf-offset;
     changed picking=>{root.service-actions=false;root.choosing=false;if picking>=0 && picking<songs.length {focus-item=songs[picking];}}
-    changed mini=>{root.hub=false;root.advanced-open=false;root.settings-open=false;root.gallery=-1;root.picking=-1;root.making=false;}
+    changed mini=>{root.retarget();root.hub=false;root.advanced-open=false;root.settings-open=false;root.gallery=-1;root.picking=-1;root.making=false;}
 
     in-out property <[string]> pins;
     in-out property <bool> collapsed:root.width<1080px;
@@ -909,9 +915,24 @@ export component App inherits Window {
     queue-clock:=MotionPhase{opened:!root.queue-visible;enter:Skin.soft-motion ? 580ms : 448ms;exit-time:Skin.soft-motion ? 690ms : 548ms;}
     private property <float> queue-phase:1 - queue-clock.phase;
     private property <float> queue-alpha:Skin.ease(Skin.part(queue-phase,0.13,0.59));
-    private property <float> emergence:min(queue-phase,Skin.part(arrival,flying.width>0 ? 0.408 : 0.04,flying.width>0 ? 0.592 : 0.87));
     pure function bud(rank:int)->float{
-        return Skin.part(emergence,min(6,max(0,rank))*0.060,0.64);
+        return clamp(rank<=0 ? buds.a : rank==1 ? buds.b : rank==2 ? buds.c : buds.d,0,1);
+    }
+    // The travelling highlight and the interactive row use identical bounds.
+    pure function bud-width(t:float)->length {return 52px + (qw - 52px)*Skin.ease(Skin.part(t,0.4,0.6));}
+    pure function bud-height(t:float)->length {return 28px + (row-height - 38px)*t;}
+    pure function bud-x(t:float)->length {
+        let start=ax + art-size*(1 - player-side) - sprout-direction*36px;
+        let travel=0.42*t + 0.58*Skin.ease(Skin.part(t,0.4,0.6));
+        let flight=start + (qx + qw/2 - start)*travel;
+        // Enter the scroll clip before native text and artwork become visible.
+        let half=bud-width(t)/2;
+        let inside=clamp(flight,qx + half,qx + qw - half);
+        return flight + (inside - flight)*Skin.ease(Skin.part(t,0.52,0.18));
+    }
+    pure function bud-y(t:float,dest:length)->length {
+        let start=player-y + art-size/2;
+        return start + (dest - start)*t;
     }
     private property <length> rail-head:root.top + 107px + root.edit-flow*(6px + root.stacked*36px);
     private property <int> first-bud:max(0,floor(-root.rail-offset/root.row-height));
@@ -952,7 +973,7 @@ export component App inherits Window {
     private property <float> player-side:side ? 1 : 0;
     animate player-side{duration:Skin.flow;easing:cubic-bezier(0.22,0.88,0.22,1);}
     private property <float> queue-dock:max(Skin.ease(Skin.part(queue-phase,0,0.54)),Skin.ease(min(1,split*2)));
-    changed page => {root.speed-open=false;Tooltip.label="";root.immersive=false;root.rail-offset=0px;root.gallery=-1;root.pointed=-1; root.picking=-1;root.making=false; root.details=false; root.login-pane=false; }
+    changed page => {root.retarget();root.speed-open=false;Tooltip.label="";root.immersive=false;root.rail-offset=0px;root.gallery=-1;root.pointed=-1; root.picking=-1;root.making=false; root.details=false; root.login-pane=false; }
     function go(n:int){root.act("nav",n);}
     function toggle-details(){root.details=!root.details;}
     function play(){root.act("play",0);}
@@ -1105,30 +1126,11 @@ export component App inherits Window {
     forward-focus:focus;
     // The settings sheet is not a page. Keep the live scene and all scroll anchors in place.
     in-out property <bool> settings-open;
-    // Hermite segment in normalised time. Retarget the visible position and
-    // tangent together, including when the ring is tapped during a reversal.
-    private property <float> from-sheet;
-    private property <float> to-sheet;
-    private property <float> tangent;
-    private property <duration> panel-start:-1s;
-    private property <duration> panel-time:1ms;
-    private property <bool> panel-moving;
-    private property <float> panel-t:panel-moving && Skin.motion ? clamp((animation-tick() - panel-start)/panel-time,0,1) : 1;
-    private property <float> panel-speed:(1 - panel-t)*(6*panel-t*(to-sheet - from-sheet) + tangent*(1 - 3*panel-t));
-    out property <float> sheet:clamp(from-sheet + (to-sheet - from-sheet)*Skin.ease(panel-t) + tangent*panel-t*(1 - panel-t)*(1 - panel-t),0,1);
-    changed panel-t=>{if panel-t>=1 {panel-moving=false;}}
+    in-out property <float> sheet;
     changed settings-open=>{
         if root.listen-pane {root.close-listen();}
         root.account-pane=false;
-        let v=panel-speed*1ms/panel-time;
-        let here=sheet;
-        let dest=settings-open ? 1 : 0;
-        let span=(settings-open ? 545ms : 425ms)*(Skin.soft-motion ? 1.22 : 1)*(0.42 + 0.58*abs(dest - here));
-        let impulse=v*(span/1ms);
-        tangent=clamp(impulse,-5*here,5*(1 - here));
-        panel-time=span;
-        from-sheet=here;to-sheet=dest;panel-start=animation-tick();
-        panel-moving=Skin.motion && !root.mini && (abs(dest - here)>0.001 || abs(impulse)>0.001);
+        root.retarget();
     }
     in-out property <int> search-pulse;
     function focus-search(){root.settings-open=false;root.search-pulse+=1;}
@@ -1417,43 +1419,27 @@ export component App inherits Window {
 
         }
     }
-    // Draw only the travelling part outside the scroll clip. Destination rows
-    // retain their layout and take over after the glass reaches the rail.
-    if root.page==0 && !root.mini && root.emergence>0 && root.emergence<1 && root.split<0.5:Rectangle{
+    // The cover edge and the moving silhouette share the same coordinate system.
+    if root.page==0 && !root.mini && root.split<0.5 && (root.buds.a<1 || root.buds.d<1):Rectangle{
         opacity:(1 - Skin.ease(Skin.part(root.split,0,0.5)))*Skin.ease(Skin.part(root.arrival,0.04,0.13));
-        for rank in min(6,max(0,root.queue.length - root.first-bud)):bud-slot:=Rectangle{
+        for rank in min(4,max(0,root.queue.length - root.first-bud)):bud-slot:=Rectangle{
             private property <float> t:root.bud(rank);
             private property <int> idx:root.first-bud + rank;
             private property <length> target-y:root.rail-head + idx*root.row-height + root.rail-offset + (root.row-height - 10px)/2;
-            private property <length> start-y:root.player-y + root.art-size*(0.19 + 0.123*rank);
             private property <length> edge:root.ax + root.art-size*(1 - root.player-side);
-            private property <float> travel:Skin.ease(Skin.part(t,0.35,0.47));
-            private property <float> spread:Skin.ease(Skin.part(t,0.49,0.48));
-            private property <float> release:Skin.ease(Skin.part(t,0.305,0.06));
+            private property <length> cx:root.bud-x(t);
+            private property <length> cy:root.bud-y(t,target-y);
+            private property <length> bw:root.bud-width(t);
+            private property <length> bh:root.bud-height(t);
             visible:t>0 && t<1 && target-y>=root.rail-head && target-y<root.top + root.room - 7px;
-            opacity:Skin.ease(Skin.part(t,0,0.12))*(1 - Skin.ease(Skin.part(t,0.82,0.18)));
-            if bud-slot.t<0.37:Image{
-                width:90px;height:60px;y:bud-slot.start-y - 30px;
-                x:bud-slot.edge - 45px + root.sprout-direction*37px;
-                transform-scale-x:root.sprout-direction;
-                source:root.droplet(false,min(1,bud-slot.t/0.335));
-                opacity:1 - bud-slot.release;
-            }
-            if bud-slot.t>0.305:Rectangle{
-                width:42px + (root.qw - 42px)*bud-slot.spread;
-                height:42px + (root.row-height - 52px)*bud-slot.spread;
-                private property <length> start-x:bud-slot.edge + root.sprout-direction*52px;
-                private property <length> stop-x:root.qx + root.player-side*root.qw + root.sprout-direction*self.width/2;
-                x: start-x + (stop-x - start-x)*bud-slot.travel - self.width/2;
-                y:bud-slot.start-y + (bud-slot.target-y - bud-slot.start-y)*bud-slot.travel - self.height/2 - 9px*sin(180deg*bud-slot.travel);
-                border-radius:self.height/2;opacity:bud-slot.release;
-                border-width:1px;border-color:@linear-gradient(140deg,#ffffffcd,Skin.line,#e7d2ff80);
-                background:@linear-gradient(135deg,#ede6ff4d,Skin.film 55%,#e8bbff26);
-                if Skin.glass:Reflection{phase:bud-slot.t;radius:parent.border-radius;}
-                if bud-slot.t>0.48:Picture{
-                    x:7px;y:7px;width:parent.height - 14px;height:self.width;item:root.queue[bud-slot.idx];
-                    opacity:Skin.ease(Skin.part(bud-slot.t,0.48,0.25));
-                }
+            opacity:1 - Skin.ease(Skin.part(t,0.78,0.22));
+            if bud-slot.t>0 && bud-slot.t<1:Image{
+                width:parent.bw + 64px;height:parent.bh + 64px;
+                x:parent.cx - self.width/2;y:parent.cy - self.height/2;
+                image-fit:fill;
+                source:root.droplet({slot:rank + 1,w:parent.bw/1px,h:parent.bh/1px,radius:parent.bh/2px,
+                    dx:(parent.edge - parent.cx)/1px,dy:0,side:root.sprout-direction,cx:parent.cx/1px,cy:parent.cy/1px,
+                    screen-w:root.width/1px,screen-h:root.height/1px},root.ambient);
             }
         }
     }
@@ -1496,15 +1482,19 @@ export component App inherits Window {
                 y:(qslot.idx + follow)*root.row-height;width:rail.width;height:root.row-height;
                 private property <length> rel:self.y + rail.content-y;
                 private property <float> entry:root.rewinding && qslot.idx==0 ? Skin.ease(Skin.part(root.transfer,0.34,0.4)) : 1;
-                private property <float> stage:Skin.ease(Skin.part(root.bud(qslot.idx - root.first-bud),0.78,0.22));
+                private property <int> rank:qslot.idx - root.first-bud;
+                private property <float> phase:root.bud(rank);
+                private property <bool> flying:phase<1 && rank>=0 && rank<4 && root.split<0.5;
+                private property <float> stage:Skin.ease(Skin.part(phase,0.70,0.28));
                 visible:stage>0 && rel>=-root.row-height && rel<rail.height + 1px;
                 Track {
-                    x:(root.side ? 1 : -1)*(qslot.idx>=root.shift-row ? sin(parent.follow*180deg)*6px : 0px);
+                    x:parent.flying ? root.bud-x(parent.phase) - root.qx - self.width/2 : (root.side ? 1 : -1)*(qslot.idx>=root.shift-row ? sin(parent.follow*180deg)*6px : 0px);
                     transform-origin:{x:root.side ? self.width : 0px,y:self.height/2};
                     transform-scale-x:1 - (qslot.idx>=root.shift-row ? sin(parent.follow*180deg)*0.02 : 0);
-                    y:0px;
-                    height:root.row-height - 10px;
-                    width:parent.width;
+                    private property <length> origin-y:root.rail-head + parent.rel;
+                    y:parent.flying ? root.bud-y(parent.phase,origin-y + (root.row-height - 10px)/2) - origin-y - self.height/2 : 0px;
+                    height:parent.flying ? root.bud-height(parent.phase) : root.row-height - 10px;
+                    width:parent.flying ? root.bud-width(parent.phase) : parent.width;
                     opacity:parent.entry*parent.stage;item:root.queue[qslot.idx];editing:root.editing;tools:Skin.part(root.edit-flow,clamp(parent.rel/max(rail.height,1px),0,1)*0.17,0.83);queue:true;dense:root.dense;
                     pick=>{root.act("pick",qslot.idx);}op(s)=>{root.act(s,qslot.idx);}
                 }
@@ -2352,31 +2342,35 @@ export component App inherits Window {
             scroll-event(e)=>{return accept;}
         }
     }
-    // The droplet lands at (width - 105, ring-y + 48) with a radius of 21.
     private property <length> ring-y:root.browse ? 44px : 33px;
-    if root.sheet>0 && root.sheet<0.46 && !root.mini:Image{
-        x:root.width - 141px;y:root.ring-y - 24px;width:128px;height:104px;
-        source:root.droplet(true,min(1,root.sheet/0.40));
-        opacity:Skin.ease(Skin.part(root.sheet,0,0.045))*(1 - Skin.ease(Skin.part(root.sheet,0.40,0.06)));
+    private property <float> bloom:Skin.ease(Skin.part(sheet,0.50,0.50));
+    private property <float> launch-progress:0.16*sheet + 0.84*Skin.ease(Skin.part(sheet,0.36,0.64));
+    private property <length> bloom-x:root.width - 41px + (41px - root.width/2)*launch-progress;
+    private property <length> bloom-y:ring-y + (83px + (panel.height + 5px)/2 - ring-y)*launch-progress;
+    private property <length> bloom-w:28px + (panel.width + 8px)*bloom;
+    private property <length> bloom-h:28px + (panel.height - 23px)*bloom;
+    if root.sheet>0 && !root.mini:Image{
+        width:root.bloom-w + 64px;height:root.bloom-h + 64px;
+        x:root.bloom-x - self.width/2;y:root.bloom-y - self.height/2;
+        image-fit:fill;
+        source:root.droplet({slot:0,w:root.bloom-w/1px,h:root.bloom-h/1px,radius:14 + 22*root.bloom,
+            dx:(root.width - 41px - root.bloom-x)/1px,dy:(root.ring-y - root.bloom-y)/1px,side:1,
+            cx:root.bloom-x/1px,cy:root.bloom-y/1px,screen-w:root.width/1px,screen-h:root.height/1px},root.ambient);
     }
-    // Reuse the settings tree between openings. The first frames only draw the expanding glass.
     panel:=Rectangle{
-        visible:!root.mini && root.sheet>0.39;
-        opacity:Skin.ease(Skin.part(root.sheet,0.39,0.05));
+        visible:!root.mini && root.sheet>0.50;
+        opacity:root.bloom;
         function rollout(rank:int)->float {return Skin.ease(clamp((root.sheet - 0.60 - min(rank,10)*0.014)*4.1,0,1));}
-        private property <float> u:Skin.part(root.sheet,0.40,0.53);
-        private property <float> glide:Skin.ease(u) + 0.75*u*u*(1 - u)*(1 - u);
+        private property <float> u:root.bloom;
+        private property <float> glide:root.bloom;
         width:min(1100px,root.width - 96px);height:root.height - 193px;
         x:(root.width - self.width)/2;y:91px;
         Rectangle{
             clip:true;
-            x:(1 - parent.glide)*(root.width - parent.x - 126px) - parent.glide*18px;
-            y:(1 - parent.glide)*(root.ring-y + 27px - panel.y) - parent.glide*8px;
-            width:42px + parent.glide*(parent.width - 6px);
-            height:42px + parent.glide*(parent.height - 37px);
-            transform-origin:{x:self.width,y:0px};
-            transform-scale-y:1 - 0.055*sin(panel.glide*360deg);
-            border-radius:20px + parent.glide*16px + 24px*sin(parent.glide*180deg);
+            x:root.bloom-x - panel.x - self.width/2;
+            y:root.bloom-y - panel.y - self.height/2;
+            width:root.bloom-w;height:root.bloom-h;
+            border-radius:14px + parent.glide*22px;
             if Skin.glass && panel.glide<1:Reflection{phase:panel.glide;radius:parent.border-radius;}
             backdrop-blur:Skin.glass && panel.u>=1 ? min(14px,root.blur-amount*1px) : 0px;
             background:root.light ? @linear-gradient(137deg,#fffcf6f5,#ece6f4ed) : @linear-gradient(137deg,#33283bf2,#151326ed 60%,#191e31f5);
@@ -2390,7 +2384,7 @@ export component App inherits Window {
                 background:@linear-gradient(106deg,transparent,#d9f5ff21 49%,transparent);
             }
             Rectangle{
-            visible:panel.glide>0.42;opacity:Skin.ease(Skin.part(panel.glide,0.42,0.5));
+            visible:root.sheet>0.7;opacity:Skin.ease(Skin.part(root.sheet,0.7,0.28));
             x:parent.width - panel.width - 18px;y:8px;width:panel.width;height:panel.height;
             transform-origin:{x:self.width,y:0px};
             transform-scale:0.91 + 0.09*panel.glide;
