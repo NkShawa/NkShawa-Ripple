@@ -2,7 +2,7 @@ name: Linux x86_64
 on:
   workflow_dispatch:
   push:
-    branches: [linux-9.0.0, release/9.1.0]
+    branches: [linux-9.0.0, release/9.2.0]
 permissions:
   contents: read
 jobs:

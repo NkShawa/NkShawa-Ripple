@@ -1,5 +1,5 @@
 <p align="center"><img src="assets/icon.png" width="84" alt="NkShawa"></p>
-<h1 align="center">NkShawa · Ripple 9.1.0</h1>
+<h1 align="center">NkShawa · Ripple 9.2.0</h1>
 <p align="center">
   <a href="README.md" title="English"><img alt="English" src="docs/buttons/en-active.svg" width="101" height="32"></a>
   <a href="docs/uk/README.md" title="Українська"><img alt="Українська" src="docs/buttons/uk.svg" width="126" height="32"></a>
@@ -26,7 +26,7 @@
 
 Search your YouTube Music library, build a queue with AI DJ and adjust the sound in Studio. NkShawa also finds radio stations by name. The player runs in a native window. Google sign-in opens a separate browser window.
 
-[What changed in 9.1.0](CHANGELOG.md) · [Spotify and Apple Music setup](docs/service-signin.md)
+[What changed in 9.2.0](CHANGELOG.md) · [Spotify and Apple Music setup](docs/service-signin.md)
 
 [Linux installation and limitations](docs/LINUX.md)
 

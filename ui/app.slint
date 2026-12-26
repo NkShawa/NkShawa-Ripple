@@ -1,3 +1,6 @@
+import { WidgetFrame, WidgetBox } from "widget-frame.slint";
+import { SettingsRail } from "settings-rail.slint";
+import { PageEditor } from "page-editor.slint";
 export struct ArtistProfile { counts:[string], channel:string, art-key:string, bio:string, listeners:string, fans:string, following:bool, hits:int, albums:int, singles:int, related:int }
 export struct AirEntry { stamp:string, title:string }
 export struct RadioStation { id:string, name:string, country:string, description:string, site:string, playable:bool, logo-key:string, logo:image }
@@ -10,7 +13,7 @@ export global Words {
     pure public function t(key:string)->string {return lookup(code,key);}
 }
 export struct RowMotion { offset:float, velocity:float, pace:float }
-export struct Shelf { title:string, first:int, count:int }
+export struct Shelf { category:int, title:string, first:int, count:int }
 export struct Transfer {name:string, key:string, state:string, info:string, progress:float, index:int, id:int}
 export struct Row {
     service: string,
@@ -688,7 +691,7 @@ export component App inherits Window {
         : release-state==6 ? (dirty-text ? (uk ? "Спершу збережи текст" : "Save your lyrics first") : Words.t("Verified update ready"))
         : release-state==7 ? (uk ? "Встановлення…" : "Installing…")
         : release-state==8 ? (uk ? "Для автооновлень потрібен AppImage" : "Use AppImage for automatic updates")
-        : "NkShawa 9.1.0";
+        : "NkShawa 9.2.0";
     in-out property <int> release-state;
     in-out property <string> output-name;
     in-out property <bool> rpc;
@@ -707,6 +710,22 @@ export component App inherits Window {
     private property <bool> local-song:local-enabled && origin==Words.t("On device");
     in-out property <bool> crossfade;
     in-out property <string> rpc-id;
+    in-out property <int> settings-section;
+    in-out property <[int]> page-modes;
+    in-out property <[int]> home-order;
+    in-out property <[bool]> home-hidden;
+    in-out property <string> draft-one;
+    in-out property <string> draft-two;
+    in-out property <string> draft-id;
+    in-out property <string> rpc-line1;
+    in-out property <string> rpc-line2;
+    in-out property <string> rpc-album;
+    in-out property <bool> rpc-links:true;
+    in-out property <bool> rpc-time:true;
+    pure callback format-presence(string,string,string,string,bool)->string;
+    out property <int> layout-slot:page==0 ? 6 : artist-view ? 5 : page==1 ? 0 : page==2 ? 1 : page==3 ? 2 : combined-search || context-kind=="search" ? 3 : 4;
+    private property <int> density:page-modes.length==7 ? page-modes[layout-slot] : 0;
+    private property <bool> compact-view:density==1 || (density==0 && dense);
     in-out property <string> rpc-status;
     in-out property <string> phone;
     in-out property <string> login-status;
@@ -1206,6 +1225,7 @@ export component App inherits Window {
     focus:=FocusScope{
         width:1px;height:1px;
         key-pressed(event)=>{
+            if root.widget-edit && event.text==Key.Escape {if root.widget-gallery{root.widget-gallery=false;}else{root.act("widget-cancel",0);}return accept;}
             if root.advanced-open {if event.text==Key.Escape {root.close-advanced();}return accept;}
             if root.radio-open {
                 if event.text==Key.Escape {root.dismiss-radio();}
@@ -1313,10 +1333,11 @@ export component App inherits Window {
             }
             Timer{interval:4500ms;running:root.expand-sources;triggered=>{root.expand-sources=false;}}
         }
-        Btn{x:parent.width - 262px;width:37px;height:37px;hint:Words.t("Profiles")+"   ·   "+Words.t("Statistics");caption:root.initial=="" ? "NS" : root.initial;active:true;background:@linear-gradient(125deg,#ffc189,#cbbaff);hit=>{root.launch-lens(6,self.absolute-position.x + self.width*0.5,self.absolute-position.y + self.height/2);}}
-        Btn{x:parent.width - 216px;plain:true;glyph:@image-url("../assets/studio.svg");hint:Words.t("Studio");active:root.page==8;hit=>{root.studio("studio",0,0);}}
-        Btn{x:parent.width - 166px;plain:true;glyph:@image-url("../assets/queue.svg");hint:Words.t("Queue");hit=>{root.act("queue",0);}}
-        Btn{x:parent.width - 115px;plain:true;glyph:root.light ? @image-url("../assets/moon.svg") : @image-url("../assets/sun.svg");hint:Words.t("Theme");hit=>{root.act("theme",0);}}
+        Btn{x:parent.width - 268px;width:37px;height:37px;hint:Words.t("Profiles")+"   ·   "+Words.t("Statistics");caption:root.initial=="" ? "NS" : root.initial;active:true;background:@linear-gradient(125deg,#ffc189,#cbbaff);hit=>{root.launch-lens(6,self.absolute-position.x + self.width*0.5,self.absolute-position.y + self.height/2);}}
+        Btn{x:parent.width - 228px;width:38px;plain:true;glyph:@image-url("../assets/studio.svg");hint:Words.t("Studio");active:root.page==8;hit=>{root.studio("studio",0,0);}}
+        Btn{x:parent.width - 188px;width:38px;plain:true;glyph:@image-url("../assets/queue.svg");hint:Words.t("Queue");hit=>{root.act("queue",0);}}
+        Btn{x:parent.width - 148px;width:38px;plain:true;glyph:root.light ? @image-url("../assets/moon.svg") : @image-url("../assets/sun.svg");hint:Words.t("Theme");hit=>{root.act("theme",0);}}
+        if root.editable:Btn{x:parent.width - 108px;width:40px;plain:true;glyph:root.widget-original && root.widget-custom ? @image-url("../assets/panel.svg") : @image-url("../assets/edit-lyrics.svg");hint:root.widget-original && root.widget-custom ? (root.uk ? "Мої віджети" : "My widgets") : (root.uk ? "Редагувати сторінку" : "Edit page");active:root.widget-edit;hit=>{if root.widget-original && root.widget-custom {root.widget-original=false;if root.page==0 {root.verse-open=false;}}else{root.start-edit();}}}
         Rectangle{x:parent.width - 63px;width:44px;height:44px;border-radius:22px;
             background:orbit.has-hover ? Skin.over : transparent;
             Image{visible:root.sheet<=0;width:orbit.has-hover ? 38px : 32px;height:self.width;source:@image-url("../assets/ring.svg");
@@ -1329,6 +1350,265 @@ export component App inherits Window {
                 Rectangle{y:7px;width:13px;height:9px;border-radius:3px;background:Skin.ink;}
             }
             orbit:=Click{accessible-role:button;accessible-label:Words.t("Settings");accessible-action-default=>{root.act("settings",0);}clicked=>{root.act("settings",0);}}
+        }
+    }
+    in-out property <[WidgetBox]> widget-tiles;
+    in-out property <[int]> available-tiles;
+    in-out property <int> widget-height;
+    in-out property <bool> widget-edit;
+    in-out property <bool> widget-undo;
+    in-out property <bool> widget-gallery;
+    in-out property <bool> widget-custom;
+    in-out property <bool> widget-original;
+    private property <bool> editable:!mini && page>=0 && page<=5 && !(page==0 && live);
+    private property <bool> board-active:editable && (widget-edit || (widget-custom && !widget-original && (page!=0 || !verse-open) && !radio-only && !needs-signin));
+    callback widget-drop(int,int,int,int,int);
+    public function widget-reveal(row:int,rows:int){
+        reveal-row=row;reveal-size=rows;reveal-counter+=1;
+    }
+    private property <int> reveal-row;
+    private property <int> reveal-size;
+    private property <int> reveal-counter;
+    function start-edit(){focus.focus();root.act("widget-edit",0);}
+    pure function tile-name(k:int)->string{
+        if k==0{return uk ? "Зараз грає" : "Now playing";}
+        if k==1{return Words.t("Up next");}
+        if k==2{return Words.t("Lyrics");}
+        if k==3{return uk ? "Швидкі дії" : "Shortcuts";}
+        if k==4{return uk ? "Мікси" : "Mixes";}
+        if k==5{return uk ? "Настрій" : "Mood";}
+        if k==6{return uk ? "Вміст сторінки" : "Page content";}
+        if k==7{return uk ? "Обкладинка" : "Cover";}
+        return Words.t(k==8 ? "Songs" : k==9 ? "Playlists" : k==10 ? "Albums" : "Artists");
+    }
+    pure function source-shelf(k:int)->int{
+        if shelves.length>0 && shelves[0].category==k{return 0;}
+        if shelves.length>1 && shelves[1].category==k{return 1;}
+        if shelves.length>2 && shelves[2].category==k{return 2;}
+        if shelves.length>3 && shelves[3].category==k{return 3;}
+        return -1;
+    }
+    if root.board-active:board:=Rectangle{
+        x:root.left - 6px;y:root.top;width:root.span + 12px;height:root.room;
+        private property <length> pitch:root.density==1 ? 49px : root.density==2 ? 65px : 56px;
+        private property <length> unit:self.width/12;
+        private property <length> bar:52px;
+        if !root.widget-edit && root.page==1:HorizontalLayout{x:6px;y:0;width:root.span;height:52px;spacing:8px;
+            LiquidChoice{width:root.span - 122px - min(193px,root.span*0.24);height:46px;index:-1;
+                names:[Words.t("Personal mixes"),Words.t("Rediscover"),Words.t("From subscriptions")];
+                choose(i)=>{root.act(i==0 ? "lens-mixes" : i==1 ? "lens-forgotten" : "lens-following",0);}}
+            Btn{width:min(193px,root.span*0.24);height:46px;caption:"Wrapped";hint:"NkShawa Wrapped";glyph:@image-url("../assets/studio.svg");active:true;background:@linear-gradient(118deg,#ffc79e,#e6bcf7 58%,#bab7ff);hit=>{root.launch-lens(4,self.absolute-position.x + self.width*0.5,self.absolute-position.y + self.height/2);}}
+            Btn{width:46px;height:46px;glyph:@image-url("../assets/panel.svg");hint:root.uk ? "Вся сторінка" : "Full page";hit=>{root.widget-original=true;}}
+            Btn{width:46px;height:46px;glyph:@image-url("../assets/edit-lyrics.svg");hint:Words.t("Edit Home");hit=>{root.start-edit();}}
+        }
+        Label{x:8px;y:0;height:42px;width:parent.width - 218px;visible:!root.widget-edit && root.page!=1;
+            text:root.page==0 ? root.tile-name(0) : root.heading=="" ? Words.t("Home") : root.heading;font-size:26px;font-weight:720;}
+        if !root.widget-edit && root.page!=1:Btn{x:parent.width - 209px;y:0;width:146px;height:40px;
+            caption:root.uk ? "Вся сторінка" : "Full page";hit=>{root.widget-original=true;}}
+        if !root.widget-edit && root.page!=1:Btn{x:parent.width - 54px;y:0;width:45px;height:40px;glyph:@image-url("../assets/edit-lyrics.svg");hint:Words.t("Edit");hit=>{root.start-edit();}}
+        if root.widget-edit:HorizontalLayout{
+            x:6px;y:0;width:min(695px,parent.width - 12px);height:43px;spacing:6px;
+            Btn{width:(parent.width - 24px)/5;height:42px;glyph:@image-url("../assets/plus.svg");caption:root.uk ? "Віджети" : "Widgets";active:root.widget-gallery;hit=>{root.widget-gallery=!root.widget-gallery;}}
+            Btn{width:(parent.width - 24px)/5;height:42px;caption:root.uk ? "Крок назад" : "Undo";disabled:!root.widget-undo;hit=>{root.act("widget-undo",0);}}
+            Btn{width:(parent.width - 24px)/5;height:42px;caption:Words.t("Reset");hit=>{root.act("widget-reset",0);}}
+            Btn{width:(parent.width - 24px)/5;height:42px;caption:Words.t("Cancel");hit=>{root.act("widget-cancel",0);}}
+            Btn{width:(parent.width - 24px)/5;height:42px;caption:root.uk ? "Готово" : "Done";active:true;disabled:root.widget-tiles.length==0;hit=>{root.act("widget-done",0);}}
+        }
+        canvas:=SmoothScroll{
+            y:board.bar;width:parent.width;height:parent.height - self.y;
+            interactive:!root.widget-edit;
+            property <int> dragging:-1;
+            property <int> released:-1;
+            function pan(step:length){self.content-y=clamp(self.content-y + step,self.height - self.content-height,0px);}
+            content-height:max(self.height,(root.widget-height + (root.widget-edit ? 3 : 0))*board.pitch);
+            private property <int> reveal:root.reveal-counter;
+            changed reveal=>{self.content-y=-min(max(0px,self.content-height - self.height),root.reveal-row*board.pitch);}
+            if root.widget-edit:Rectangle{
+                width:canvas.width;height:canvas.content-height;
+                for col in 12:Rectangle{x:col*board.unit + 5px;width:board.unit - 10px;height:parent.height;border-radius:18px;background:Skin.ink.with-alpha(0.025);}
+                if root.widget-tiles.length==0:Label{height:120px;text:root.uk ? "Натисни + Віджети, щоб додати блок" : "Choose + Widgets to add a block";horizontal-alignment:center;}
+            }
+            for box in root.widget-tiles:frame:=WidgetFrame{
+                native-style:box.kind==0 || box.kind==1 || box.kind==5 || box.kind>=8;tile:box;unit:board.unit;pitch:board.pitch;scroll:canvas.content-y;
+                editing:root.widget-edit;motion:Skin.motion;
+                gliding:canvas.released!=box.kind;
+                opacity:canvas.dragging<0 || canvas.dragging==box.kind ? 1 : 0.44;
+                animate opacity{duration:Skin.fast;}
+                changed busy=>{if frame.busy {canvas.dragging=box.kind;}else if canvas.dragging==box.kind {canvas.dragging=-1;}}
+                pan(step)=>{canvas.pan(step);}
+                light:root.light;ink:Skin.ink;accent:Skin.accent;
+                remove-label:(root.uk ? "Прибрати " : "Remove ")+root.tile-name(box.kind);
+                remove=>{root.act("widget-delete",box.kind);}
+                commit(cx,cy,cw,ch)=>{canvas.released=box.kind;root.widget-drop(box.kind,cx,cy,cw,ch);}
+                content:=Rectangle{
+                    x:0;y:0;width:frame.inner-w;height:frame.inner-h;
+                    private property <int> shelf:box.kind>=8 ? root.source-shelf(box.kind) : -1;
+                    private property <int> first:shelf<0 ? 0 : root.shelves[shelf].first;
+                    private property <int> count:box.kind==1 ? root.queue.length : box.kind==6 ? root.songs.length : shelf<0 ? 0 : root.shelves[shelf].count;
+                    if !frame.native-style || (box.kind>=8 && content.shelf<0):Label{x:6px;y:0;width:parent.width - 46px;height:26px;font-size:16px;font-weight:710;text:root.tile-name(box.kind);}
+                    if box.kind==0:widget-hero:=Rectangle{
+                    x:0;y:0;height:parent.height;width:parent.width;private property <bool> small:self.height<198px || self.width<450px;
+                    border-radius:36px;clip:true;border-color:#ffffff4a;border-width:1px;
+                    background:root.light ? @linear-gradient(123deg,#fffefaee,#ede5ff8a) : @linear-gradient(113deg,#ffffff21,#ffffff08);
+                    Image{source:root.ambient;width:parent.width;height:parent.height;image-fit:cover;opacity:root.light ? 0.20 : 0.32;}
+                    Rectangle{background:root.light ? @linear-gradient(90deg,#fffaf8ad,transparent) : @linear-gradient(90deg,#161128b5,#19132724);}
+                    widget-art:=Rectangle{
+                        width:min(parent.height - 26px,parent.width*0.42);height:self.width;x:parent.width - self.width - 13px;y:(parent.height - self.height)/2;
+                        if root.exchange<1 && root.outgoing.title!="":Picture{
+                            item:root.outgoing;border-radius:root.square ? 6px : parent.width*0.15;
+                            x:-parent.width*0.21*root.exchange;opacity:1 - Skin.ease(min(1,root.exchange*1.8));
+                        }
+                        Picture{item:root.song;border-radius:root.square ? 6px : parent.width*0.15;
+                            x:(1 - root.text-slide)*self.width*0.22;y:0px;width:parent.width;height:self.width;
+                            opacity:root.folding && !root.fold-album && !root.fold-dock && root.fold-image.width>0 ? Skin.ease(Skin.part(root.fold,0.94,0.06)) : Skin.ease(min(1,root.exchange*1.8));transform-scale:0.85 + 0.15*root.text-slide;
+                        }
+
+                        Click{clicked=>{root.expand-player(self.absolute-position.x,self.absolute-position.y,self.width);}}
+                    }
+                    Rectangle{x:clamp(parent.width*0.055,12px,37px);y:0;width:widget-art.x - self.x - 12px;height:parent.height;
+                        Image{x:0;y:parent.height*0.075;width:19px;height:19px;source:@image-url("../assets/studio.svg");colorize:root.light ? #754ba5 : #e0ceff;}
+                        Text{x:26px;y:parent.height*0.075;height:20px;width:parent.width - 26px;text:root.playing ? Words.t("NOW PLAYING") : Words.t("CONTINUE");color:root.light ? #633c85 : #ebdaff;letter-spacing:widget-hero.small ? 0px : 1.55px;font-size:12px;font-weight:700;vertical-alignment:center;}
+                        Label{opacity:root.caption-in;x:0;y:parent.height*0.225 + 15px*(1 - root.text-slide);height:parent.height*0.253;width:parent.width;font-size:min(clamp(parent.width*0.12,17px,46px),widget-hero.height*0.17);font-weight:740;letter-spacing:-1.1px;text:root.song.title;}
+                        Hint{opacity:root.caption-in;x:1px;y:parent.height*0.45 + 12px*(1 - root.text-slide);height:24px;width:parent.width;font-size:16px;text:root.song.by;}
+                        Click{clicked=>{root.expand-player(widget-art.absolute-position.x,widget-art.absolute-position.y,widget-art.width);}}
+                        if root.song.by!="":Click{x:0;y:parent.height*0.45;height:24px;width:parent.width;clicked=>{root.act("artist",0);}}
+                        Btn{x:0px;y:parent.height - (widget-hero.small ? 42px : 64px);width:parent.width<220px ? 38px : 140px;height:widget-hero.small ? 36px : 46px;active:true;glyph:root.playing ? @image-url("../assets/pause.svg") : @image-url("../assets/play.svg");caption:parent.width<220px ? "" : root.playing ? Words.t("Pause") : Words.t("Play");hit=>{root.play();}}
+                        if parent.width>=90px:RatingButton{x:parent.width<220px ? 44px : 150px;y:parent.height - (widget-hero.small ? 42px : 64px);width:widget-hero.small ? 36px : 46px;height:self.width;cloud:root.cloud-track;pending:root.rating-busy;checked:root.liked;hit=>{root.act("like",0);}}
+                        if parent.width>=260px && !widget-hero.small:Btn{x:206px;y:parent.height - (widget-hero.small ? 42px : 64px);width:46px;height:46px;glyph:@image-url("../assets/arrow.svg");hint:Words.t("Player");hit=>{root.expand-player(widget-art.absolute-position.x,widget-art.absolute-position.y,widget-art.width);}}
+                    }
+                }
+                if box.kind==1:widget-queue:=Rectangle{
+                    x:6px;width:parent.width - 6px;y:0;height:parent.height;
+                private property <int> capacity:clamp(round((self.height - 45px)/69px),1,9);
+                if root.queue.length==0:Hint{x:8px;y:54px;height:30px;text:Words.t("Queue is empty");}
+                    Label{x:5px;y:0px;height:43px;font-size:22px;font-weight:680;text:Words.t("Up next");}
+                    Btn{x:parent.width - 44px;y:1px;plain:true;glyph:@image-url("../assets/arrow.svg");hint:Words.t("Full queue");hit=>{root.act("queue",0);}}
+                    for z[q] in min(widget-queue.capacity,root.queue.length):Rectangle{
+                        x:0;y:49px + q*((parent.height - 45px)/widget-queue.capacity);height:(parent.height - 45px)/widget-queue.capacity - 5px;width:parent.width;
+                        border-radius:self.height/2;background:wqhit.has-hover ? Skin.over : Skin.film;
+                        animate background{duration:Skin.fast;}
+                        Picture{x:5px;width:parent.height - 10px;height:self.width;border-radius:self.width/2;item:root.queue[q];}
+                        Label{x:parent.height + 6px;width:parent.width - self.x - 54px;y:parent.height*0.12;height:parent.height*0.38;text:root.queue[q].title;font-weight:650;font-size:15px;}
+                        Hint{x:parent.height + 6px;width:parent.width - self.x - 54px;y:parent.height*0.52;height:parent.height*0.37;text:root.queue[q].by;font-size:13px;}
+                        Hint{x:parent.width - 49px;width:43px;text:root.queue[q].duration;font-size:12px;}
+                        wqhit:=Click{clicked=>{root.act("pick",q);}}
+                    }
+                }
+            if box.kind==5:Rectangle{
+                private property <length> lane:parent.width - (parent.width<1250px ? 43px : 0px);
+                if wmoods.content-width>wmoods.width:Btn{x:parent.width - 37px;y:3px;width:36px;height:36px;plain:true;glyph:wmoods.content-x < -1px ? @image-url("../assets/left.svg") : @image-url("../assets/right.svg");hit=>{wmoods.content-x=wmoods.content-x < -1px ? 0px : min(0px,wmoods.width - wmoods.content-width);}}
+        wmoods:=Flickable{
+            animate content-x{duration:Skin.flow*0.68;easing:ease-out;}
+            x:0;y:0px;height:44px;width:parent.lane;content-width:max(self.width,1250px);content-height:self.height;
+            LiquidChoice{x:0;y:1px;width:wmoods.content-width;height:41px;index:-1;
+                names:[Words.t("Energy"),Words.t("Commute"),Words.t("Relax"),Words.t("Good mood"),Words.t("Workout"),Words.t("Sad"),Words.t("Party"),Words.t("Romance"),Words.t("Focus"),Words.t("Sleep")];
+                choose(i)=>{root.query=self.names[i];root.act("search",0);}}
+        }
+        }
+if box.kind>=8 && content.shelf>=0:rack:=Rectangle{
+                x:0;y:0;width:parent.width;height:parent.height;
+                private property <length> head:51px;
+                private property <length> limit:max(58px,min(278px,self.height - head - 60px));
+                private property <int> cols:max(1,round((self.width + 24px)/204px),ceil((self.width + 24px)/(limit + 24px)));
+                private property <length> tile:min(limit,(self.width + 24px)/cols - 24px);
+                Label{x:1px;y:3px;height:40px;width:parent.width - (rack.width<430px ? 100px : 198px);font-size:rack.width<430px ? 20px : 29px;font-weight:690;letter-spacing:-0.85px;text:Words.t(root.shelves[content.shelf].title);}
+                if rack.width>=430px:Btn{x:parent.width - 188px;y:6px;width:84px;height:36px;caption:Words.t("More");hit=>{root.shelf-index=content.shelf;root.shelf-offset=-wstrip.content-x/1px;root.act("more",content.shelf);}}
+                Btn{x:parent.width - 87px;y:6px;width:36px;height:36px;disabled:wstrip.content-x>=-1px;glyph:@image-url("../assets/left.svg");hint:Words.t("Back");hit=>{wstrip.content-x=min(0px,wstrip.content-x + rack.width + 24px);}}
+                Btn{x:parent.width - 36px;y:6px;width:36px;height:36px;disabled:wstrip.content-width + wstrip.content-x<=wstrip.width + 1px;glyph:@image-url("../assets/right.svg");hint:Words.t("Next");hit=>{wstrip.content-x=max(wstrip.width - wstrip.content-width,wstrip.content-x - rack.width - 24px);}}
+                wstrip:=Flickable{
+                    x:0px;y:rack.head;width:parent.width;height:parent.height - self.y;
+                    content-height:self.height;content-width:max(self.width,content.count*(rack.tile + 24px) - 24px);
+                    content-x:content.shelf==root.shelf-index ? -min(root.shelf-offset*1px,self.content-width - self.width) : 0px;
+                    animate content-x {duration:Skin.flow*0.85;easing:cubic-bezier(0.22,0.75,0.2,1);}
+                    for idx[i] in content.count:shelf-item:=Rectangle{
+                        private property <Row> r:root.songs[content.first + i];
+                        private property <float> phase:clamp(root.arrival*1.75 - min(i,7)*0.073 - min(content.shelf,3)*0.068,0,1);
+                        private property <float> roll:1 - Skin.settle(phase);
+                        transform-origin:{x:self.width/2,y:rack.tile*0.8};
+                        transform-scale:1 - roll*0.19 + sin(phase*180deg)*0.028;
+                        private property <float> tilt:!Skin.motion ? 0 : shelf-hit.pressed ? -1 : shelf-hit.has-hover ? 1 : 0;
+                        animate tilt{duration:shelf-hit.pressed ? Skin.fast*0.54 : Skin.flow*0.9;easing:cubic-bezier(0.22,1.21,0.38,1);}
+                        x:i*(rack.tile + 24px) - roll*min(i,4)*21px;y:roll*49px;width:rack.tile;height:rack.tile + 76px;opacity:phase;
+                        visible:self.x + wstrip.content-x > -self.width && self.x + wstrip.content-x < wstrip.width;
+                        Picture{visible:!root.returning(content.first + i);x:0;y:0;width:parent.width;height:self.width;item:parent.r;zoom:1 + max(0,parent.tilt)*0.055;border-radius:box.kind==11 ? self.width/2 : root.square ? 6px : min(self.width*0.25,root.rounding*1px);
+                            transform-scale:1 + min(0,parent.tilt)*0.076;
+                            transform-rotation:parent.tilt*1.9deg*clamp((shelf-hit.mouse-x/self.width - 0.5)*2,-1,1);
+                            if Skin.glass && shelf-item.phase<1:Reflection{radius:parent.border-radius;phase:shelf-item.phase;}
+                            if Skin.glass && shelf-hit.has-hover:Glint{radius:parent.border-radius;light:clamp(shelf-hit.mouse-x/self.width,0,1);}
+                        }
+                        Label{x:0;y:parent.width + 11px;width:parent.width - (parent.r.collection ? 0px : 32px);height:22px;font-size:15px;font-weight:650;text:parent.r.title;}
+                        Hint{x:0;y:parent.width + 35px;width:parent.width;height:22px;overflow:elide;font-size:14px;vertical-alignment:TextVerticalAlignment.top;color:root.light ? #544f5e : #b0adb5;text:parent.r.by;}
+                        shelf-hit:=Click{changed has-hover=>{if(self.has-hover){root.pointed=content.first + i;}}pointer-event(e)=>{if(e.button==PointerEventButton.right && e.kind==PointerEventKind.down){if root.songs[content.first + i].collection {root.zoom-at(content.first + i,self.absolute-position.x,self.absolute-position.y,self.width);}else{root.action-source={cx:self.absolute-position.x + self.mouse-x,cy:self.absolute-position.y + self.mouse-y,span:36px};root.act("actions",content.first + i);}}}clicked=>{root.shelf-index=content.shelf;root.shelf-offset=-wstrip.content-x/1px;root.lift-strip(content.first + i,content.first,content.count,rack.tile,wstrip.content-x,wstrip.absolute-position.y);root.start-size=rack.tile;root.open(content.first + i,self.absolute-position.x/1px,self.absolute-position.y/1px);}}
+                        if !r.collection:Btn{x:parent.width - 31px;y:parent.width + 6px;width:31px;height:31px;plain:true;glyph:@image-url("../assets/more.svg");hint:Words.t("Song actions");hit=>{root.action-source={cx:self.absolute-position.x + self.width/2,cy:self.absolute-position.y + self.height/2,span:min(82px,self.width)};root.act("actions",content.first + i);}}
+                    }
+                }
+            }
+
+                    if box.kind==6:items:=Flickable{
+                        y:32px;width:parent.width;height:parent.height - 32px;interactive:!root.widget-edit;
+                        private property <int> columns:max(1,floor(self.width/305px));
+                        private property <length> cell:self.width/columns;
+                        private property <length> stride:root.compact-view ? 49px : 58px;
+                        private property <int> pool:min(content.count,(ceil(self.height/stride) + 2)*columns);
+                        private property <int> begin:clamp(floor(-self.content-y/stride)*columns,0,max(0,content.count - pool));
+                        content-height:max(self.height,ceil(content.count/columns)*stride);content-width:self.width;
+                        if content.count==0:Hint{height:42px;x:6px;width:parent.width - 12px;text:root.busy ? Words.t("Loading…") : root.uk ? "Поки порожньо" : "Nothing here yet";}
+                        for i in items.pool:entry:=Rectangle{
+                            private property <int> n:items.begin + i;
+                            private property <int> idx:content.first + n;
+                            private property <Row> data:box.kind==1 ? root.queue[n] : root.songs[idx];
+                            x:Math.mod(n,items.columns)*items.cell;y:floor(n/items.columns)*items.stride;width:items.cell - 3px;height:items.stride - 4px;
+                            background:wtap.has-hover ? Skin.over : Skin.film;border-radius:17px;
+                            Picture{x:5px;width:parent.height - 10px;height:self.width;item:entry.data;border-radius:13px;}
+                            Label{x:parent.height + 4px;width:parent.width - self.x - 7px;y:3px;height:parent.height*0.49;text:entry.data.title;font-size:14px;font-weight:650;}
+                            Hint{x:parent.height + 4px;width:parent.width - self.x - 7px;y:parent.height*0.5;height:parent.height*0.43;text:entry.data.by;font-size:12px;}
+                            wtap:=Click{clicked=>{if box.kind==1 {root.act("pick",entry.n);}else{root.start-size=entry.height - 10px;root.open(entry.idx,self.absolute-position.x/1px,self.absolute-position.y/1px);}}}
+                        }
+                    }
+                    if box.kind==2:Rectangle{
+                        x:6px;y:32px;width:parent.width - 12px;height:parent.height - 32px;
+                        Label{width:parent.width;height:parent.height;font-size:clamp(parent.width/19,16px,28px);font-weight:700;wrap:word-wrap;
+                            text:root.cue!="" ? root.cue : root.timed-match && root.timed-lines.length>0 ? root.timed-lines[0] : root.lyrics!="" ? root.lyrics : Words.t("Lyrics");}
+                        Click{clicked=>{root.widget-original=true;root.act("lyrics",0);}}
+                    }
+                    if box.kind==3 || box.kind==4:actions:=Flickable{
+                        y:32px;width:parent.width;height:parent.height - 32px;interactive:!root.widget-edit;
+                        private property <[string]> names:box.kind==3 ? [Words.t("Home"),Words.t("Explore"),Words.t("Library"),Words.t("Studio")] : [Words.t("Personal mixes"),Words.t("Rediscover"),Words.t("From subscriptions")];
+                        private property <int> columns:max(1,floor(self.width/142px));
+                        content-width:self.width;content-height:max(self.height,ceil(names.length/columns)*48px);
+                        for name[i] in actions.names:Btn{x:Math.mod(i,actions.columns)*actions.width/actions.columns;y:floor(i/actions.columns)*48px;width:actions.width/actions.columns - 5px;height:42px;caption:name;
+                            hit=>{if box.kind==4{root.act(i==0 ? "lens-mixes" : i==1 ? "lens-forgotten" : "lens-following",0);}else if i==3{root.studio("studio",0,0);}else{root.go(i+1);}}}
+                    }
+                    if box.kind==7:Rectangle{
+                        y:30px;width:parent.width;height:parent.height - 30px;clip:true;border-radius:16px;
+                        Image{source:root.artist-view ? root.portrait : root.seed;image-fit:cover;width:parent.width;height:parent.height;}
+                        Rectangle{background:@linear-gradient(180deg,transparent,#0c0826ed);}
+                        Label{x:10px;width:parent.width - 20px;y:parent.height - 46px;height:42px;font-weight:730;text:root.heading;color:white;}
+                    }
+                }
+            }
+        }
+        if root.widget-edit && canvas.content-height>canvas.height:Rectangle{
+            x:parent.width - 4px;y:board.bar - canvas.content-y*canvas.height/canvas.content-height;
+            width:3px;height:canvas.height*canvas.height/canvas.content-height;
+            border-radius:2px;background:Skin.accent.with-alpha(0.54);
+        }
+        if root.widget-edit && root.widget-gallery:Rectangle{
+            y:board.bar;width:parent.width;height:parent.height - self.y;
+            TouchArea{clicked=>{root.widget-gallery=false;}}
+            Glass{
+                x:6px;y:0px;width:min(parent.width - 12px,590px);height:min(parent.height,78px + max(1,ceil(root.available-tiles.length/2))*53px);border-radius:26px;
+                background:root.light ? #faf7ff : #1e1a33;
+                TouchArea{}
+                Label{x:20px;y:9px;height:38px;width:parent.width - 216px;text:root.uk ? "Додати віджет" : "Add widget";font-size:20px;font-weight:740;}
+                Btn{x:parent.width - 196px;y:8px;width:182px;height:36px;caption:root.uk ? "Стандартний вигляд" : "Default view";hit=>{root.act("widget-standard",0);}}
+                SmoothScroll{x:12px;y:56px;width:parent.width - 24px;height:parent.height - 68px;
+                    content-height:max(self.height,ceil(root.available-tiles.length/2)*53px);
+                    if root.available-tiles.length==0:Hint{height:42px;text:root.uk ? "Усі віджети вже додано" : "All widgets added";}
+                    for k[i] in root.available-tiles:Btn{x:Math.mod(i,2)*parent.width/2;y:floor(i/2)*53px;width:parent.width/2 - 5px;height:47px;
+                        caption:root.tile-name(k);glyph:@image-url("../assets/plus.svg");hit=>{root.act("widget-add",k);}}
+                }
+            }
         }
     }
 
@@ -1398,7 +1678,7 @@ export component App inherits Window {
         return phase + (1 - phase)*root.finish-list;
     }
     private property <float> arrival:Skin.motion ? root.sequence : 1;
-    property <length> row-height:dense ? 63px : 78px;
+    property <length> row-height:compact-view ? 63px : density==2 ? 90px : 78px;
     in-out property <int> queue-start;
     in-out property <int> list-start;
     if root.lift-id==root.scroll-id && root.disperse<1 && !root.mini && !root.leaving && root.departing.length>0:Rectangle{
@@ -1419,11 +1699,11 @@ export component App inherits Window {
                 Label{x:0;y:parent.width + 8px;width:parent.width - 32px;height:25px;text:neighbour.item.title;font-size:18px;font-weight:650;}
                 Hint{x:0;y:parent.width + 33px;width:parent.width;height:22px;text:neighbour.item.by;}
             }
-            if root.as-rows:Track{item:parent.item;dense:root.dense;}
+            if root.as-rows:Track{item:parent.item;dense:root.compact-view;}
         }
         // Outgoing covers are decoration. Keep the destination interactive.
     }
-    if root.page==0 || root.mini: Rectangle {
+    if !root.board-active && (root.page==0 || root.mini): Rectangle {
         // The flying thumbnail owns the artwork until it reaches the player.
         // Skip the high-resolution cover, text and blur passes while occluded.
         visible:root.mini || root.landed>0;
@@ -1542,7 +1822,7 @@ export component App inherits Window {
         }
     }
     // The cover edge and the moving silhouette share the same coordinate system.
-    if !root.live && root.page==0 && !root.mini && root.split<0.5 && (root.buds.a<1 || root.buds.d<1):Rectangle{
+    if !root.board-active && (!root.live && root.page==0 && !root.mini && root.split<0.5 && (root.buds.a<1 || root.buds.d<1)):Rectangle{
         opacity:(1 - Skin.ease(Skin.part(root.split,0,0.5)))*Skin.ease(Skin.part(root.arrival,0.04,0.13));
         for rank in min(4,max(0,root.queue.length - root.first-bud)):bud-slot:=Rectangle{
             private property <float> t:root.bud(rank);
@@ -1565,7 +1845,7 @@ export component App inherits Window {
             }
         }
     }
-    if root.page==0 && root.visibility-q>0.001 && !root.mini: Rectangle{
+    if !root.board-active && (root.page==0 && root.visibility-q>0.001 && !root.mini): Rectangle{
         visible:root.arrival>(root.leaving ? 0.205 : 0.09);
         x:root.qx + (1 - root.visibility-q)*(root.side ? 35px : -35px);width:root.qw;
         opacity:root.visibility-q*Skin.ease(Skin.part(root.arrival,root.leaving ? 0.205 : 0.09,root.leaving ? 0.34 : 0.41));
@@ -1644,7 +1924,7 @@ export component App inherits Window {
                     y:parent.flying ? root.bud-y(parent.phase,origin-y + (root.row-height - 10px)/2,parent.rank) - origin-y - self.height/2 : 0px;
                     height:parent.flying ? root.bud-height(parent.phase) : root.row-height - 10px;
                     width:parent.flying ? root.bud-width(parent.phase) : parent.width;
-                    opacity:parent.entry*parent.stage;item:root.queue[qslot.idx];editing:root.editing;tools:Skin.part(root.edit-flow,clamp(parent.rel/max(rail.height,1px),0,1)*0.17,0.83);queue:true;dense:root.dense;
+                    opacity:parent.entry*parent.stage;item:root.queue[qslot.idx];editing:root.editing;tools:Skin.part(root.edit-flow,clamp(parent.rel/max(rail.height,1px),0,1)*0.17,0.83);queue:true;dense:root.compact-view;
                     pick=>{root.act("pick",qslot.idx);}op(s)=>{root.act(s,qslot.idx);}
                 }
             }
@@ -1673,7 +1953,7 @@ export component App inherits Window {
         }
     }
         }
-    if root.page==0 && !root.mini && root.transfer<0.76 && root.queue-visible:Rectangle{
+    if !root.board-active && (root.page==0 && !root.mini && root.transfer<0.76 && root.queue-visible):Rectangle{
         private property <float> p:root.dock-progress;
         private property <length> thumb:root.row-height - 24px;
         private property <length> panel-h:root.room - 14px;
@@ -1689,7 +1969,7 @@ export component App inherits Window {
         Picture{item:root.rewinding ? root.outgoing : root.song;border-radius:parent.border-radius;}
         if Skin.glass:Reflection{radius:parent.border-radius;phase:root.dock-progress;}
     }
-    if root.page==0 && root.travel<1 && !root.mini:Rectangle{
+    if !root.board-active && (root.page==0 && root.travel<1 && !root.mini):Rectangle{
         width:root.art-size*(1 - root.dist) + (root.landing-in-dock ? root.dock-art : root.start-size)*root.dist;
         height:self.width;clip:true;border-radius:0.145*self.width;
         private property <length> landing-x:root.landing-in-dock ? dock.x + root.dock-inset : root.target-x*1px;
@@ -1703,7 +1983,7 @@ export component App inherits Window {
         if root.live:StationBadge{entry:root.live-station;width:parent.width;height:parent.height;}
         if Skin.glass:Reflection{radius:parent.border-radius;phase:root.travel;}
     }
-    if root.page==1 && !root.mini:Rectangle {
+    if !root.board-active && (root.page==1 && !root.mini):Rectangle {
         opacity:root.restore-amount;
         private property <float> enter-view:root.folding || root.page==5 ? 1 : Skin.ease(Skin.part(root.arrival,0,0.91));
         transform-scale:0.985 + 0.015*enter-view;
@@ -1713,12 +1993,12 @@ export component App inherits Window {
                 names:[Words.t("Personal mixes"),Words.t("Rediscover"),Words.t("From subscriptions")];
                 choose(i)=>{root.act(i==0 ? "lens-mixes" : i==1 ? "lens-forgotten" : "lens-following",0);}}
             Btn{width:min(193px,root.span*0.24);height:46px;caption:"Wrapped";hint:"NkShawa Wrapped";glyph:@image-url("../assets/studio.svg");active:true;background:@linear-gradient(118deg,#ffc79e,#e6bcf7 58%,#bab7ff);hit=>{root.launch-lens(4,self.absolute-position.x + self.width*0.5,self.absolute-position.y + self.height/2);}}
-            Btn{width:46px;height:46px;glyph:@image-url("../assets/settings.svg");hint:Words.t("Edit Home");hit=>{root.launch-lens(3,self.absolute-position.x + self.width*0.5,self.absolute-position.y + self.height/2);}}
+            Btn{width:46px;height:46px;glyph:@image-url("../assets/edit-lyrics.svg");hint:Words.t("Edit Home");hit=>{root.start-edit();}}
         }
         feed:=SmoothScroll{
             x:0;y:62px;width:parent.width;height:parent.height - 62px;
             private property <length> band:root.song.title=="NkShawa" ? 0px : clamp(self.height*0.365,206px,266px);
-            private property <int> columns:max(4,round((self.width + 24px)/204px));
+            private property <int> columns:max(4,round((self.width + 24px)/(root.density==1 ? 168px : root.density==2 ? 248px : 204px)));
             private property <length> tile:(self.width + 24px)/columns - 24px;
             private property <length> stride:tile + 156px;
             content-height:max(self.height,band + 62px + self.stride*root.shelves.length);
@@ -1824,7 +2104,7 @@ export component App inherits Window {
             }
         }
     }
-    if !root.mini && root.artist-view:artist-scroll:=SmoothScroll{
+    if !root.board-active && (!root.mini && root.artist-view):artist-scroll:=SmoothScroll{
         x:root.left;y:root.top;width:root.span;height:root.room;
         private property <ArtistProfile> info:root.profile;
         private property <length> hero-h:clamp(self.width*0.342,288px,446px);
@@ -1834,7 +2114,7 @@ export component App inherits Window {
         private property <bool> expanded;
         private property <float> reveal:expanded ? 1 : 0;
         animate reveal {duration:Skin.flow*0.94;easing:cubic-bezier(0.23,0.9,0.25,1);}
-        private property <length> step:root.dense ? 62px : 74px;
+        private property <length> step:root.compact-view ? 62px : root.density==2 ? 86px : 74px;
         private property <length> tracks-y:bio-box.y + bio-box.height + 72px;
         private property <length> records-y:tracks-y + (info.hits>0 ? 59px + step*info.hits + 16px : 0px);
         private property <length> edge:(self.width - 18px*(cols - 1))/cols;
@@ -1897,7 +2177,7 @@ export component App inherits Window {
             x:0;y:artist-scroll.tracks-y + 56px + artist-scroll.step*i + 30px*(1 - rise);
             opacity:clamp(rise,0,1);width:artist-scroll.width;height:artist-scroll.step - 6px;
             Hint{x:0;width:38px;horizontal-alignment:center;text:i + 1;}
-            Track{x:40px;width:parent.width - 40px;height:parent.height;item:root.songs[i];dense:root.dense;
+            Track{x:40px;width:parent.width - 40px;height:parent.height;item:root.songs[i];dense:root.compact-view;
                 on-artist:true;audience:i<artist-scroll.info.counts.length ? artist-scroll.info.counts[i] : "";
                 pick=>{root.start-size=self.height - 14px;root.open(i,self.absolute-position.x/1px + 7,self.absolute-position.y/1px + 7);}
                 op(k)=>{if k=="actions" {root.action-source={cx:self.absolute-position.x + self.width - 30px,cy:self.absolute-position.y + self.height/2,span:38px};}root.act(k,i);}}
@@ -1929,7 +2209,7 @@ export component App inherits Window {
             }
         }
     }
-    if !root.mini && !root.artist-view && (root.page>=2 && root.page<=5):Rectangle{
+    if !root.board-active && (!root.mini && !root.artist-view && (root.page>=2 && root.page<=5)):Rectangle{
         opacity:root.restore-amount;
         private property <float> enter-view:root.folding || root.page==5 ? 1 : Skin.ease(Skin.part(root.arrival,0,0.91));
         transform-scale:0.985 + 0.015*enter-view;
@@ -2070,7 +2350,7 @@ export component App inherits Window {
             animate y {duration:root.combined-search ? Skin.fast : 0ms;easing:ease-out;}
             width:parent.width;height:parent.height - self.y;
             private property <bool> cards:root.page==1 || root.page==2 || (root.page==3 && (root.filter=="library" || root.filter=="saved"));
-            private property <int> columns:cards ? max(3,floor(self.width/(root.dense ? 167px : 200px))) : 2;
+            private property <int> columns:cards ? max(3,floor(self.width/(root.compact-view ? 167px : root.density==2 ? 245px : 200px))) : root.density==2 ? 1 : 2;
             private property <length> gap:cards ? 22px : 25px;
             private property <length> cell:(self.width + gap)/columns;
             private property <int> entries:root.combined-search && (root.search-scope==1 || parent.featured>0) ? root.music-size : root.songs.length;
@@ -2117,7 +2397,7 @@ export component App inherits Window {
                     cover-hit:=Click {changed has-hover=>{if(self.has-hover){root.pointed=gslot.idx;}}pointer-event(e)=>{if(e.button==PointerEventButton.right && e.kind==PointerEventKind.down){if root.songs[gslot.idx].collection {root.zoom-at(gslot.idx,self.absolute-position.x,self.absolute-position.y,self.width);}else{root.action-source={cx:self.absolute-position.x + self.mouse-x,cy:self.absolute-position.y + self.mouse-y,span:36px};root.act("actions",gslot.idx);}}}clicked=>{root.lift-grid(gslot.idx,grid.columns,grid.cell,grid.stride,grid.gap,grid.content-y,grid.y,false);root.start-size=self.width;root.open(gslot.idx,self.absolute-position.x / 1px,self.absolute-position.y / 1px);}}
                     if !root.songs[gslot.idx].collection:Btn{x:parent.width - 31px;y:parent.width + 6px;width:31px;height:31px;plain:true;glyph:@image-url("../assets/more.svg");hint:Words.t("Song actions");hit=>{root.action-source={cx:self.absolute-position.x + self.width/2,cy:self.absolute-position.y + self.height/2,span:min(82px,self.width)};root.act("actions",gslot.idx);}}
                 }
-                if !grid.cards:Track{locating:root.matching-pick==gslot.idx;day:root.context-kind=="history" ? root.day-labels[gslot.idx] : "";hide-art:root.returning(gslot.idx) || (gslot.flying-row && parent.step<1);item:root.songs[gslot.idx];dense:root.dense;x:0;width:grid.cell - grid.gap - (root.context-kind=="history" ? 51px : gslot.draggable ? 27px : 0px);height:parent.height;pick=>{root.lift-grid(gslot.idx,grid.columns,grid.cell,grid.stride,grid.gap,grid.content-y,grid.y,true);root.start-size=self.height - 14px;root.open(gslot.idx,self.absolute-position.x/1px + 7,self.absolute-position.y/1px + 7);}op(s)=>{if s=="actions" {root.action-source={cx:self.absolute-position.x + self.width - 30px,cy:self.absolute-position.y + self.height/2,span:38px};}root.act(s,gslot.idx);}}
+                if !grid.cards:Track{locating:root.matching-pick==gslot.idx;day:root.context-kind=="history" ? root.day-labels[gslot.idx] : "";hide-art:root.returning(gslot.idx) || (gslot.flying-row && parent.step<1);item:root.songs[gslot.idx];dense:root.compact-view;x:0;width:grid.cell - grid.gap - (root.context-kind=="history" ? 51px : gslot.draggable ? 27px : 0px);height:parent.height;pick=>{root.lift-grid(gslot.idx,grid.columns,grid.cell,grid.stride,grid.gap,grid.content-y,grid.y,true);root.start-size=self.height - 14px;root.open(gslot.idx,self.absolute-position.x/1px + 7,self.absolute-position.y/1px + 7);}op(s)=>{if s=="actions" {root.action-source={cx:self.absolute-position.x + self.width - 30px,cy:self.absolute-position.y + self.height/2,span:38px};}root.act(s,gslot.idx);}}
                 private property <bool> draggable:root.context-kind!="history" && !grid.cards && !root.collapsed && !root.songs[self.idx].collection && root.mixes.length + root.pins.length>0;
                 if gslot.draggable:Rectangle{
                     x:parent.width - 27px;width:27px;
@@ -2167,7 +2447,7 @@ export component App inherits Window {
     }
 
 
-    if !root.live && !root.mini && root.page==0 && root.split<0.38:Glass{
+    if !root.board-active && (!root.live && !root.mini && root.page==0 && root.split<0.38):Glass{
         x:root.ax;y:root.player-y + root.art-size + 10px;width:root.art-size;height:62px;
         border-radius:24px;opacity:(1 - Skin.part(root.split,0.04,0.34))*root.landed;
         transform-scale-x:1 - 0.14*root.split;transform-scale-y:1 + root.split*0.22;
@@ -2177,7 +2457,7 @@ export component App inherits Window {
             text:root.cue!="" ? root.cue : root.timed-match && root.timed-lines.length>0 ? root.timed-lines[0] : Words.t("Lyrics");}
         Click{clicked=>{root.act("lyrics",0);}}
     }
-    if !root.live && !root.mini && root.page==0 && root.split>0.001:verses:=Rectangle{
+    if !root.board-active && (!root.live && !root.mini && root.page==0 && root.split>0.001):verses:=Rectangle{
         // Keep the small lyric capsule and the text sheet on a single arc.
         private property <float> expand:root.split;
         private property <float> arch:sin(180deg*expand);
@@ -2579,23 +2859,39 @@ export component App inherits Window {
             transform-scale:0.91 + 0.09*panel.glide;
         Label{x:0;width:parent.width - 68px;text:Words.t("Settings");opacity:clamp((root.sheet - 0.26)*3,0,1);y:4px;height:55px;font-size:38px;letter-spacing:-1px;font-weight:710;}
         Btn{opacity:clamp((root.sheet - 0.28)*3,0,1);x:parent.width - 46px;y:6px;glyph:@image-url("../assets/cross.svg");hit=>{root.act("back",0);}}
-        options:=SmoothScroll{
-            visible:root.sheet>0.245;
-            height:parent.height - 84px;y:74px;width:parent.width;content-height:max(self.height,root.local-enabled ? 4120px : 3710px);
-            private property <length> col-width:(self.width - 32px)/2;
-            VerticalLayout{x:0px;y:(1 - panel.glide)*62px;width:options.col-width;spacing:9px;
-                Hint {opacity:panel.rollout(0);height:30px;text:Words.t("Appearance and playback");font-size:16px;}
-                Option{label:Words.t("Automatic updates");note:root.uk ? "Запитувати перед завантаженням" : "Ask before downloading";checked:root.auto-updates;hit=>{root.act("auto-updates",0);}}
-                Option{label:Words.t("Check for updates");action:true;note:root.release-note;hit=>{root.act("check-updates",0);}}
-                Option{label:Words.t("Frosted glass");checked:root.frost;hit=>{root.act("frost",0);}}
-                Option{label:Words.t("Gentle motion");checked:root.soft-motion;hit=>{root.act("soft-motion",0);}}
+        private property <float> tab-position:root.settings-section;
+        animate tab-position {duration:root.motion ? 230ms : 0ms;easing:cubic-bezier(0.2,0.88,0.21,1);}
+        private property <float> tab-drift:clamp(root.settings-section - tab-position,-1,1);
+        tabs:=SettingsRail{
+            x:0;y:74px;width:clamp(parent.width*0.26,160px,235px);height:min(476px,parent.height - 86px);
+            ink:Skin.ink;accent:Skin.accent;motion:root.motion;selected <=> root.settings-section;
+            labels:[root.uk ? "Загальні" : "General",root.uk ? "Вигляд" : "Appearance",root.uk ? "Сторінки" : "Pages",root.uk ? "Відтворення" : "Playback",Words.t("Connections"),"Discord RPC",root.uk ? "Тексти й відео" : "Lyrics & video",root.uk ? "Дані й копії" : "Data & backup"];
+        }
+
+        if root.settings-section==0: options0:=SmoothScroll{
+            x:tabs.width + 20px;y:74px + parent.tab-drift*9px;opacity:1 - abs(parent.tab-drift)*0.18;width:parent.width - self.x;height:parent.height - 84px;
+            content-height:max(self.height,group0.preferred-height + 18px);
+            group0:=VerticalLayout{x:0px;y:(1 - panel.glide)*24px;width:options0.width - 6px;height:self.preferred-height;spacing:9px;
                 Option{reveal:panel.rollout(0);label:Words.t("Language");note:root.language-name;action:true;hit=>{root.tour-source={cx:self.absolute-position.x + self.width/2,cy:self.absolute-position.y + self.height/2,span:min(82px,self.width)};root.show-languages(true);}}
                 Option{reveal:panel.rollout(0);label:Words.t("Quick tour");note:Words.t("Replay the quick tour");action:true;hit=>{root.tour-source={cx:self.absolute-position.x + self.width/2,cy:self.absolute-position.y + self.height/2,span:min(82px,self.width)};root.show-languages(false);}}
-                Option{reveal:panel.rollout(0);label:Words.t("Studio");note:Words.t("AI DJ, sound, karaoke and stats");action:true;hit=>{root.studio("studio",0,0);}}
+                Option{label:Words.t("Automatic updates");note:root.uk ? "Запитувати перед завантаженням" : "Ask before downloading";checked:root.auto-updates;hit=>{root.act("auto-updates",0);}}
+                Option{label:Words.t("Check for updates");action:true;note:root.release-note;hit=>{root.act("check-updates",0);}}
+                if root.windows-integration:Option{label:Words.t("Close to tray");checked:root.to-tray;hit=>{root.act("tray",0);}}
+                Option{reveal:panel.rollout(9);label:Words.t("Track title");note:Words.t("Notify when a song starts");checked:root.notify;hit=>{root.act("notify",0);}}
+                Option{reveal:panel.rollout(10);label:Words.t("Take a break");note:Words.t("Remind me every 45 minutes");checked:root.breaks;hit=>{root.act("breaks",0);}}
+            }
+        }
+
+        if root.settings-section==1: options1:=SmoothScroll{
+            x:tabs.width + 20px;y:74px + parent.tab-drift*9px;opacity:1 - abs(parent.tab-drift)*0.18;width:parent.width - self.x;height:parent.height - 84px;
+            content-height:max(self.height,group1.preferred-height + 18px);
+            group1:=VerticalLayout{x:0px;y:(1 - panel.glide)*24px;width:options1.width - 6px;height:self.preferred-height;spacing:9px;
                 Option{reveal:panel.rollout(1);label:Words.t("Light theme");checked:root.light;hit=>{root.act("theme",0);}}
-                Option{reveal:panel.rollout(2);label:Words.t("Fluid motion");note:Words.t("Animate covers and cards as they open");checked:root.motion;hit=>{root.act("motion",0);}}
-                Option{reveal:panel.rollout(3);label:Words.t("Frosted glass");checked:root.glass;hit=>{root.act("glass",0);}}
                 Option{reveal:panel.rollout(4);label:"OLED";note:Words.t("Black background without gradients");checked:root.oled;hit=>{root.act("oled",0);}}
+                Option{reveal:panel.rollout(2);label:Words.t("Fluid motion");note:Words.t("Animate covers and cards as they open");checked:root.motion;hit=>{root.act("motion",0);}}
+                Option{label:Words.t("Gentle motion");checked:root.soft-motion;hit=>{root.act("soft-motion",0);}}
+                Option{reveal:panel.rollout(3);label:Words.t("Frosted glass");checked:root.glass;hit=>{root.act("glass",0);}}
+                Option{label:(root.uk ? "Розмиття тла" : "Background blur");checked:root.frost;hit=>{root.act("frost",0);}}
                 Hint{height:26px;text:Words.t("Accent color");}
                 Rectangle{height:40px;
                     for col[i] in [#dac8ff,#ffa679,#ff93bc,#79dbbd,#86caff,#ffcf65]:Rectangle{
@@ -2611,20 +2907,37 @@ export component App inherits Window {
                     }
                     Btn{x:parent.width - 112px;width:112px;height:44px;caption:Words.t("Apply");hit=>{root.act("color",7);}}
                 }
-                if root.windows-integration:Option{label:Words.t("Close to tray");checked:root.to-tray;hit=>{root.act("tray",0);}}
-                Option{label:Words.t("Click-through lyrics");checked:root.through;hit=>{root.lock-hud();}}
-                Option{label:Words.t("Latin script");checked:root.latin;hit=>{root.act("latin",0);}}
-                if root.local-enabled:LiquidChoice{height:46px;index:-1;names:[Words.t("Video folder"),Words.t("Play visual")];choose(i)=>{root.act(i==0 ? "video-folder" : "video-open",0);}}
-                Option{label:Words.t("Video background");note:"Backgrounds · MP4 / WebM · FFmpeg";checked:root.cinema;hit=>{root.act("cinema",0);}}
-                Option{label:Words.t("Discord cover colors");note:"Vencord · Vesktop · BetterDiscord";checked:root.theme-sync;hit=>{root.act("theme-sync",0);}}
-                Option{label:Words.t("Open studio folder");note:"Backgrounds · Playlists · Themes";action:true;hit=>{root.act("folder",0);}}
-                Option{label:Words.t("Music services");note:"YouTube Music   ·   Spotify   ·   Apple Music";action:true;hit=>{root.open-provider(0,self.absolute-position.x + self.width/2,self.absolute-position.y + self.height/2);}}
-                Option{label:Words.t("Downloads");note:Words.t("Playlists and artwork");action:true;hit=>{root.open-provider(2,self.absolute-position.x + self.width/2,self.absolute-position.y + self.height/2);}}
                 Option{reveal:panel.rollout(5);label:Words.t("Peach accent");checked:root.peach;hit=>{root.act("peach",0);}}
                 Option{reveal:panel.rollout(6);label:Words.t("Square covers");checked:root.square;hit=>{root.act("square",0);}}
+                Option{reveal:panel.rollout(8);label:Words.t("Monochrome");note:Words.t("Grayscale covers in both players");checked:root.mono;hit=>{root.act("mono",0);}}
+                Option{reveal:panel.rollout(10);label:Words.t("Import theme");note:Words.t("theme.json in Studio   ·   SimpPear format");action:true;hit=>{root.studio("theme-in",0,0);}}
+                Option{reveal:panel.rollout(10);label:Words.t("Export theme");note:Words.t("Update theme.json in Studio");action:true;hit=>{root.studio("theme-out",0,0);}}
+            }
+        }
+
+        if root.settings-section==2: options2:=SmoothScroll{
+            x:tabs.width + 20px;y:74px + parent.tab-drift*9px;opacity:1 - abs(parent.tab-drift)*0.18;width:parent.width - self.x;height:parent.height - 84px;
+            content-height:max(self.height,group2.preferred-height + 18px);
+            group2:=VerticalLayout{x:0px;y:(1 - panel.glide)*24px;width:options2.width - 6px;height:self.preferred-height;spacing:9px;
+
+                PageEditor {motion:root.motion;height:510px;uk:root.uk;ink:Skin.ink;accent:Skin.accent;
+                    modes:root.page-modes;order:root.home-order;hidden:root.home-hidden;
+                    mode(page,value)=>{root.act("layout-mode",page*3 + value);}
+                    move-up(id)=>{root.act("layout-up",id);}
+                    toggle(id)=>{root.act("layout-toggle",id);}
+                    reset(page)=>{root.act("layout-reset",page);}
+                }
                 Option{reveal:panel.rollout(7);label:Words.t("Queue on the left");checked:root.side;hit=>{root.act("side",0);}}
                 Option{reveal:panel.rollout(8);label:Words.t("Wide queue");checked:root.wide;hit=>{root.act("wide",0);}}
                 Option{reveal:panel.rollout(9);label:Words.t("Compact lists");checked:root.dense;hit=>{root.act("dense",0);}}
+            }
+        }
+
+        if root.settings-section==3: options3:=SmoothScroll{
+            x:tabs.width + 20px;y:74px + parent.tab-drift*9px;opacity:1 - abs(parent.tab-drift)*0.18;width:parent.width - self.x;height:parent.height - 84px;
+            content-height:max(self.height,group3.preferred-height + 18px);
+            group3:=VerticalLayout{x:0px;y:(1 - panel.glide)*24px;width:options3.width - 6px;height:self.preferred-height;spacing:9px;
+                Option{label:Words.t("Audio output");action:true;note:root.output-name=="" ? Words.t("System default") : root.output-name;hit=>{root.act("output",0);}}
                 Rectangle{height:79px;
                     Label{x:13px;y:0px;height:26px;font-weight:670;text:Words.t("Playback speed");}
                     LiquidChoice{x:0;y:31px;width:parent.width;names:root.rates;index:root.rate-slot;choose(i)=>{root.act("rate",i);}}
@@ -2632,31 +2945,27 @@ export component App inherits Window {
                 if root.windows-integration:Option{label:root.linux-desktop ? "MPRIS · Linux" : Words.t("Windows media controls");note:Words.t("Lock screen and headset buttons");checked:root.smtc;hit=>{root.act("smtc",0);}}
                 Option{label:"SponsorBlock";note:Words.t("Skip intros, outros and non-music sections");checked:root.skip-segments;hit=>{root.act("segments",0);}}
                 if root.local-enabled:Option{label:"ReplayGain";note:Words.t("Use file gain tags on next play");checked:root.replay-gain;hit=>{root.act("replay-gain",0);}}
-                Option{label:Words.t("Audio output");action:true;note:root.output-name=="" ? Words.t("System default") : root.output-name;hit=>{root.act("output",0);}}
                 Option{label:Words.t("Gapless playback");note:Words.t("For tracks ready to play");checked:root.gapless;hit=>{root.act("gapless",0);}}
                 Option{label:Words.t("Repeat");action:true;note:root.repeat ? Words.t("Repeat song") : root.repeat-all ? Words.t("Repeat queue") : Words.t("Off");hit=>{root.act("repeat",0);}}
                 Option{reveal:panel.rollout(10);label:Words.t("Crossfade");note:root.local-enabled ? Words.t("Change the duration in Studio") : Words.t("Smooth transitions between available tracks");checked:root.crossfade;hit=>{root.act("fade",0);}}
                 Option{reveal:panel.rollout(10);label:Words.t("Continue song radio");note:Words.t("Find similar songs at the end of the queue");checked:root.auto-mix;hit=>{root.act("automix",0);}}
-                Option{reveal:panel.rollout(10);label:Words.t("Local files");note:Words.t("Scan music on this PC");checked:root.local-enabled;hit=>{root.act("local-toggle",0);}}
-                if root.local-enabled:Option{reveal:panel.rollout(10);label:Words.t("Music on device");action:true;hit=>{root.act("file",0);}}
-                if root.local-enabled:Option{reveal:panel.rollout(10);label:Words.t("Find covers");note:Words.t("Search for titles and artists on YouTube Music");action:true;hit=>{root.act("match",0);}}
-                if root.local-enabled:Option{reveal:panel.rollout(10);label:Words.t("Imported tracks");action:true;hit=>{root.act("import",0);}}
                 Option{reveal:panel.rollout(10);label:Words.t("Level meter");checked:root.meters;note:Words.t("Player and mini player");hit=>{root.act("meters",0);}}
-                Option{reveal:panel.rollout(10);label:Words.t("Import theme");note:Words.t("theme.json in Studio   ·   SimpPear format");action:true;hit=>{root.studio("theme-in",0,0);}}
-                Option{reveal:panel.rollout(10);label:Words.t("Export theme");note:Words.t("Update theme.json in Studio");action:true;hit=>{root.studio("theme-out",0,0);}}
-                Option{reveal:panel.rollout(10);label:Words.t("Studio folder");action:true;hit=>{root.studio("dir",0,0);}}
-                Hint{opacity:panel.rollout(0);height:37px;text:Words.t("Cover gallery   ·   Right click or Alt + Enter");}
-            }
-            VerticalLayout{x:options.col-width + 32px;y:(1 - panel.glide)*24px;width:options.col-width;spacing:9px;
+                Option{reveal:panel.rollout(0);label:Words.t("Studio");note:Words.t("AI DJ, sound, karaoke and stats");action:true;hit=>{root.studio("studio",0,0);}}
                 Hint{opacity:panel.rollout(0);height:30px;font-size:16px;text:root.minutes>0 ? Words.t("Sleep timer   ·   Remaining ") + root.minutes + Words.t(" min") : Words.t("Sleep timer");}
-                LiquidChoice{opacity:panel.rollout(1);height:46px;width:options.col-width;
+                LiquidChoice{opacity:panel.rollout(1);height:46px;width:options3.width - 6px;
                     names:[15+Words.t(" min"),30+Words.t(" min"),60+Words.t(" min"),90+Words.t(" min"),Words.t("Off")];
                     index:root.sleep-end ? -1 : root.minutes==0 ? 4 : root.minutes==15 ? 0 : root.minutes==30 ? 1 : root.minutes==60 ? 2 : root.minutes==90 ? 3 : -1;
                     choose(i)=>{root.act("sleep",i==0 ? 15 : i==1 ? 30 : i==2 ? 60 : i==3 ? 90 : 0);}}
-                Btn{height:41px;width:options.col-width;opacity:panel.rollout(1);glyph:@image-url("../assets/moon.svg");
+                Btn{height:41px;width:options3.width - 6px;opacity:panel.rollout(1);glyph:@image-url("../assets/moon.svg");
                     caption:Words.t("Stop after this song");disabled:!root.sleep-ready && !root.buffering && !root.sleep-end;
                     active:root.sleep-end;hit=>{root.act("sleep-end",0);}}
-                Hint {opacity:panel.rollout(0);height:30px;text:Words.t("Connections");font-size:16px;}
+            }
+        }
+
+        if root.settings-section==4: options4:=SmoothScroll{
+            x:tabs.width + 20px;y:74px + parent.tab-drift*9px;opacity:1 - abs(parent.tab-drift)*0.18;width:parent.width - self.x;height:parent.height - 84px;
+            content-height:max(self.height,group4.preferred-height + 18px);
+            group4:=VerticalLayout{x:0px;y:(1 - panel.glide)*24px;width:options4.width - 6px;height:self.preferred-height;spacing:9px;
                 Option{
                     reveal:panel.rollout(0);
                     label:!root.account-ready ? Words.t("Restoring sign-in…") : root.reconnect ? Words.t("Check Google sign-in") : root.logged-in ? Words.t("YouTube Music account") : Words.t("Connect YouTube Music");
@@ -2669,16 +2978,66 @@ export component App inherits Window {
                     action:true;hit=>{root.listen-source={cx:self.absolute-position.x + self.width/2,cy:self.absolute-position.y + self.height/2,span:min(82px,self.width)};root.listen-pane=true;focus.focus();}}
                 Option{reveal:panel.rollout(1);label:Words.t("Private session");note:Words.t("Pause scrobbling, Discord and NkShawa history");
                     checked:root.private-session;hit=>{root.act("private-session",0);}}
-                if root.local-enabled:Option{reveal:panel.rollout(1);label:Words.t("Import from Google Takeout");note:Words.t("Open the folder for CSV and audio files");action:true;hit=>{root.act("folder",0);}}
+                Option{label:Words.t("Music services");note:"YouTube Music   ·   Spotify   ·   Apple Music";action:true;hit=>{root.open-provider(0,self.absolute-position.x + self.width/2,self.absolute-position.y + self.height/2);}}
+                Option{label:Words.t("Downloads");note:Words.t("Playlists and artwork");action:true;hit=>{root.open-provider(2,self.absolute-position.x + self.width/2,self.absolute-position.y + self.height/2);}}
+                Option{reveal:panel.rollout(6);label:Words.t("Phone remote");note:root.phone-on ? root.phone : Words.t("Private Wi-Fi  ·  30 minutes");checked:root.phone-on;hit=>{root.act("phone",0);}}
+            }
+        }
+
+        if root.settings-section==5: options5:=SmoothScroll{
+            x:tabs.width + 20px;y:74px + parent.tab-drift*9px;opacity:1 - abs(parent.tab-drift)*0.18;width:parent.width - self.x;height:parent.height - 84px;
+            content-height:max(self.height,group5.preferred-height + 18px);
+            group5:=VerticalLayout{x:0px;y:(1 - panel.glide)*24px;width:options5.width - 6px;height:self.preferred-height;spacing:9px;
                 Option{reveal:panel.rollout(2);label:"Discord Rich Presence";checked:root.rpc;note:Words.t(root.rpc-status);hit=>{root.act("rpc",0);}}
+
+                Glass{height:105px;border-radius:26px;
+                    if root.rpc-art && root.song.has-art:Rectangle{x:15px;y:17px;width:71px;height:71px;border-radius:18px;clip:true;Image{source:root.song.art;image-fit:cover;}}
+                    VerticalLayout{x:root.rpc-art && root.song.has-art ? 102px : 20px;y:9px;height:87px;width:parent.width - self.x - 16px;
+                        Hint{text:root.private-session ? Words.t("Private session") : "NkShawa   ·   "+Words.t("Preview");}
+                        Label{text:root.format-presence(root.draft-one,root.song.title,root.song.by,root.rpc-album,true);font-weight:720;}
+                        Hint{text:root.format-presence(root.draft-two,root.song.title,root.song.by,root.rpc-album,false);}
+                    }
+                }
+                Hint{height:26px;text:"{title}    ·    {artist}    ·    {album}";}
+                Glass{height:46px;Entry{x:18px;width:parent.width - 36px;height:parent.height;color:Skin.ink;vertical-alignment:center;single-line:true;text <=> root.draft-one;accepted=>{root.act("rpc-save",0);}}}
+                Glass{height:46px;Entry{x:18px;width:parent.width - 36px;height:parent.height;color:Skin.ink;vertical-alignment:center;single-line:true;text <=> root.draft-two;accepted=>{root.act("rpc-save",0);}}}
+                LiquidChoice{height:46px;index:-1;names:[Words.t("Reset"),Words.t("Save")];choose(i)=>{if i==0 {root.draft-one="{title}";root.draft-two="{artist}";}else{root.act("rpc-save",0);}}}
+                Option{label:root.uk ? "Кнопки посилань" : "Link buttons";checked:root.rpc-links;hit=>{root.act("rpc-links",0);}}
+                Option{label:root.uk ? "Час відтворення" : "Playback time";checked:root.rpc-time;hit=>{root.act("rpc-time",0);}}
                 Option{reveal:panel.rollout(3);label:Words.t("Hide when paused");checked:root.rpc-private;hit=>{root.act("privacy",0);}}
                 Option{reveal:panel.rollout(4);label:Words.t("Show cover");checked:root.rpc-art;hit=>{root.act("rpcart",0);}}
                 if root.local-enabled:Option{reveal:panel.rollout(5);label:Words.t("Show local tracks");checked:root.rpc-local;hit=>{root.act("rpclocal",0);}}
                 Glass{opacity:panel.rollout(3);height:61px;
-                    if root.rpc-id=="":Hint{x:21px;text:Words.t("Custom Discord Application ID");width:parent.width - 106px;}
-                    Entry{x:21px;width:parent.width - 100px;color:Skin.ink;vertical-alignment:center;single-line:true;text <=> root.rpc-id;accepted=>{root.act("saveid",0);}}
+                    if root.draft-id=="":Hint{x:21px;text:Words.t("Custom Discord Application ID");width:parent.width - 106px;}
+                    Entry{x:21px;width:parent.width - 100px;color:Skin.ink;vertical-alignment:center;single-line:true;text <=> root.draft-id;accepted=>{root.act("saveid",0);}}
                     Btn{x:parent.width - 53px;glyph:@image-url("../assets/check.svg");hint:Words.t("Save");hit=>{root.act("saveid",0);}}
                 }
+                Option{label:Words.t("Discord cover colors");note:"Vencord · Vesktop · BetterDiscord";checked:root.theme-sync;hit=>{root.act("theme-sync",0);}}
+            }
+        }
+
+        if root.settings-section==6: options6:=SmoothScroll{
+            x:tabs.width + 20px;y:74px + parent.tab-drift*9px;opacity:1 - abs(parent.tab-drift)*0.18;width:parent.width - self.x;height:parent.height - 84px;
+            content-height:max(self.height,group6.preferred-height + 18px);
+            group6:=VerticalLayout{x:0px;y:(1 - panel.glide)*24px;width:options6.width - 6px;height:self.preferred-height;spacing:9px;
+                Option{reveal:panel.rollout(7);label:Words.t("Large text");note:Words.t("Larger type on the lyrics screen");checked:root.large-type;hit=>{root.act("large-type",0);}}
+                Option{label:Words.t("Click-through lyrics");checked:root.through;hit=>{root.lock-hud();}}
+                Option{label:Words.t("Latin script");checked:root.latin;hit=>{root.act("latin",0);}}
+                Option{label:Words.t("Video background");note:"Backgrounds · MP4 / WebM · FFmpeg";checked:root.cinema;hit=>{root.act("cinema",0);}}
+                if root.local-enabled:LiquidChoice{height:46px;index:-1;names:[Words.t("Video folder"),Words.t("Play visual")];choose(i)=>{root.act(i==0 ? "video-folder" : "video-open",0);}}
+            }
+        }
+
+        if root.settings-section==7: options7:=SmoothScroll{
+            x:tabs.width + 20px;y:74px + parent.tab-drift*9px;opacity:1 - abs(parent.tab-drift)*0.18;width:parent.width - self.x;height:parent.height - 84px;
+            content-height:max(self.height,group7.preferred-height + 18px);
+            group7:=VerticalLayout{x:0px;y:(1 - panel.glide)*24px;width:options7.width - 6px;height:self.preferred-height;spacing:9px;
+                Option{reveal:panel.rollout(10);label:Words.t("Local files");note:Words.t("Scan music on this PC");checked:root.local-enabled;hit=>{root.act("local-toggle",0);}}
+                if root.local-enabled:Option{reveal:panel.rollout(10);label:Words.t("Music on device");action:true;hit=>{root.act("file",0);}}
+                if root.local-enabled:Option{reveal:panel.rollout(10);label:Words.t("Find covers");note:Words.t("Search for titles and artists on YouTube Music");action:true;hit=>{root.act("match",0);}}
+                if root.local-enabled:Option{reveal:panel.rollout(10);label:Words.t("Imported tracks");action:true;hit=>{root.act("import",0);}}
+                if root.local-enabled:Option{reveal:panel.rollout(1);label:Words.t("Import from Google Takeout");note:Words.t("Open the folder for CSV and audio files");action:true;hit=>{root.act("folder",0);}}
+                Option{label:Words.t("Studio folder");note:"Backgrounds · Playlists · Themes";action:true;hit=>{root.studio("dir",0,0);}}
                 Hint{height:30px;text:Words.t("Library backups");font-size:16px;}
                 LiquidChoice{height:46px;index:-1;names:[Words.t("Save"),Words.t("Folder"),Words.t("Latest")];choose(i)=>{root.act(i==0 ? "backup-export" : i==1 ? "backup-folder" : "backup-preview",0);}}
                 Option{label:Words.t("Share library");checked:root.pair-code!="";note:root.pair-code!="" ? root.pair-code : Words.t("Trusted Wi-Fi · HTTP · 10 min");hit=>{root.act(root.pair-code=="" ? "sync-start" : "sync-stop",0);}}
@@ -2689,12 +3048,6 @@ export component App inherits Window {
                 }
                 if root.preview-info!="":Hint{height:42px;text:root.preview-info;wrap:word-wrap;}
                 if root.preview-info!="":LiquidChoice{height:46px;index:-1;names:[Words.t("Merge library"),Words.t("Cancel")];choose(i)=>{root.act(i==0 ? "backup-apply" : "backup-cancel",0);}}
-                Option{reveal:panel.rollout(6);label:Words.t("Phone remote");note:root.phone-on ? root.phone : Words.t("Private Wi-Fi  ·  30 minutes");checked:root.phone-on;hit=>{root.act("phone",0);}}
-                Hint{opacity:panel.rollout(0);height:30px;font-size:16px;text:Words.t("Plugin Store   ·   Built-in extensions");}
-                Option{reveal:panel.rollout(7);label:Words.t("Large text");note:Words.t("Larger type on the lyrics screen");checked:root.large-type;hit=>{root.act("large-type",0);}}
-                Option{reveal:panel.rollout(8);label:Words.t("Monochrome");note:Words.t("Grayscale covers in both players");checked:root.mono;hit=>{root.act("mono",0);}}
-                Option{reveal:panel.rollout(9);label:Words.t("Track title");note:Words.t("Notify when a song starts");checked:root.notify;hit=>{root.act("notify",0);}}
-                Option{reveal:panel.rollout(10);label:Words.t("Take a break");note:Words.t("Remind me every 45 minutes");checked:root.breaks;hit=>{root.act("breaks",0);}}
             }
         }
     }

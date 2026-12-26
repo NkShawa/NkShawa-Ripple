@@ -41,6 +41,29 @@ fn app_id(s: Option<&str>) -> &str {
     })
     .unwrap_or(DEFAULT_ID)
 }
+pub fn valid_id(id:&str)->bool{
+    id.is_empty() || (id==app_id(Some(id)) && id.parse::<u64>().unwrap_or(0)>0)
+}
+
+/// Expand only template tokens. Metadata containing braces remains literal.
+pub fn line(template:&str,title:&str,artist:&str,album:&str,fallback:&str)->String{
+    let mut out=String::new();
+    let mut rest=template;
+    while !rest.is_empty() && out.len()<256 {
+        if let Some(t)=rest.strip_prefix("{title}"){out.push_str(title);rest=t}
+        else if let Some(t)=rest.strip_prefix("{artist}"){out.push_str(artist);rest=t}
+        else if let Some(t)=rest.strip_prefix("{album}"){out.push_str(album);rest=t}
+        else{let c=rest.chars().next().unwrap();out.push(c);rest=&rest[c.len_utf8()..]}
+    }
+    clean(if out.trim().is_empty(){fallback}else{&out})
+}
+#[test]
+fn presence_templates(){
+    assert_eq!(line("{artist} / {title}","{artist}","Гурт","",""),"Гурт / {artist}");
+    assert_eq!(line("{album}","","","","Fallback"),"Fallback");
+    assert!(line("{title}",&"🎧".repeat(100),"","","").len()<=128);
+    assert!(valid_id("") && valid_id(DEFAULT_ID) && !valid_id("abc"));
+}
 fn clean(s: &str) -> String {
     let mut t = s.split_whitespace().collect::<Vec<_>>().join(" ");
     t.retain(|c| !c.is_control());

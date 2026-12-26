@@ -24,6 +24,8 @@ mod tempo;
 mod audio;
 mod bridge;
 mod discord;
+mod preferences;
+mod widgets;
 #[cfg(windows)]
 mod hotkeys;
 mod linux_desktop;
@@ -119,6 +121,9 @@ fn strval<'a>(v: &'a Value, k: &str) -> &'a str {
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Pref {
+    boards:widgets::Boards,
+    layout:preferences::Layout,
+    presence:preferences::Presence,
     import_links:HashMap<String,HashMap<String,Value>>,
     bookmarks:HashMap<String,f32>,
     output_name:String,
@@ -150,8 +155,8 @@ macro_rules! flags {
  ($($get:ident => $set:ident),*)=>{
  fn restore(&self,w:&App){$(if let Some(x)=self.flags[stringify!($get)].as_bool(){w.$set(x)})*
  if let Some(v)=self.volume{w.set_volume(v.clamp(0.,1.))}
- w.set_rpc_id(self.id.as_str().into());}
- fn capture(&mut self,w:&App){self.flags=json!({});$(self.flags[stringify!($get)]=Value::Bool(w.$get());)*self.volume=Some(w.get_volume());self.id=w.get_rpc_id().to_string();}
+ self.layout.show(w,&self.order);self.presence.load(w);w.set_draft_id(self.id.as_str().into());w.set_rpc_id(self.id.as_str().into());}
+ fn capture(&mut self,w:&App){self.flags=json!({});$(self.flags[stringify!($get)]=Value::Bool(w.$get());)*self.volume=Some(w.get_volume());self.presence.capture(w);self.id=w.get_rpc_id().to_string();}
  }}
 impl Pref {
     fn hide_files(&mut self) {
@@ -217,6 +222,7 @@ struct Player {
     closing:Option<(Instant,f32)>,
     shift:Option<Instant>,
     cfg: Pref,
+    widgets:widgets::Editor,
     page: View,
     stack: Vec<View>,
     forward: Vec<View>,
@@ -310,6 +316,7 @@ impl Player {
         }
         let t = Instant::now();
         let mut p = Self {
+            widgets:Default::default(),
             verse_id:String::new(),verse_seq:0,
             hub: Default::default(),
             broadcast: Default::default(),
@@ -591,7 +598,7 @@ impl Player {
                 let group=self.list[pos].track();
                 let count=self.list[pos..].iter().take_while(|x|x.kind==self.list[pos].kind).count();
                 let label=if group {if pos==0{"Рекомендації"}else{"Ще пісні для тебе"}}else{match self.list[pos].kind.as_str(){"album"=>"Альбоми","artist"=>"Виконавці","playlist"=>"Плейлисти",_=>"Добірки"}};
-                shelves.push(Shelf{title:label.into(),first:pos as i32,count:count as i32});pos+=count;
+                if self.cfg.layout.visible(&self.list[pos].kind){shelves.push(Shelf{category:match self.list[pos].kind.as_str(){"playlist"=>9,"album"=>10,"artist"=>11,_=>8},title:label.into(),first:pos as i32,count:count as i32});}pos+=count;
             }
             w.set_songs(self.rows(false));
             w.set_shelves(ModelRc::new(VecModel::from(shelves)));
@@ -609,7 +616,7 @@ impl Player {
         let t = self.current();
         let k = t.key();
         let changed = self.hero != k;
-        w.set_song_plays(self.studio.play_total(&t));
+        w.set_rpc_album(t.album.as_str().into());w.set_song_plays(self.studio.play_total(&t));
         self.duration = t.duration as f32;
         w.set_dock_seconds(t.duration as f32);w.set_time_end(if t.duration > 0 {
             clock(t.duration).into()
@@ -800,6 +807,7 @@ impl Player {
         self.reset_pick(w);
         self.page = v.clone();
         self.start_matches(w, &v, refresh);
+        self.load_widgets(w);
         w.set_flying(Image::default());
         w.set_playable(false);
         w.set_creator_count(0);
@@ -1305,7 +1313,7 @@ impl Player {
         } else {
             language::text(w, "Listen on YouTube Music")
         };
-        self.discord.post(json!({"enabled":true,"pauseLabel":language::text(w,"Pause"),"trackLabel":track_label,"artistLabel":language::text(w,"Artist"),"title":t.title,"artist":t.artist,"album":t.album,"coverUrl":cover,"trackUrl":link,"artistUrl":artist,"durationSec":self.duration,"currentSec":pos.or_else(||self.deck.as_ref().map(|d|d.pos())),"local":meta.is_none(),"paused":!w.get_playing(),"applicationId":w.get_rpc_id().to_string()}))
+        self.discord.post(json!({"enabled":true,"pauseLabel":language::text(w,"Pause"),"trackLabel":track_label,"artistLabel":language::text(w,"Artist"),"title":discord::line(&w.get_rpc_line1(),&t.title,&t.artist,&t.album,&t.title),"artist":discord::line(&w.get_rpc_line2(),&t.title,&t.artist,&t.album,&t.artist),"album":t.album,"coverUrl":cover,"trackUrl":link.filter(|_|w.get_rpc_links()),"artistUrl":artist.filter(|_|w.get_rpc_links()),"durationSec":w.get_rpc_time().then_some(self.duration),"currentSec":pos.or_else(||self.deck.as_ref().map(|d|d.pos())),"local":meta.is_none(),"paused":!w.get_playing(),"applicationId":w.get_rpc_id().to_string()}))
     }
     fn seek(&mut self, w: &App, v: f32) {
         if self.duration<=0. || self.cfg.current.is_none() {return}
@@ -1347,6 +1355,8 @@ impl Player {
     }
     fn lyrics(&mut self,w:&App){self.load_lyrics(w,false)}
     fn act(&mut self, w: &App, k: &str, i: usize) {
+        if let Some(action)=k.strip_prefix("widget-"){self.widget_action(w,action,i as i32);return}
+        if k.starts_with("layout-"){self.edit_layout(w,k,i);return}
         if let Some(action)=k.strip_prefix("lens-"){self.lens_action(w,action,i);return}
         if services::action(self,w,k,i) || desktop::action(self,w,k,i){return}
         if matches!(k,"smtc"|"segments"|"replay-gain"){self.toggle_media(w,k);return}
@@ -1588,12 +1598,17 @@ impl Player {
                 },
             ),
             "queue" => {
-                if w.get_page() == 0 {
+                if w.get_widget_custom() && w.get_page()==0 && !w.get_widget_original(){
+                    w.set_widget_original(true);
+                    w.set_queue_visible(true);
+                    w.set_verse_open(false);
+                }else if w.get_page() == 0 {
                     if w.get_verse_open() && w.window().size().to_logical(w.window().scale_factor()).width<1160. {w.set_verse_open(false);w.set_queue_visible(true);}
                     else{w.set_queue_visible(!w.get_queue_visible());}
                 } else {
                     w.set_queue_visible(true);
-                    self.nav(w, 0)
+                    self.nav(w, 0);
+                    w.set_widget_original(true);
                 }
                 self.save()
             }
@@ -2009,7 +2024,21 @@ impl Player {
                     "privacy" => w.set_rpc_private(!w.get_rpc_private()),
                     "rpcart" => w.set_rpc_art(!w.get_rpc_art()),
                     "rpclocal" => w.set_rpc_local(!w.get_rpc_local()),
-                    "saveid" => self.note(w, "Discord ID збережено"),
+                    "rpc-links"=>w.set_rpc_links(!w.get_rpc_links()),
+                    "rpc-time"=>w.set_rpc_time(!w.get_rpc_time()),
+                    "saveid"=>{
+                        let id=w.get_draft_id();
+                        if !discord::valid_id(id.trim()){self.note(w,"Invalid Discord Application ID");return}
+                        w.set_rpc_id(id.trim().into());
+                        self.note(w,"Discord ID ✓");
+                    }
+                    "rpc-save"=>{
+                        w.set_rpc_line1(w.get_draft_one().chars().take(128).collect::<String>().into());
+                        w.set_rpc_line2(w.get_draft_two().chars().take(128).collect::<String>().into());
+                        self.cfg.presence.capture(w);
+                        self.cfg.presence.draft(w);
+                        self.note(w,"Discord ✓");
+                    }
                     _ => return,
                 }
                 self.rpc(w, None);
@@ -2682,9 +2711,14 @@ impl Player {
 }
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     platform::init()?;
+    #[cfg(feature="lab")]
+    if let Some(dir)=std::env::var_os("NS_SETTINGS_SNAP"){
+        return preferences::snapshots(std::path::Path::new(&dir));
+    }
     if !desktop::first(){return Ok(())}
     use slint::winit_030::WinitWindowAccessor;
     let w = App::new()?;
+    preferences::bind_preview(&w);
     // Opt-in frame intervals, without titles, contents, or input coordinates.
     #[cfg(not(feature="lab"))]
     if std::env::var_os("NS_FRAME_TIMES").is_some() {
@@ -2765,6 +2799,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let extra_window=captions.clone();
     bind!(on_select_language, |p,a,code|p.set_language(a,&extra_window,code.as_str()));
     bind!(on_studio, |p,a,k,i,v|p.studio_cmd(a,k.as_str(),i as usize,v));
+
+    bind!(on_widget_drop,|p,a,id,x,y,width,height|p.widgets.drop_tile(a,id,x,y,width,height));
     bind!(on_act, |p, a, k, i| p.act(a, k.as_str(), i as usize));
     bind!(on_open, |p, a, i, x, y| p.open(a, i as usize, x, y));
     bind!(on_gain, |p, a, g| p.gain(a, g));

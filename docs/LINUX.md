@@ -1,4 +1,4 @@
-# NkShawa Ripple 9.1.0 for Linux x86_64
+# NkShawa Ripple 9.2.0 for Linux x86_64
 
 Download [NkShawa.AppImage](https://github.com/NkShawa/NkShawa-Ripple/releases/latest/download/NkShawa.AppImage) into a writable folder on an Ubuntu 24.04 desktop. The AppImage includes the Python runtime.
 

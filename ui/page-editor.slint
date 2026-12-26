@@ -1,0 +1,787 @@
+// Standalone Fluid Glass Page Editor for NkShawa Ripple 9.2 (no app.slint imports).
+// Fits 400px–760px right-column width at a fixed 510px height.
+
+export component PageEditor inherits Rectangle {
+    in property <bool> uk;
+    in property <bool> motion:true;
+    in property <color> ink: #fffefa;
+    in property <color> accent: #dac8ff;
+    in property <[int]> modes: [0, 0, 0, 0, 0, 0, 0];
+    in property <[int]> order: [0, 1, 2, 3];
+    in property <[bool]> hidden: [false, false, false, false];
+
+    callback mode(int, int);
+    callback move-up(int);
+    callback toggle(int);
+    callback reset(int);
+
+    height: 510px;
+    min-width: 400px;
+    border-radius: 28px;
+    border-width: 1px;
+    border-color: root.ink.with-alpha(0.16);
+    background: @linear-gradient(
+        148deg,
+        root.ink.with-alpha(0.08),
+        root.ink.with-alpha(0.03) 52%,
+        root.accent.with-alpha(0.09)
+    );
+    clip: true;
+
+    private property <int> page: 0;
+    private property <int> current-mode:
+        root.page >= 0 && root.page < root.modes.length ? clamp(root.modes[root.page], 0, 2) : 0;
+
+    // Animated fluid coordinates for the 2-row page selector (row 0: 0..3, row 1: 4..6).
+    private property <float> target-row: root.page < 4 ? 0.0 : 1.0;
+    private property <float> target-col: root.page < 4 ? root.page : (root.page - 4);
+    private property <float> target-cols: root.page < 4 ? 4.0 : 3.0;
+
+    private property <float> pill-row: root.target-row;
+    private property <float> pill-front: root.target-col;
+    private property <float> pill-tail: root.target-col;
+    private property <float> pill-cols: root.target-cols;
+    animate pill-row { duration: root.motion ? 280ms : 0ms; easing: cubic-bezier(0.2, 0.88, 0.24, 1.0); }
+    animate pill-front { duration: root.motion ? 235ms : 0ms; easing: cubic-bezier(0.18, 0.92, 0.24, 1.04); }
+    animate pill-tail { duration: root.motion ? 310ms : 0ms; easing: cubic-bezier(0.28, 0.79, 0.22, 1.0); }
+    animate pill-cols { duration: root.motion ? 260ms : 0ms; easing: cubic-bezier(0.2, 0.86, 0.24, 1.0); }
+
+    private property <float> pill-lane: (root.pill-front + root.pill-tail) * 0.5;
+    private property <float> pill-stretch: min(1.0, abs(root.pill-front - root.pill-tail) * 1.45);
+
+    // Animated fluid coordinates for the 3-way density mode selector.
+    private property <float> mode-front: root.current-mode;
+    private property <float> mode-tail: root.current-mode;
+    animate mode-front { duration: root.motion ? 225ms : 0ms; easing: cubic-bezier(0.18, 0.92, 0.24, 1.04); }
+    animate mode-tail { duration: root.motion ? 295ms : 0ms; easing: cubic-bezier(0.28, 0.79, 0.22, 1.0); }
+    private property <float> mode-lane: clamp((root.mode-front + root.mode-tail) * 0.5, 0.0, 2.0);
+    private property <float> mode-stretch: min(1.0, abs(root.mode-front - root.mode-tail) * 1.55);
+
+    // Smoothly interpolated spacing factor for live previews (-1 compact, 0 auto, +1 spacious).
+    private property <float> density-flow: root.current-mode == 1 ? -1.0 : root.current-mode == 2 ? 1.0 : 0.0;
+    animate density-flow { duration: root.motion ? 290ms : 0ms; easing: cubic-bezier(0.2, 0.86, 0.24, 1.0); }
+
+    // Page transition drift linked to the selector pill motion.
+    private property <float> body-drift: clamp(root.target-col - root.pill-lane, -1.0, 1.0);
+
+    pure function page-title(i: int) -> string {
+        if root.uk {
+            return i == 0 ? "Головна"
+                 : i == 1 ? "Огляд"
+                 : i == 2 ? "Бібліотека"
+                 : i == 3 ? "Пошук"
+                 : i == 4 ? "Альбом / Плейліст"
+                 : i == 5 ? "Виконавець"
+                 : "Плеєр";
+        }
+        return i == 0 ? "Home"
+             : i == 1 ? "Explore"
+             : i == 2 ? "Library"
+             : i == 3 ? "Search"
+             : i == 4 ? "Album / Playlist"
+             : i == 5 ? "Artist"
+             : "Player";
+    }
+
+    pure function page-chip(i: int) -> string {
+        if i == 4 && root.width < 470px {
+            return root.uk ? "Альбом" : "Album";
+        }
+        return root.page-title(i);
+    }
+
+    pure function mode-title(m: int) -> string {
+        if root.uk {
+            return m == 1 ? "Компактно" : m == 2 ? "Просторо" : "Авто";
+        }
+        return m == 1 ? "Compact" : m == 2 ? "Spacious" : "Auto";
+    }
+
+    pure function section-title(id: int) -> string {
+        if root.uk {
+            return id == 0 ? "Пісні"
+                 : id == 1 ? "Плейлісти"
+                 : id == 2 ? "Альбоми"
+                 : "Виконавці";
+        }
+        return id == 0 ? "Songs"
+             : id == 1 ? "Playlists"
+             : id == 2 ? "Albums"
+             : "Artists";
+    }
+
+    pure function section-hint(id: int) -> string {
+        if root.uk {
+            return id == 0 ? "Швидкі треки та нещодавні"
+                 : id == 1 ? "Добірки й мікси"
+                 : id == 2 ? "Релізи та обкладинки"
+                 : "Канали та профілі";
+        }
+        return id == 0 ? "Quick picks & recent tracks"
+             : id == 1 ? "Curated & saved mixes"
+             : id == 2 ? "Releases & cover grid"
+             : "Followed artist profiles";
+    }
+
+    pure function page-note(i: int, m: int) -> string {
+        if root.uk {
+            return m == 1 ? "Більше позицій на екрані, щільні картки та менші поля."
+                 : m == 2 ? "Повітряні відступи, більші обкладинки та м’який фокус."
+                 : i == 6 ? "Автоматичний баланс сцени плеєра під розмір вікна."
+                 : "Адаптивна сітка й відступи залежно від ширини вікна.";
+        }
+        return m == 1 ? "Higher information density, tighter rows, and smaller margins."
+             : m == 2 ? "Generous breathing room, larger artwork, and calmer focus."
+             : i == 6 ? "Automatically balances player stage proportions to window size."
+             : "Adaptive grid and row spacing tailored to the current window width.";
+    }
+
+    // Ambient glass wash tracking the active page & density pill.
+    Rectangle {
+        width: parent.width * 0.62;
+        height: 190px;
+        x: clamp(
+            parent.width * ((root.pill-lane + 0.5) / max(1.0, root.pill-cols)) - self.width * 0.5,
+            -self.width * 0.25,
+            parent.width - self.width * 0.75
+        );
+        y: -36px + root.pill-row * 24px;
+        background: @radial-gradient(circle, root.accent.with-alpha(0.24), transparent 72%);
+    }
+
+    // Top specular glass glint.
+    Rectangle {
+        x: clamp(
+            parent.width * (0.16 + root.mode-lane * 0.32) - self.width * 0.5,
+            18px,
+            parent.width - self.width - 18px
+        );
+        y: 0px;
+        width: min(parent.width * 0.52, 220px);
+        height: 2px;
+        background: @linear-gradient(90deg, transparent, root.ink.with-alpha(0.42), transparent);
+    }
+
+    // 1. Header bar (y: 14px, h: 38px)
+    Rectangle {
+        x: 18px;
+        y: 14px;
+        width: parent.width - 36px;
+        height: 38px;
+
+        Text {
+            x: 0px;
+            y: 0px;
+            width: parent.width - 122px;
+            height: 22px;
+            text: root.uk ? "Редактор сторінок" : "Page layout";
+            color: root.ink;
+            font-size: 17px;
+            font-weight: 720;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        Text {
+            x: 0px;
+            y: 21px;
+            width: parent.width - 122px;
+            height: 17px;
+            text: root.page-title(root.page) + "  ·  " + root.mode-title(root.current-mode);
+            color: root.ink.with-alpha(0.62);
+            font-size: 12px;
+            font-weight: 500;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        // Reset current page button
+        reset-box := Rectangle {
+            x: parent.width - self.width;
+            y: 3px;
+            width: 112px;
+            height: 32px;
+            border-radius: 16px;
+            border-width: 1px;
+            border-color: reset-hit.has-hover ? root.accent.with-alpha(0.62) : root.ink.with-alpha(0.18);
+            background: reset-hit.pressed
+                ? root.accent.with-alpha(0.28)
+                : reset-hit.has-hover ? root.ink.with-alpha(0.11) : root.ink.with-alpha(0.06);
+            transform-scale: reset-hit.pressed ? 0.95 : 1.0;
+            animate transform-scale { duration: root.motion ? 130ms : 0ms; easing: ease-out; }
+            animate background { duration: root.motion ? 140ms : 0ms; }
+
+            Text {
+                width: parent.width;
+                height: parent.height;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                text: root.uk ? "Скинути" : "Reset page";
+                color: root.ink;
+                font-size: 12.5px;
+                font-weight: 640;
+            }
+
+            reset-hit := TouchArea {
+                mouse-cursor: pointer;
+                accessible-role: button;
+                accessible-label: root.uk ? "Скинути сторінку" : "Reset page";
+                clicked => { root.reset(root.page); }
+                accessible-action-default => { root.reset(root.page); }
+            }
+        }
+    }
+
+    // 2. Two-row Fluid Glass Page Switcher (y: 60px, h: 78px)
+    page-rail := Rectangle {
+        x: 18px;
+        y: 60px;
+        width: parent.width - 36px;
+        height: 78px;
+        border-radius: 22px;
+        border-width: 1px;
+        border-color: root.ink.with-alpha(0.14);
+        background: root.ink.with-alpha(0.05);
+
+        private property <length> inner-w: self.width - 8px;
+        private property <length> cell-w: self.inner-w / max(1.0, root.pill-cols);
+
+        // Moving Fluid Glass highlight bubble across all 7 pages
+        Rectangle {
+            private property <length> base-w: page-rail.cell-w;
+            width: self.base-w * (1.0 + 0.22 * root.pill-stretch);
+            height: 32px - 2px * root.pill-stretch;
+            x: clamp(
+                4px + page-rail.cell-w * root.pill-lane - (self.width - self.base-w) * 0.5,
+                4px,
+                parent.width - self.width - 4px
+            );
+            y: 4px + root.pill-row * 38px + (32px - self.height) * 0.5;
+            border-radius: self.height * 0.5;
+            border-width: 1px;
+            border-color: root.accent.with-alpha(0.72);
+            background: @linear-gradient(
+                125deg,
+                root.accent.with-alpha(0.34),
+                root.ink.with-alpha(0.12) 65%,
+                root.accent.with-alpha(0.20)
+            );
+
+            Rectangle {
+                x: 8px;
+                y: parent.height - 2px;
+                width: max(0px, parent.width - 16px);
+                height: 1.5px;
+                background: @linear-gradient(90deg, transparent, root.accent.with-alpha(0.85), transparent);
+            }
+        }
+
+        // Row 1: Pages 0..3 (Home, Explore, Library, Search)
+        for idx in 4: r1-cell := Rectangle {
+            private property <length> w4: page-rail.inner-w / 4;
+            private property <int> m-badge: idx < root.modes.length ? root.modes[idx] : 0;
+            x: 4px + self.w4 * idx;
+            y: 4px;
+            width: self.w4;
+            height: 32px;
+
+            Text {
+                x: 4px;
+                width: parent.width - 8px;
+                height: parent.height;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                overflow: elide;
+                text: root.page-chip(idx);
+                font-size: 13px;
+                font-weight: root.page == idx ? 740 : 560;
+                color: root.page == idx ? root.ink : root.ink.with-alpha(p1-hit.has-hover ? 0.92 : 0.72);
+                transform-scale: p1-hit.pressed ? 0.93 : p1-hit.has-hover ? 1.035 : 1.0;
+                animate transform-scale { duration: root.motion ? 130ms : 0ms; easing: ease-out; }
+            }
+
+            // Subtle dot when a page has a non-default density override
+            if r1-cell.m-badge != 0: Rectangle {
+                x: parent.width - 11px;
+                y: 7px;
+                width: 5px;
+                height: 5px;
+                border-radius: 2.5px;
+                background: root.accent;
+            }
+
+            p1-hit := TouchArea {
+                mouse-cursor: pointer;
+                accessible-role: button;
+                accessible-label: root.page-title(idx);
+                clicked => { root.page = idx; }
+                accessible-action-default => { root.page = idx; }
+            }
+        }
+
+        // Row 2: Pages 4..6 (Album/Playlist, Artist, Player)
+        for sub in 3: r2-cell := Rectangle {
+            private property <int> idx: sub + 4;
+            private property <length> w3: page-rail.inner-w / 3;
+            private property <int> m-badge: self.idx < root.modes.length ? root.modes[self.idx] : 0;
+            x: 4px + self.w3 * sub;
+            y: 42px;
+            width: self.w3;
+            height: 32px;
+
+            Text {
+                x: 6px;
+                width: parent.width - 12px;
+                height: parent.height;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                overflow: elide;
+                text: root.page-chip(r2-cell.idx);
+                font-size: 13px;
+                font-weight: root.page == r2-cell.idx ? 740 : 560;
+                color: root.page == r2-cell.idx ? root.ink : root.ink.with-alpha(p2-hit.has-hover ? 0.92 : 0.72);
+                transform-scale: p2-hit.pressed ? 0.93 : p2-hit.has-hover ? 1.035 : 1.0;
+                animate transform-scale { duration: root.motion ? 130ms : 0ms; easing: ease-out; }
+            }
+
+            if r2-cell.m-badge != 0: Rectangle {
+                x: parent.width - 12px;
+                y: 7px;
+                width: 5px;
+                height: 5px;
+                border-radius: 2.5px;
+                background: root.accent;
+            }
+
+            p2-hit := TouchArea {
+                mouse-cursor: pointer;
+                accessible-role: button;
+                accessible-label: root.page-title(r2-cell.idx);
+                clicked => { root.page = r2-cell.idx; }
+                accessible-action-default => { root.page = r2-cell.idx; }
+            }
+        }
+    }
+
+    // 3. Density Mode Capsule (y: 148px, h: 66px)
+    Rectangle {
+        x: 18px;
+        y: 148px;
+        width: parent.width - 36px;
+        height: 66px;
+
+        Text {
+            x: 2px;
+            y: 0px;
+            width: parent.width - 4px;
+            height: 20px;
+            text: root.uk ? "Щільність та масштаб елементів" : "Density & surface spacing";
+            color: root.ink.with-alpha(0.70);
+            font-size: 12.5px;
+            font-weight: 620;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        mode-bar := Rectangle {
+            x: 0px;
+            y: 24px;
+            width: parent.width;
+            height: 40px;
+            border-radius: 20px;
+            border-width: 1px;
+            border-color: root.ink.with-alpha(0.15);
+            background: root.ink.with-alpha(0.05);
+
+            private property <length> cell: (self.width - 8px) / 3;
+
+            // Liquid mode selection lens
+            Rectangle {
+                width: mode-bar.cell * (1.0 + 0.28 * root.mode-stretch);
+                height: parent.height - 8px - 2.5px * root.mode-stretch;
+                x: clamp(
+                    4px + mode-bar.cell * root.mode-lane - (self.width - mode-bar.cell) * 0.5,
+                    4px,
+                    parent.width - self.width - 4px
+                );
+                y: (parent.height - self.height) * 0.5;
+                border-radius: self.height * 0.5;
+                border-width: 1px;
+                border-color: root.accent.with-alpha(0.78);
+                background: @linear-gradient(
+                    118deg,
+                    root.accent.with-alpha(0.36),
+                    root.ink.with-alpha(0.14) 58%,
+                    root.accent.with-alpha(0.22)
+                );
+            }
+
+            for m in 3: Rectangle {
+                x: 4px + mode-bar.cell * m;
+                y: 0px;
+                width: mode-bar.cell;
+                height: parent.height;
+
+                Text {
+                    width: parent.width;
+                    height: parent.height;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    text: root.mode-title(m);
+                    font-size: 13.5px;
+                    font-weight: root.current-mode == m ? 750 : 560;
+                    color: root.current-mode == m ? root.ink : root.ink.with-alpha(m-hit.has-hover ? 0.92 : 0.72);
+                    transform-scale: m-hit.pressed ? 0.92 : m-hit.has-hover ? 1.04 : 1.0;
+                    animate transform-scale { duration: root.motion ? 130ms : 0ms; easing: ease-out; }
+                }
+
+                m-hit := TouchArea {
+                    mouse-cursor: pointer;
+                    accessible-role: button;
+                    accessible-label: root.mode-title(m);
+                    clicked => { root.mode(root.page, m); }
+                    accessible-action-default => { root.mode(root.page, m); }
+                }
+            }
+        }
+    }
+
+    // 4A. Home Sections Editor (page == 0, y: 224px, h: 270px -> bottom 494px <= 510px)
+    if root.page == 0: Rectangle {
+        x: 18px + root.body-drift * 16px;
+        y: 224px;
+        width: parent.width - 36px;
+        height: 270px;
+        opacity: clamp(1.0 - abs(root.body-drift) * 0.45, 0.45, 1.0);
+
+        Text {
+            x: 2px;
+            y: 0px;
+            width: parent.width - 4px;
+            height: 20px;
+            text: root.uk ? "Секції Головної · порядок і видимість" : "Home sections · order & visibility";
+            color: root.ink.with-alpha(0.70);
+            font-size: 12.5px;
+            font-weight: 620;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        for slot in 4: sec-row := Rectangle {
+            private property <int> sec-id:
+                slot < root.order.length ? clamp(root.order[slot], 0, 3) : slot;
+            private property <bool> is-hidden:
+                self.sec-id >= 0 && self.sec-id < root.hidden.length ? root.hidden[self.sec-id] : false;
+
+            x: 0px;
+            y: 26px + slot * 61px;
+            width: parent.width;
+            height: 55px;
+            border-radius: 18px;
+            border-width: 1px;
+            border-color: self.is-hidden ? root.ink.with-alpha(0.09) : root.ink.with-alpha(0.16);
+            background: self.is-hidden
+                ? root.ink.with-alpha(0.025)
+                : @linear-gradient(135deg, root.ink.with-alpha(0.08), root.accent.with-alpha(0.07));
+            animate background { duration: root.motion ? 180ms : 0ms; }
+            animate border-color { duration: root.motion ? 180ms : 0ms; }
+
+            // Slot position pill (1..4)
+            Rectangle {
+                x: 12px;
+                y: 13px;
+                width: 29px;
+                height: 29px;
+                border-radius: 14.5px;
+                background: sec-row.is-hidden ? root.ink.with-alpha(0.07) : root.accent.with-alpha(0.24);
+                border-width: 1px;
+                border-color: sec-row.is-hidden ? root.ink.with-alpha(0.12) : root.accent.with-alpha(0.55);
+
+                Text {
+                    width: parent.width;
+                    height: parent.height;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    text: "" + (slot + 1);
+                    font-size: 13px;
+                    font-weight: 740;
+                    color: root.ink.with-alpha(sec-row.is-hidden ? 0.45 : 0.96);
+                }
+            }
+
+            // Section name & description
+            Text {
+                x: 52px;
+                y: 8px;
+                width: max(60px, parent.width - 210px);
+                height: 21px;
+                text: root.section-title(sec-row.sec-id);
+                font-size: 14.5px;
+                font-weight: 680;
+                color: root.ink.with-alpha(sec-row.is-hidden ? 0.45 : 0.98);
+                vertical-alignment: center;
+                overflow: elide;
+            }
+
+            Text {
+                x: 52px;
+                y: 28px;
+                width: max(60px, parent.width - 210px);
+                height: 18px;
+                text: sec-row.is-hidden
+                    ? (root.uk ? "Приховано на Головній" : "Hidden from Home")
+                    : root.section-hint(sec-row.sec-id);
+                font-size: 12px;
+                color: root.ink.with-alpha(sec-row.is-hidden ? 0.38 : 0.58);
+                vertical-alignment: center;
+                overflow: elide;
+            }
+
+            // Move-up button ("↑")
+            up-btn := Rectangle {
+                x: parent.width - 146px;
+                y: 11px;
+                width: 38px;
+                height: 33px;
+                border-radius: 14px;
+                border-width: 1px;
+                opacity: slot == 0 ? 0.34 : 1.0;
+                border-color: up-hit.has-hover && slot > 0 ? root.accent.with-alpha(0.62) : root.ink.with-alpha(0.16);
+                background: up-hit.pressed && slot > 0
+                    ? root.accent.with-alpha(0.28)
+                    : up-hit.has-hover && slot > 0 ? root.ink.with-alpha(0.11) : root.ink.with-alpha(0.05);
+                transform-scale: up-hit.pressed && slot > 0 ? 0.91 : 1.0;
+                animate transform-scale { duration: root.motion ? 120ms : 0ms; easing: ease-out; }
+
+                Text {
+                    width: parent.width;
+                    height: parent.height;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    text: "↑";
+                    font-size: 15px;
+                    font-weight: 760;
+                    color: root.ink;
+                }
+
+                up-hit := TouchArea {
+                    enabled: slot > 0;
+                    mouse-cursor: pointer;
+                    accessible-role: button;
+                    accessible-label: root.uk ? "Підняти секцію вище" : "Move section up";
+                    clicked => { root.move-up(sec-row.sec-id); }
+                    accessible-action-default => {
+                        if self.enabled { root.move-up(sec-row.sec-id); }
+                    }
+                }
+            }
+
+            // Visibility toggle pill
+            vis-btn := Rectangle {
+                x: parent.width - 100px;
+                y: 11px;
+                width: 88px;
+                height: 33px;
+                border-radius: 16.5px;
+                border-width: 1px;
+                border-color: sec-row.is-hidden
+                    ? root.ink.with-alpha(0.16)
+                    : root.accent.with-alpha(0.65);
+                background: sec-row.is-hidden
+                    ? (vis-hit.has-hover ? root.ink.with-alpha(0.10) : root.ink.with-alpha(0.04))
+                    : @linear-gradient(125deg, root.accent.with-alpha(0.30), root.accent.with-alpha(0.16));
+                transform-scale: vis-hit.pressed ? 0.93 : 1.0;
+                animate transform-scale { duration: root.motion ? 120ms : 0ms; easing: ease-out; }
+                animate background { duration: root.motion ? 160ms : 0ms; }
+
+                Text {
+                    width: parent.width;
+                    height: parent.height;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    text: sec-row.is-hidden
+                        ? (root.uk ? "Сховано" : "Hidden")
+                        : (root.uk ? "Видима" : "Visible");
+                    font-size: 12.5px;
+                    font-weight: 670;
+                    color: root.ink.with-alpha(sec-row.is-hidden ? 0.62 : 0.98);
+                }
+
+                vis-hit := TouchArea {
+                    mouse-cursor: pointer;
+                    accessible-role: button;
+                    accessible-label: root.section-title(sec-row.sec-id);
+                    clicked => { root.toggle(sec-row.sec-id); }
+                    accessible-action-default => { root.toggle(sec-row.sec-id); }
+                }
+            }
+        }
+    }
+
+    // 4B. Live Fluid Glass Density Stage for pages 1..6 (y: 224px, h: 270px)
+    if root.page != 0: preview-stage := Rectangle {
+        x: 18px + root.body-drift * 18px;
+        y: 224px;
+        width: parent.width - 36px;
+        height: 270px;
+        border-radius: 22px;
+        border-width: 1px;
+        border-color: root.ink.with-alpha(0.14);
+        background: @linear-gradient(155deg, root.ink.with-alpha(0.055), root.accent.with-alpha(0.07));
+        opacity: clamp(1.0 - abs(root.body-drift) * 0.45, 0.45, 1.0);
+        clip: true;
+
+        private property <length> pad: 16px + root.density-flow * 5px;
+        private property <length> gap: 9px + root.density-flow * 4px;
+        private property <length> hero-h: 58px + root.density-flow * 12px;
+
+        // Live preview header banner
+        Rectangle {
+            x: preview-stage.pad;
+            y: 14px;
+            width: parent.width - preview-stage.pad * 2;
+            height: preview-stage.hero-h;
+            border-radius: 16px;
+            border-width: 1px;
+            border-color: root.accent.with-alpha(0.42);
+            background: @linear-gradient(
+                128deg,
+                root.accent.with-alpha(0.28),
+                root.ink.with-alpha(0.07) 64%,
+                root.accent.with-alpha(0.12)
+            );
+
+            // Mini artwork / emblem
+            Rectangle {
+                x: 12px;
+                y: (parent.height - self.height) * 0.5;
+                width: parent.height - 18px;
+                height: self.width;
+                border-radius: root.page == 5 ? self.width * 0.5 : 11px;
+                background: root.accent.with-alpha(0.45);
+                border-width: 1px;
+                border-color: root.ink.with-alpha(0.30);
+            }
+
+            Text {
+                x: parent.height + 6px;
+                y: (parent.height - 36px) * 0.5;
+                width: max(40px, parent.width - parent.height - 18px);
+                height: 20px;
+                text: root.page-title(root.page) + "  ·  " + root.mode-title(root.current-mode);
+                color: root.ink;
+                font-size: 14px;
+                font-weight: 700;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+
+            Text {
+                x: parent.height + 6px;
+                y: (parent.height - 36px) * 0.5 + 19px;
+                width: max(40px, parent.width - parent.height - 18px);
+                height: 17px;
+                text: root.uk ? "Живий макет поверхні" : "Live surface proportion preview";
+                color: root.ink.with-alpha(0.62);
+                font-size: 12px;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+
+        // Player-specific stage wireframe (page == 6) vs list/grid wireframe (pages 1..5)
+        if root.page == 6: Rectangle {
+            x: preview-stage.pad;
+            y: 20px + preview-stage.hero-h + preview-stage.gap;
+            width: parent.width - preview-stage.pad * 2;
+            height: 120px;
+
+            // Cover stage block
+            Rectangle {
+                x: 0px;
+                y: 0px;
+                width: 108px + root.density-flow * 16px;
+                height: parent.height;
+                border-radius: 16px;
+                border-width: 1px;
+                border-color: root.accent.with-alpha(0.45);
+                background: root.accent.with-alpha(0.18);
+            }
+
+            //Synced lyrics / queue skeleton bars
+            for line in 3: Rectangle {
+                private property <length> left-x: 122px + root.density-flow * 20px;
+                x: self.left-x;
+                y: 8px + line * (32px + root.density-flow * 5px);
+                width: max(40px, parent.width - self.left-x);
+                height: 24px + root.density-flow * 3px;
+                border-radius: 11px;
+                background: line == 1 ? root.accent.with-alpha(0.26) : root.ink.with-alpha(0.08);
+                border-width: 1px;
+                border-color: line == 1 ? root.accent.with-alpha(0.50) : root.ink.with-alpha(0.10);
+            }
+        }
+
+        if root.page != 6: Rectangle {
+            x: preview-stage.pad;
+            y: 20px + preview-stage.hero-h + preview-stage.gap;
+            width: parent.width - preview-stage.pad * 2;
+            height: 120px;
+
+            // Responsive cards / rows previewing density in real time
+            for row in 3: Rectangle {
+                private property <length> row-h: 31px + root.density-flow * 4px;
+                private property <length> step-y: 38px + root.density-flow * 6px;
+                x: 0px;
+                y: row * self.step-y;
+                width: parent.width;
+                height: self.row-h;
+                visible: self.y + self.height <= parent.height + 4px;
+                border-radius: 12px;
+                border-width: 1px;
+                border-color: root.ink.with-alpha(0.12);
+                background: root.ink.with-alpha(row == 0 ? 0.09 : 0.055);
+
+                Rectangle {
+                    x: 10px;
+                    y: (parent.height - self.height) * 0.5;
+                    width: parent.height - 12px;
+                    height: self.width;
+                    border-radius: 6px;
+                    background: root.accent.with-alpha(0.35);
+                }
+
+                Rectangle {
+                    x: parent.height + 8px;
+                    y: (parent.height - 8px) * 0.5;
+                    width: max(30px, (parent.width - parent.height - 80px) * (row == 1 ? 0.72 : 0.92));
+                    height: 8px;
+                    border-radius: 4px;
+                    background: root.ink.with-alpha(0.26);
+                }
+
+                Rectangle {
+                    x: parent.width - 54px;
+                    y: (parent.height - 16px) * 0.5;
+                    width: 42px;
+                    height: 16px;
+                    border-radius: 8px;
+                    background: root.accent.with-alpha(0.20);
+                }
+            }
+        }
+
+        // Footer explanation note
+        Text {
+            x: 16px;
+            y: parent.height - 44px;
+            width: parent.width - 32px;
+            height: 36px;
+            wrap: word-wrap;
+            vertical-alignment: center;
+            text: root.page-note(root.page, root.current-mode);
+            color: root.ink.with-alpha(0.66);
+            font-size: 12px;
+        }
+    }
+}

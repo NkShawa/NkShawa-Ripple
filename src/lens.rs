@@ -236,6 +236,7 @@ impl Player {
             "order" => {
                 self.cfg.order.retain(|v| v != &i);
                 self.cfg.order.insert(0, i);
+                self.cfg.layout.show(w,&self.cfg.order);
                 self.save();
                 if self.page.page == 1 {
                     self.order_home();

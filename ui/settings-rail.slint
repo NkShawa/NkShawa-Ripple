@@ -1,0 +1,30 @@
+export component SettingsRail inherits Rectangle {
+    in property <[string]> labels;
+    in property <color> ink;
+    in property <color> accent;
+    in property <bool> motion;
+    in-out property <int> selected;
+    private property <length> step:min(58px,(self.height - 12px)/max(1,labels.length));
+    border-radius:26px;
+    background:@linear-gradient(165deg,ink.with-alpha(0.065),accent.with-alpha(0.04));
+    Rectangle {
+        x:5px;y:6px + root.selected*root.step;
+        width:parent.width - 10px;height:root.step - 2px;
+        border-radius:min(22px,self.height/2);
+        background:@linear-gradient(118deg,root.accent.with-alpha(0.43),root.accent.with-alpha(0.13));
+        border-width:1px;
+        border-color:@linear-gradient(138deg,#fff9,transparent 58%,root.accent.with-alpha(0.32));
+        animate y {duration:root.motion ? 235ms : 0ms;easing:cubic-bezier(0.2,0.88,0.21,1);}
+    }
+    for label[i] in labels:Rectangle {
+        y:6px + i*root.step;height:root.step;width:parent.width;
+        accessible-role:button;accessible-label:label;
+        accessible-action-default=>{root.selected=i;}
+        Text{x:14px;width:parent.width - 22px;height:parent.height;vertical-alignment:center;
+            color:root.ink;opacity:root.selected==i || tap.has-hover ? 1 : 0.68;
+            font-size:15px;font-weight:root.selected==i ? 710 : 520;text:label;overflow:elide;
+            animate opacity {duration:root.motion ? 150ms : 0ms;}
+        }
+        tap:=TouchArea{mouse-cursor:pointer;clicked=>{root.selected=i;}}
+    }
+}

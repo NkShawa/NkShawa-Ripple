@@ -1,0 +1,80 @@
+export struct WidgetBox {kind:int,col:int,row:int,cols:int,rows:int}
+export component WidgetFrame inherits Rectangle {
+    in property <WidgetBox> tile;
+    in property <length> unit;
+    in property <length> pitch;
+    in property <length> scroll;
+    in property <bool> editing;
+    in property <bool> native-style;
+    private property <bool> ribbon:tile.kind==5;
+    private property <length> inset:native-style ? 0px : 12px;
+    in property <bool> motion;
+    in property <bool> light;
+    in property <color> accent;
+    in property <color> ink;
+    in property <string> remove-label;
+    in property <bool> gliding;
+    callback pan(length);
+    callback remove();
+    callback commit(int,int,int,int);
+    out property <bool> busy:drag.pressed || grip.pressed;
+    private property <length> anchor;
+    private property <length> sx:drag.pressed ? drag.mouse-x - drag.pressed-x : grip.mouse-x - grip.pressed-x;
+    private property <length> sy:(drag.pressed ? drag.mouse-y - drag.pressed-y : grip.mouse-y - grip.pressed-y) + anchor - scroll;
+    private property <int> gx:tile.col + (drag.pressed ? clamp(round(sx/unit),-tile.col,12 - tile.cols - tile.col) : 0);
+    private property <int> gy:tile.row + (drag.pressed ? max(-tile.row,round(sy/pitch)) : 0);
+    private property <int> gw:grip.pressed ? clamp(tile.cols + round(sx/unit),4,12 - tile.col) : tile.cols;
+    private property <int> gh:ribbon ? 1 : grip.pressed ? clamp(tile.rows + round(sy/pitch),3,12) : tile.rows;
+    x:tile.col*unit + 6px;y:tile.row*pitch + 6px;width:tile.cols*unit - 12px;height:ribbon ? 44px : tile.rows*pitch - 12px;
+    animate x,y,width,height {duration:root.motion && root.gliding ? 235ms : 0ms;easing:cubic-bezier(0.2,0.88,0.21,1);}
+    out property <length> inner-w:surface.width - 2*inset;
+    out property <length> inner-h:surface.height - 2*inset;
+    if busy:Rectangle{
+        x:(root.gx - root.tile.col)*root.unit;y:(root.gy - root.tile.row)*root.pitch;
+        width:root.gw*root.unit - 12px;height:root.gh*root.pitch - 12px;
+        background:root.accent.with-alpha(0.18);border-radius:26px;border-color:root.accent;border-width:1px;
+    }
+    surface:=Rectangle{
+        x:drag.pressed ? clamp(root.sx,-root.x + 6px,(12 - root.tile.col - root.tile.cols)*root.unit) : 0px;
+        y:drag.pressed ? max(-root.y + 6px,root.sy) : 0px;
+        width:grip.pressed ? clamp(root.width + root.sx,4*root.unit - 12px,(12 - root.tile.col)*root.unit - 12px) : root.width;
+        height:root.ribbon ? root.height : grip.pressed ? clamp(root.height + root.sy,3*root.pitch - 12px,12*root.pitch - 12px) : root.height;
+        border-radius:root.native-style ? 0px : 26px;clip:true;
+        background:root.native-style ? transparent : root.light ? @linear-gradient(132deg,#ffffffdd,root.accent.with-alpha(0.17)) : @linear-gradient(136deg,root.accent.with-alpha(0.18),#181729bd 66%,#0c0b188d);
+        border-width:root.native-style ? 0px : 1px;border-color:@linear-gradient(138deg,#ffffff87,root.accent.with-alpha(root.editing ? 0.52 : 0.09) 42%,#ffffff08 80%,#ffffff42);
+        opacity:root.busy ? 0.94 : 1;
+        animate opacity {duration:root.motion ? 140ms : 0ms;}
+        Rectangle{x:root.inset;y:root.inset;width:parent.width - 2*root.inset;height:parent.height - 2*root.inset;clip:true;@children}
+        if root.editing && root.native-style:Rectangle{border-width:1px;border-radius:20px;border-color:root.accent.with-alpha(0.46);}
+    }
+    drag:=TouchArea{
+        enabled:root.editing;mouse-cursor:move;scroll-event(e)=>{root.pan(e.delta-y);return accept;}
+        pointer-event(e)=>{
+            if e.kind==PointerEventKind.down {root.anchor=root.scroll;}
+            if e.kind==PointerEventKind.up && e.button==PointerEventButton.left {
+                root.commit(clamp(root.tile.col + round((self.mouse-x - self.pressed-x)/root.unit),0,12 - root.tile.cols),
+                    max(0,root.tile.row + round((self.mouse-y - self.pressed-y + root.anchor - root.scroll)/root.pitch)),root.tile.cols,root.tile.rows);
+            }
+        }
+    }
+    if editing && !busy:Rectangle{
+        x:parent.width - 40px;y:6px;width:34px;height:34px;border-radius:17px;background:del.has-hover ? #b8425e : #262339;
+        Image{source:@image-url("../assets/cross.svg");colorize:white;width:18px;height:18px;}
+        del:=TouchArea{accessible-role:button;accessible-label:root.remove-label;accessible-action-default=>{root.remove();}mouse-cursor:pointer;clicked=>{root.remove();}}
+    }
+    if editing:Rectangle{
+        x:surface.x + surface.width - (root.ribbon ? 77px : 35px);y:surface.y + surface.height - 35px;width:28px;height:28px;border-radius:14px;
+        background:root.accent;
+        Text{text:root.ribbon ? "↔" : "↘";color:#211c33;font-size:18px;font-weight:750;horizontal-alignment:center;vertical-alignment:center;}
+    }
+    grip:=TouchArea{
+        enabled:root.editing;x:parent.width - (root.ribbon ? 86px : 44px);y:parent.height - 44px;width:44px;height:44px;mouse-cursor:root.ribbon ? MouseCursor.ew-resize : MouseCursor.se-resize;scroll-event(e)=>{root.pan(e.delta-y);return accept;}
+        pointer-event(e)=>{
+            if e.kind==PointerEventKind.down {root.anchor=root.scroll;}
+            if e.kind==PointerEventKind.up && e.button==PointerEventButton.left{
+                root.commit(root.tile.col,root.tile.row,clamp(root.tile.cols + round((self.mouse-x - self.pressed-x)/root.unit),4,12 - root.tile.col),
+                    root.ribbon ? 1 : clamp(root.tile.rows + round((self.mouse-y - self.pressed-y + root.anchor - root.scroll)/root.pitch),3,12));
+            }
+        }
+    }
+}

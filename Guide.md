@@ -15,6 +15,18 @@
 
 # NkShawa Ripple user guide
 
+## Customize your workspace
+
+Open the ring and choose **Pages**. Select Home, Explore, Library, Search, Album / Playlist, Artist or Player. Compact and Spacious override the global list density for that page. Auto follows the default. On Home, move a section up or hide it without removing anything from your library. Reset restores the selected page, including the original section order on Home.
+
+Under **Discord RPC**, try `{artist} · {title}` on the first line and `{album}` on the second. Preview updates as you type. Save applies both lines. Reset fills in the original templates for review. An empty line falls back to the track name or artist. Cover, time, link buttons and pause visibility have separate switches. Private session takes precedence.
+
+### Edit widgets on a page
+
+Select the pencil beside the settings ring. Drag a card to move it or pull its bottom-right corner to resize it. Use × to remove the card from the layout. Your music stays in the library. Choose **+ Widgets** to add it back. **Undo** restores the previous change. **Cancel** discards the edit session. **Done** saves the layout for that page type on this computer.
+
+Home, Explore, Library, Search, albums and playlists, artist profiles and the player each have a separate layout. Albums and playlists share one layout. Choose **Full page** to access all original controls, then use the panel icon to return. **+ Widgets → Default view** removes the saved layout for this page type.
+
 ## Sidebar shortcuts
 
 Choose Spotify or Apple Music under Player in the sidebar. Hover over a compact icon for its name. A green dot indicates a saved connection. Opening the service refreshes playlist access.
@@ -31,7 +43,7 @@ Details on the artwork and the information button in the player open the same pa
 
 ## Music services and downloads
 
-Open **Settings → Music services**. Sign-in opens in the system browser. Keep passwords and private keys out of the app.
+Open **Settings → Connections → Music services**. Sign-in opens in the system browser. Keep passwords and private keys out of the app.
 
 - **Spotify** opens the Spotify consent page using PKCE.
 - **Apple Music** opens MusicKit. First authorization may require another click in the browser.

@@ -20,6 +20,13 @@
 
 # Changelog
 
+## [9.2.0 · Ripple](https://github.com/NkShawa/NkShawa-Ripple/releases/tag/v9.2.0)
+
+- Select the pencil to move, resize, add or hide widgets. Save a separate layout for each of seven page types. Albums and playlists share a layout.
+- Home keeps its large artwork, horizontal shelves and queue. The mood selector fits one row and scrolls horizontally on narrow screens.
+- Settings now has eight sections. Discord Rich Presence supports custom text templates, a live preview and separate switches for links and time.
+- Existing layouts automatically reclaim unused space under the mood selector where adjacent widgets allow it.
+
 ## [9.1.0 · Ripple](https://github.com/NkShawa/NkShawa-Ripple/releases/tag/v9.1.0)
 
 - Confirm downloads and installation in the player. NkShawa checks the GitHub release digest before launch.

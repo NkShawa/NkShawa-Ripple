@@ -1,5 +1,5 @@
 <p align="center"><img src="../../assets/icon.png" width="84" alt="NkShawa"></p>
-<h1 align="center">NkShawa · Ripple 9.1.0</h1>
+<h1 align="center">NkShawa · Ripple 9.2.0</h1>
 <p align="center">
   <a href="../../README.md" title="English"><img alt="English" src="../buttons/en.svg" width="101" height="32"></a>
   <a href="README.md" title="Українська"><img alt="Українська" src="../buttons/uk-active.svg" width="126" height="32"></a>
@@ -26,7 +26,7 @@
 
 Шукай пісні в YouTube Music, збирай чергу за допомогою AI DJ і налаштовуй звучання у студії. У NkShawa можна також знайти радіостанцію за назвою. Плеєр працює у власному вікні. Для входу в Google відкривається окреме вікно браузера.
 
-[Що змінилося у 9.1.0](CHANGELOG.md) · [Налаштування Spotify та Apple Music](../service-signin.md)
+[Що змінилося у 9.2.0](CHANGELOG.md) · [Налаштування Spotify та Apple Music](../service-signin.md)
 
 [Запуск Linux-версії та її обмеження](../LINUX.md)
 
