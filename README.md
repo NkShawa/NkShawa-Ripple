@@ -102,3 +102,7 @@ Select a station card to open its directory entry. **Listen live** is available 
 | [tests](tests) and [scripts](scripts) | Automated checks and Windows packaging |
 
 Dependencies are pinned in [Cargo.lock](Cargo.lock) and [requirements.txt](requirements.txt).
+
+## License
+
+NkShawa’s original code is licensed under [GNU GPL version 3 only](LICENSE) (GPL-3.0-only). Third-party libraries and assets retain their own licenses, including [flag-icons](assets/flags/LICENSE.txt).

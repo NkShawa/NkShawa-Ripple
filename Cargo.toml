@@ -4,6 +4,7 @@ version = "9.2.0"
 edition = "2021"
 description = "NkShawa"
 authors = ["NkShawa"]
+license = "GPL-3.0-only"
 
 [[bin]]
 name = "NkShawa"
