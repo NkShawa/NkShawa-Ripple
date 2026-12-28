@@ -1,4 +1,4 @@
-## NkShawa · Ripple 1.0.0 (Orbit) — Windows x64 & Linux x86_64
+## NkShawa · Ripple 10.0.0 (Orbit) — Windows x64 & Linux x86_64
 
 ### 🇺🇦 Українською
 
@@ -35,7 +35,7 @@
 
 ### Downloads
 - **Windows x64 Installer**: `NkShawa-Setup.exe`
-- **Windows x64 Portable**: `NkShawa-Ripple-1.0.0-windows-x64.zip`
+- **Windows x64 Portable**: `NkShawa-Ripple-10.0.0-windows-x64.zip`
 - **Linux x86_64 AppImage**: `NkShawa.AppImage`
-- **Linux x86_64 Archive**: `NkShawa-Ripple-1.0.0-linux-x86_64.tar.gz`
+- **Linux x86_64 Archive**: `NkShawa-Ripple-10.0.0-linux-x86_64.tar.gz`
 - **Checksums**: `SHA256SUMS.txt`

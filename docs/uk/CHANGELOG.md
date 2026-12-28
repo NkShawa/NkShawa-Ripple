@@ -20,7 +20,7 @@
 
 # Історія версій
 
-## [1.0.0 · Orbit](https://github.com/NkShawa/NkShawa-Ripple/releases/tag/v1.0.0)
+## [10.0.0 · Orbit](https://github.com/NkShawa/NkShawa-Ripple/releases/tag/v10.0.0)
 
 ### Слухаємо разом (LAN)
 
