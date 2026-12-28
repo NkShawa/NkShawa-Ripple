@@ -32,10 +32,10 @@ export component PageEditor inherits Rectangle {
     private property <int> current-mode:
         root.page >= 0 && root.page < root.modes.length ? clamp(root.modes[root.page], 0, 2) : 0;
 
-    // Animated fluid coordinates for the 2-row page selector (row 0: 0..3, row 1: 4..6).
+    // Animated fluid coordinates for the 2-row page selector (row 0: 0..2, row 1: 4..6).
     private property <float> target-row: root.page < 4 ? 0.0 : 1.0;
     private property <float> target-col: root.page < 4 ? root.page : (root.page - 4);
-    private property <float> target-cols: root.page < 4 ? 4.0 : 3.0;
+    private property <float> target-cols: 3.0;
 
     private property <float> pill-row: root.target-row;
     private property <float> pill-front: root.target-col;
@@ -69,7 +69,6 @@ export component PageEditor inherits Rectangle {
             return i == 0 ? "Головна"
                  : i == 1 ? "Огляд"
                  : i == 2 ? "Бібліотека"
-                 : i == 3 ? "Пошук"
                  : i == 4 ? "Альбом / Плейліст"
                  : i == 5 ? "Виконавець"
                  : "Плеєр";
@@ -77,7 +76,6 @@ export component PageEditor inherits Rectangle {
         return i == 0 ? "Home"
              : i == 1 ? "Explore"
              : i == 2 ? "Library"
-             : i == 3 ? "Search"
              : i == 4 ? "Album / Playlist"
              : i == 5 ? "Artist"
              : "Player";
@@ -246,7 +244,7 @@ export component PageEditor inherits Rectangle {
         private property <length> inner-w: self.width - 8px;
         private property <length> cell-w: self.inner-w / max(1.0, root.pill-cols);
 
-        // Moving Fluid Glass highlight bubble across all 7 pages
+        // Moving Fluid Glass highlight bubble across all 6 pages
         Rectangle {
             private property <length> base-w: page-rail.cell-w;
             width: self.base-w * (1.0 + 0.22 * root.pill-stretch);
@@ -276,9 +274,9 @@ export component PageEditor inherits Rectangle {
             }
         }
 
-        // Row 1: Pages 0..3 (Home, Explore, Library, Search)
-        for idx in 4: r1-cell := Rectangle {
-            private property <length> w4: page-rail.inner-w / 4;
+        // Row 1: Pages 0..2 (Home, Explore, Library)
+        for idx in 3: r1-cell := Rectangle {
+            private property <length> w4: page-rail.inner-w / 3;
             private property <int> m-badge: idx < root.modes.length ? root.modes[idx] : 0;
             x: 4px + self.w4 * idx;
             y: 4px;

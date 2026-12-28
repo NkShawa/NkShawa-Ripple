@@ -1,0 +1,110 @@
+import { Skin, Label, Hint } from "materials.slint";
+import { Click } from "surfaces.slint";
+import { Words } from "models.slint";
+
+component MenuLine inherits Rectangle {
+    in property <image> icon;
+    in property <string> caption;
+    in property <string> detail;
+    in property <bool> more;
+    in property <bool> danger;
+    in property <bool> disabled;
+    callback hit();
+    height:detail!="" ? 51px : 36px;
+    border-radius:10px;
+    private property <color> tint:danger ? (Skin.light ? #ad2039 : #ffafb7) : Skin.ink;
+    background:area.has-hover && !disabled ? Skin.over : transparent;
+    animate background {duration:Skin.fast*0.72;easing:cubic-bezier(0.16,0.86,0.28,1);}
+    opacity:disabled ? 0.54 : 1;
+    accessible-role:button;accessible-label:caption;
+    accessible-action-default=>{if !disabled {root.hit();}}
+    Image{x:12px;width:18px;height:18px;source:root.icon;colorize:root.tint;}
+    Label{x:42px;width:parent.width - 73px;y:root.detail=="" ? 0px : 3px;height:root.detail=="" ? parent.height : 23px;text:root.caption;color:root.tint;font-size:14px;font-weight:520;}
+    if root.detail!="":Hint{x:42px;y:25px;height:20px;width:parent.width - 65px;text:root.detail;font-size:12px;}
+    if root.more:Image{x:parent.width - 26px;width:14px;height:14px;source:@image-url("../assets/right.svg");colorize:Skin.sub;}
+    area:=Click{enabled:!root.disabled;clicked=>{root.hit();}}
+}
+component MenuKey inherits Rectangle {
+    in property <image> icon;
+    in property <string> caption;
+    in property <bool> marked;
+    callback hit();
+    height:54px;
+    border-radius:12px;
+    background:hitbox.has-hover ? Skin.over : transparent;
+    animate background{duration:Skin.fast*0.75;easing:cubic-bezier(0.15,0.9,0.36,1);}
+    accessible-role:button;accessible-label:caption;
+    accessible-action-default=>{root.hit();}
+    Image{y:6px;width:20px;height:20px;source:root.icon;colorize:root.marked ? Skin.accent : Skin.ink;
+        transform-scale:hitbox.pressed ? 0.9 : 1;animate transform-scale{duration:Skin.fast;easing:cubic-bezier(0.2,0.9,0.24,1);}}
+    Label{x:1px;y:29px;height:20px;width:parent.width - 2px;horizontal-alignment:center;font-size:12px;text:root.caption;}
+    hitbox:=Click{clicked=>{root.hit();}}
+}
+component Divider inherits Rectangle {height:1px;background:Skin.line;}
+
+export component MediaMenu inherits Rectangle {
+    in property <bool> uk;
+    in property <string> source;
+    in property <string> kind;
+    in property <int> item-index;
+    in property <bool> playing;
+    in property <bool> can-copy;
+    in property <bool> favorite;
+    in property <bool> personal;
+    in property <bool> cloud;
+    in property <bool> liked;
+    in property <bool> busy;
+    in property <bool> allow-next;
+    in property <bool> allow-queue;
+    in property <bool> allow-fav;
+    in property <bool> allow-list;
+    private property <bool> track:kind=="file" || kind=="song";
+    private property <bool> group:kind=="playlist" || kind=="album" || kind=="mylist";
+    private property <bool> queue:source=="queue";
+    private property <bool> current:source=="now";
+    private property <bool> list-row:source=="row";
+    private property <bool> paused:current && playing;
+    callback command(string);
+    height:lines.preferred-height;
+    lines:=VerticalLayout{
+        x:0;y:0;width:parent.width;height:self.preferred-height;spacing:2px;
+        if root.track || root.group:HorizontalLayout{
+            height:54px;spacing:3px;
+            MenuKey{icon:root.paused ? @image-url("../assets/pause.svg") : @image-url("../assets/play.svg");
+                caption:root.paused ? Words.t("Pause") : root.group ? Words.t("Play all") : Words.t("Play");hit=>{root.command("play");}}
+            if root.track && root.allow-next && !root.current && (!root.queue || root.item-index>0):MenuKey{
+                icon:@image-url("../assets/next.svg");caption:root.uk ? "Далі" : "Play next";hit=>{root.command("next");}}
+            if root.allow-queue && !root.queue && !root.current:MenuKey{icon:@image-url("../assets/queue.svg");caption:root.uk ? "У чергу" : "Queue";hit=>{root.command("queue");}}
+            if root.allow-fav && root.track:MenuKey{icon:@image-url("../assets/heart.svg");marked:root.favorite;
+                caption:root.favorite ? (root.uk ? "Прибрати" : "Unsave") : (root.uk ? "В обране" : "Favorite");hit=>{root.command("favorite");}}
+        }
+        if root.track || root.group:Divider{}
+        if !root.track && root.source!="page":MenuLine{
+            icon:@image-url("../assets/library.svg");
+            caption:root.kind=="album" ? (root.uk ? "Відкрити альбом" : "Open album") : root.group ? (root.uk ? "Відкрити плейліст" : "Open playlist") : Words.t("Open");
+            hit=>{root.command("browse");}}
+        if root.track && root.allow-list:MenuLine{icon:@image-url("../assets/plus.svg");caption:Words.t("Add to playlist");more:true;hit=>{root.command("lists");}}
+        if root.group || root.track:MenuLine{
+            icon:@image-url("../assets/download.svg");
+            caption:root.can-copy ? (root.uk ? (root.kind=="album" ? "Завантажити альбом у MP3" : root.group ? "Завантажити плейліст у MP3" : "Завантажити як MP3") : (root.kind=="album" ? "Download album as MP3" : root.group ? "Download playlist as MP3" : "Download as MP3"))
+                : root.track ? (root.uk ? "Вибрати файл для MP3…" : "Choose audio file for MP3…")
+                : (root.uk ? "Підключити музичну бібліотеку" : "Connect music library");
+            detail:root.can-copy ? (root.uk ? "Експорт у Завантаження › NkShawa (YouTube Music, SoundCloud, файли)" : "Export to Downloads › NkShawa (YouTube Music, SoundCloud, files)")
+                : root.track ? (root.uk ? "З комп’ютера або підключеного диска" : "From your computer or connected drive")
+                : (root.uk ? "Для експорту власних файлів" : "To export your own audio files");
+            more:!root.can-copy;
+            hit=>{root.command(root.track || root.can-copy ? "mp3" : "local");}}
+        if root.can-copy && (root.track || root.group):MenuLine{
+            icon:@image-url("../assets/library.svg");
+            caption:root.uk ? "Зберегти офлайн" : "Save for offline playback";
+            hit=>{root.command("copy");}}
+        if root.track || root.group:MenuLine{icon:@image-url("../assets/folder.svg");caption:Words.t("Downloads");hit=>{root.command("downloads");}}
+        if root.list-row:MenuLine{icon:@image-url("../assets/expand.svg");caption:root.uk ? "Збільшити обкладинку" : "View artwork";hit=>{root.command("cover");}}
+        if root.track && root.list-row && root.cloud:Divider{}
+        if root.track && root.list-row && root.cloud:MenuLine{icon:root.liked ? @image-url("../assets/thumb-on.svg") : @image-url("../assets/thumb.svg");
+            caption:root.busy ? Words.t("Updating…") : root.liked ? Words.t("Unlike on YouTube Music") : Words.t("Like on YouTube Music");disabled:root.busy;hit=>{root.command("rate");}}
+        if root.track && root.list-row && root.cloud:MenuLine{icon:@image-url("../assets/library.svg");caption:"YouTube Music  ·  "+Words.t("Library");more:true;hit=>{root.command("cloud");}}
+        if root.queue || (root.track && root.list-row && root.personal):MenuLine{icon:@image-url("../assets/minus.svg");danger:true;
+            caption:root.queue ? (root.uk ? "Прибрати з черги" : "Remove from queue") : Words.t("Remove from playlist");hit=>{root.command("remove");}}
+    }
+}

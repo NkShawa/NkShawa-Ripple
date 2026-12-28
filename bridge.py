@@ -20,8 +20,17 @@ IMPORT = BASE / "Import"
 IMPORT.mkdir(exist_ok=True)
 CACHE = BASE / "AudioCache"
 CACHE.mkdir(exist_ok=True, parents=True)
+OFFLINE = BASE / "Offline"
+OFFLINE.mkdir(exist_ok=True, parents=True)
+OFFLINE_INDEX = OFFLINE / "index.json"
+LYRICS_CACHE = BASE / "LyricsCache"
+LYRICS_CACHE.mkdir(exist_ok=True, parents=True)
+QUALITY_FILE = BASE / "audio_quality.txt"
 AUTH_PROFILE = BASE / "AuthBrowser"
 MUSIC = Path.home() / "Music"
+offline_lock = threading.RLock()
+innertube_http = requests.Session()
+innertube_http.trust_env = False
 
 db = sqlite3.connect(BASE / "catalog.sqlite3", check_same_thread=False, timeout=5)
 db.execute("create table if not exists pages (name text primary key, at integer, data text)")
@@ -61,7 +70,7 @@ def prune_audio():
         files = sorted(
             (p.stat().st_mtime, p.stat().st_size, p)
             for p in CACHE.iterdir()
-            if p.is_file() and not p.name.endswith('.tmp')
+            if p.is_file() and not p.name.endswith('.tmp') and p.name != 'sc_index.json'
         )
         size = 0
         for _, n, p in reversed(files):
@@ -81,6 +90,9 @@ pool = ThreadPoolExecutor(4)
 votes = ThreadPoolExecutor(1)
 streams = ThreadPoolExecutor(3)
 prefetches = ThreadPoolExecutor(1)
+exports = ThreadPoolExecutor(1)
+export_cancel_lock = threading.Lock()
+export_cancel_event = threading.Event()
 
 
 def emit(**data):
@@ -141,6 +153,11 @@ def cookie_dict(cookie_str):
     return out
 
 
+def extract_sapisid(cookie_str):
+    cookies = cookie_dict(cookie_str or '')
+    return cookies.get('__Secure-3PAPISID') or cookies.get('SAPISID') or cookies.get('__Secure-1PAPISID') or ''
+
+
 def build_browser_headers(cookie_str, authuser='0'):
     cookies = cookie_dict(cookie_str)
     sapisid = cookies.get('SAPISID') or cookies.get('__Secure-3PAPISID') or cookies.get('__Secure-1PAPISID')
@@ -174,15 +191,53 @@ class ProfileBusy(SessionUnavailable):
 
 def requires_signin(data):
     """Only a sign-in action in the main message means a rejected session."""
-    tabs = data.get('contents', {}).get('singleColumnBrowseResultsRenderer', {}).get('tabs', [])
-    for tab in tabs:
+    if not isinstance(data, dict):
+        return False
+    contents = data.get('contents') or {}
+    if not isinstance(contents, dict):
+        return False
+    browse = (contents.get('singleColumnBrowseResultsRenderer')
+              or contents.get('twoColumnBrowseResultsRenderer')
+              or {})
+    if not isinstance(browse, dict):
+        return False
+    containers = list(browse.get('tabs') or [])
+    secondary = browse.get('secondaryContents')
+    if isinstance(secondary, dict):
+        containers.append({'tabRenderer': {'content': secondary}})
+    for tab in containers:
+        if not isinstance(tab, dict):
+            continue
         content = tab.get('tabRenderer', {}).get('content', {})
+        if not isinstance(content, dict):
+            continue
         for section in content.get('sectionListRenderer', {}).get('contents', []):
+            if not isinstance(section, dict):
+                continue
             items = section.get('itemSectionRenderer', {}).get('contents', [section])
             for item in items:
+                if not isinstance(item, dict):
+                    continue
                 button = item.get('messageRenderer', {}).get('button', {}).get('buttonRenderer', {})
                 if 'signInEndpoint' in button.get('navigationEndpoint', {}):
                     return True
+    return False
+
+
+def is_logged_out(data):
+    if not isinstance(data, dict):
+        return False
+    ctx = data.get('responseContext') or {}
+    if isinstance(ctx, dict):
+        web = ctx.get('mainAppWebResponseContext') or {}
+        if isinstance(web, dict) and web.get('loggedOut') is True:
+            return True
+    err = data.get('error')
+    if isinstance(err, dict):
+        code = err.get('code')
+        status = str(err.get('status') or '').upper()
+        if code == 401 or status in ('UNAUTHENTICATED', 'LOGIN_REQUIRED'):
+            return True
     return False
 
 
@@ -228,6 +283,8 @@ class BrowserHttp(Http):
             with Http() as guest:
                 return guest.request(method, url, **kwargs)
         response = super().request(method, url, **kwargs)
+        # Keep cookie updates isolated from RequestsCookieJar across requests.
+        self.cookies.clear()
         if not response.cookies or not response.ok or response.history:
             return response
         target = urlsplit(response.url)
@@ -298,20 +355,37 @@ class YTMusic(BaseYTMusic):
         if stamp is not None:
             self.saved_profile = updated
             if cfg.get('mode') == 'browser':
-                from ytmusicapi.helpers import sapisid_from_cookie
-                self.base_headers['cookie'] = renewed
-                self.sapisid = sapisid_from_cookie(renewed)
+                sapisid = extract_sapisid(renewed)
+                if hasattr(self, 'base_headers') and isinstance(self.base_headers, dict):
+                    self.base_headers['cookie'] = renewed
+                    if sapisid:
+                        self.base_headers['authorization'] = get_authorization(f'{sapisid} https://music.youtube.com')
+                if sapisid:
+                    self.sapisid = sapisid
                 self._session.updates.clear()
             if getattr(local, 'yt', None) is self:
                 local.stamp = stamp
+        else:
+            if cfg.get('mode') == 'browser' and hasattr(self, '_session'):
+                self._session.updates.clear()
+            if getattr(local, 'yt', None) is self:
+                local.revision = -1
 
     def _send_request(self, endpoint, body, additionalParams=""):
         response = super()._send_request(endpoint, body, additionalParams)
         # YouTube can return HTTP 200 with a sign-in prompt instead of playlist data.
         # Catch it before the playlist parser raises a generic missing-header KeyError.
-        if endpoint == 'browse' and body.get('browseId') == 'VLLM' and requires_signin(response):
+        browse_id = str(body.get('browseId', '')) if endpoint == 'browse' and isinstance(body, dict) else ''
+        private_list = (browse_id in ('VLLM', 'FEmusic_history') or
+                        browse_id.startswith(('FEmusic_liked_', 'FEmusic_library_', 'FEmusic_upload')))
+        private_endpoint = (
+            private_list
+            or endpoint == 'account/account_menu'
+            or str(endpoint).startswith(('like/', 'subscription/', 'playlist/create', 'playlist/delete', 'browse/edit_playlist', 'feedback'))
+        )
+        if private_endpoint and (requires_signin(response) or is_logged_out(response)):
             raise SessionUnavailable()
-        if endpoint == 'browse' and str(body.get('browseId', '')).startswith('UC'):
+        if endpoint == 'browse' and browse_id.startswith('UC'):
             self.artist_counts = song_counts(response)
         self.save_session()
         return response
@@ -326,9 +400,15 @@ def session_config():
             cfg = store()
             if cfg is None and not (BASE / 'google.bin').is_file():
                 return None
-            if cfg and ((cfg.get('mode') == 'browser' and cfg.get('cookie'))
-                        or (cfg.get('token') and cfg.get('id') and cfg.get('secret'))):
-                return cfg
+            if isinstance(cfg, dict):
+                if (cfg.get('mode') == 'browser' and cfg.get('cookie')) or (
+                    cfg.get('token') and cfg.get('id') and cfg.get('secret')
+                ):
+                    return cfg
+                raise SessionUnavailable()
+        except SessionUnavailable as exc:
+            if type(exc) is SessionUnavailable:
+                raise
         except (OSError, ValueError, TypeError, AttributeError):
             pass
     raise ProfileBusy()
@@ -338,7 +418,7 @@ def change_account(pack, label, expected=None):
     global revision
     with session_lock:
         if expected is not None and expected != revision:
-            return
+            return False
         with profile_writer():
             if pack is None:
                 (BASE / 'google.bin').unlink(missing_ok=True)
@@ -349,6 +429,7 @@ def change_account(pack, label, expected=None):
             db.execute('delete from pages')
             db.commit()
         emit(op='account', revision=revision, auth=bool(pack), msg=label, account=(pack or {}).get('account', ''))
+        return True
 
 
 def ready():
@@ -356,9 +437,24 @@ def ready():
         try:
             cfg = session_config()
             emit(op='ready', revision=revision, auth=bool(cfg), account=(cfg or {}).get('account', ''))
-        except SessionUnavailable:
+        except ProfileBusy:
             # Let the next account request retry without replacing the protected file.
             emit(op='ready', revision=revision, auth=True, account='', retry_profile=True)
+        except SessionUnavailable:
+            emit(op='ready', revision=revision, auth=True, account='', reauth=True)
+
+
+def reset_local_client():
+    yt = getattr(local, 'yt', None)
+    sess = getattr(yt, '_session', None)
+    if sess is not None and hasattr(sess, 'close'):
+        try:
+            sess.close()
+        except Exception:
+            pass
+    local.yt = None
+    local.revision = -1
+    local.stamp = None
 
 
 def api():
@@ -375,10 +471,14 @@ def api():
             options = dict(auth=build_browser_headers(cfg['cookie'], cfg.get('authuser', '0')))
         else:
             options = dict(
-                auth=cfg['token'],
+                auth=dict(cfg['token']),
                 oauth_credentials=OAuthCredentials(cfg['id'], cfg['secret'], session=Http()),
             )
     yt = YTMusic(location='UA', requests_session=http, **options)
+    if cfg and cfg.get('mode') == 'browser' and isinstance(yt, BaseYTMusic):
+        sapisid = extract_sapisid(cfg['cookie'])
+        if sapisid:
+            yt.sapisid = sapisid
     yt.saved_profile, yt.profile_revision = cfg, rev
     with session_lock:
         if rev != revision:
@@ -564,7 +664,45 @@ def offline():
                 continue
 
 
+def load_offline_index():
+    with offline_lock:
+        if OFFLINE_INDEX.is_file():
+            try:
+                data = json.loads(OFFLINE_INDEX.read_text(encoding='utf-8'))
+                if isinstance(data, dict):
+                    return data
+            except Exception:
+                pass
+        return {}
+
+
+def save_offline_index(idx):
+    with offline_lock:
+        tmp = OFFLINE_INDEX.with_suffix('.tmp')
+        tmp.write_text(json.dumps(idx, ensure_ascii=False), encoding='utf-8')
+        tmp.replace(OFFLINE_INDEX)
+
+
 def imported():
+    # Include permanently pinned offline tracks first so they are always browsable without internet.
+    idx = load_offline_index()
+    for vid, meta in idx.items():
+        if not re.fullmatch(r'[\w-]{11}', str(vid)):
+            continue
+        if any((OFFLINE / f'{vid}.{ext}').is_file() for ext in ('m4a', 'mp3', 'ogg', 'aac', 'wav')):
+            yield {
+                'id': vid,
+                'kind': 'song',
+                'source': meta.get('source') or ('SoundCloud' if vid.startswith('sc_') else 'YouTube Music'),
+                'title': str(meta.get('title') or vid)[:220],
+                'artist': str(meta.get('artist') or '')[:180],
+                'album': str(meta.get('album') or '')[:180],
+                'artist_id': str(meta.get('artist_id') or ''),
+                'duration': int(meta.get('duration') or 0),
+                'art': str(meta.get('art') or ''),
+                'url': str(meta.get('url') or ''),
+                'replay_db': float(meta.get('replay_db') or 0.0),
+            }
     for f in IMPORT.rglob('*.csv'):
         try:
             with f.open(encoding='utf-8-sig', newline='') as file:
@@ -837,19 +975,27 @@ def query(kind, value, language="en"):
         return get_artist_page(yt, value, language)
     if kind == 'playlist':
         return [item(t) for t in yt.get_playlist(value, limit=250).get('tracks', [])]
+    if kind == 'playlist' and value in ('LM', 'VLLM') and not (BASE / 'google.bin').is_file():
+        raise SessionUnavailable()
     if kind == 'library':
-        if not (BASE / 'google.bin').exists():
-            return []  # Guest library must never enumerate the music folders
+        if not (BASE / 'google.bin').is_file():
+            raise SessionUnavailable()
         return (
             [item(t, 'playlist') for t in yt.get_library_playlists(limit=90)]
             + [item(t, 'album') for t in yt.get_library_albums(limit=90)]
             + [item(t, 'artist') for t in yt.get_library_artists(limit=80)]
         )
     if kind == 'uploads':
+        if not (BASE / 'google.bin').is_file():
+            raise SessionUnavailable()
         return [item(t) for t in yt.get_library_upload_songs(limit=250)]
     if kind == 'songs':
+        if not (BASE / 'google.bin').is_file():
+            raise SessionUnavailable()
         return [item(t) for t in yt.get_library_songs(limit=250)]
     if kind == 'history':
+        if not (BASE / 'google.bin').is_file():
+            raise SessionUnavailable()
         return [item(t) for t in yt.get_history()[:140]]
     raise ValueError('unknown')
 
@@ -858,6 +1004,83 @@ def query(kind, value, language="en"):
 
 class StreamCancelled(Exception):
     pass
+
+
+consecutive_stream_errors = 0
+last_error_update_check = 0.0
+
+GOOGLE_AUTH_COOKIE_NAMES = frozenset({
+    'SAPISID', '__Secure-1PAPISID', '__Secure-3PAPISID',
+    'SID', '__Secure-1PSID', '__Secure-3PSID',
+    '__Secure-1PSIDTS', '__Secure-3PSIDTS',
+    'HSID', 'SSID', 'APISID', 'LOGIN_INFO', 'ACCOUNT_CHOOSER',
+})
+
+
+def get_audio_quality():
+    try:
+        if QUALITY_FILE.is_file():
+            q = QUALITY_FILE.read_text(encoding='utf-8').strip().lower()
+            if q in ('low', 'medium', 'high'):
+                return q
+    except OSError:
+        pass
+    q = (os.getenv('NKSHAWA_AUDIO_QUALITY') or 'high').strip().lower()
+    return q if q in ('low', 'medium', 'high') else 'high'
+
+
+def set_audio_quality(quality):
+    q = str(quality or 'high').strip().lower()
+    if q not in ('low', 'medium', 'high'):
+        q = 'high'
+    try:
+        QUALITY_FILE.write_text(q, encoding='utf-8')
+    except OSError:
+        pass
+    return q
+
+
+def select_audio_formats(quality=None):
+    """Return (primary, fallback) yt-dlp format strings for the requested quality tier."""
+    q = (quality or get_audio_quality()).strip().lower()
+    if q == 'low':
+        return (
+            'bestaudio[abr<=72][ext=m4a]/bestaudio[abr<=72][acodec!=opus]/worstaudio[ext=m4a]/bestaudio[ext=m4a]',
+            'bestaudio[abr<=96]/worstaudio/bestaudio',
+        )
+    if q == 'medium':
+        return (
+            'bestaudio[abr<=136][ext=m4a]/bestaudio[abr<=136][acodec!=opus]/bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]',
+            'bestaudio[abr<=144]/bestaudio[ext=m4a]/best[ext=mp4]',
+        )
+    return (
+        'bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]/bestaudio[ext=mp3]/bestaudio[ext=ogg]/bestaudio[acodec!=opus]',
+        'bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]/best[ext=mp4][acodec^=mp4a]/best[ext=mp4]',
+    )
+
+
+def collect_auth_cookies(all_cookies):
+    """Merge .youtube.com cookies with essential .google.com session cookies (.youtube.com wins)."""
+    merged = {}
+    for c in all_cookies or ():
+        dom = (c.get('domain') or '').lower()
+        name = c.get('name') or ''
+        if not name:
+            continue
+        if dom.endswith('google.com') and name in GOOGLE_AUTH_COOKIE_NAMES:
+            merged.setdefault(name, c.get('value', ''))
+        elif dom.endswith('youtube.com'):
+            merged[name] = c.get('value', '')
+    return merged
+
+
+def is_rate_or_bot_error(exc):
+    text = str(exc or '').lower()
+    if 'http error 429' in text or 'too many requests' in text:
+        return 'rate'
+    if 'sign in to confirm' in text or 'not a bot' in text:
+        return 'bot'
+    return ''
 
 
 def is_stale_stream(seq):
@@ -883,22 +1106,127 @@ def write_netscape_cookies(cookie_str, path):
 
 
 def cached_audio(vid):
-    for ext in ('m4a', 'mp3', 'ogg', 'aac', 'wav'):
-        p = CACHE / f'{vid}.{ext}'
-        if p.is_file() and p.stat().st_size > 8192:
-            try:
-                os.utime(p, None)
-            except OSError:
-                pass
-            return p
+    for folder in (OFFLINE, CACHE):
+        for ext in ('m4a', 'mp3', 'ogg', 'aac', 'wav'):
+            p = folder / f'{vid}.{ext}'
+            if p.is_file() and p.stat().st_size > 8192:
+                if folder is CACHE:
+                    try:
+                        os.utime(p, None)
+                    except OSError:
+                        pass
+                return p
     return None
 
 
-def resolve_audio(vid, seq=None):
-    global active_streams
-    if not re.fullmatch(r'[A-Za-z0-9_-]{11}', vid):
+def fast_innertube_resolve(vid, seq=None, cancel_event=None):
+    """Fast direct InnerTube ANDROID_VR audio stream resolver (~0.4-0.8s vs ~3.5s yt-dlp+deno).
+    Returns (Path, duration_sec) on direct unencrypted URL hit, or None to fall back to yt-dlp.
+    """
+    if cancel_event is not None and cancel_event.is_set():
+        raise StreamCancelled()
+    if vid.startswith('sc_') or is_stale_stream(seq):
+        return None
+    payload = {
+        'videoId': vid,
+        'contentCheckOk': True,
+        'racyCheckOk': True,
+        'context': {
+            'client': {
+                'clientName': 'ANDROID_VR',
+                'clientVersion': '1.60.19',
+                'androidSdkVersion': 32,
+                'userAgent': 'com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip',
+                'hl': 'en',
+                'gl': 'US',
+                'osName': 'Android',
+                'osVersion': '12L',
+            }
+        },
+    }
+    headers = {
+        'Content-Type': 'application/json',
+        'X-YouTube-Client-Name': '28',
+        'X-YouTube-Client-Version': '1.60.19',
+        'User-Agent': payload['context']['client']['userAgent'],
+    }
+    resp = innertube_http.post(
+        'https://www.youtube.com/youtubei/v1/player?prettyPrint=false',
+        json=payload,
+        headers=headers,
+        timeout=(3.5, 6.0),
+    )
+    if resp.status_code != 200:
+        return None
+    data = resp.json()
+    if (data.get('playabilityStatus') or {}).get('status') != 'OK':
+        return None
+    formats = (data.get('streamingData') or {}).get('adaptiveFormats') or []
+    mp4a = [
+        f for f in formats
+        if f.get('url')
+        and 'audio/mp4' in (f.get('mimeType') or '')
+        and 'signatureCipher' not in f
+    ]
+    if not mp4a:
+        return None
+    q = get_audio_quality()
+    mp4a.sort(key=lambda f: int(f.get('bitrate') or 0))
+    if q == 'low':
+        chosen = mp4a[0]
+    elif q == 'medium':
+        mid = [f for f in mp4a if int(f.get('bitrate') or 0) <= 148000]
+        chosen = mid[-1] if mid else mp4a[0]
+    else:
+        chosen = mp4a[-1]
+
+    stream_url = chosen['url']
+    tid = threading.get_ident()
+    tmp = CACHE / f'.fast.{vid}.{tid}.tmp'
+    try:
+        with innertube_http.get(
+            stream_url,
+            headers={'User-Agent': headers['User-Agent']},
+            stream=True,
+            timeout=(3.5, 14.0),
+        ) as dl:
+            if dl.status_code not in (200, 206):
+                return None
+            total = 0
+            with tmp.open('wb') as out:
+                for chunk in dl.iter_content(chunk_size=262144):
+                    if cancel_event is not None and cancel_event.is_set():
+                        raise StreamCancelled()
+                    if is_stale_stream(seq):
+                        raise StreamCancelled()
+                    if seq is None and cancel_event is None:
+                        with stream_locks_guard:
+                            if active_streams > 0:
+                                raise StreamCancelled()
+                    if chunk:
+                        out.write(chunk)
+                        total += len(chunk)
+        if total < 4096:
+            tmp.unlink(missing_ok=True)
+            return None
+        dest = CACHE / f'{vid}.m4a'
+        tmp.replace(dest)
+        dur = int((data.get('videoDetails') or {}).get('lengthSeconds') or 0)
+        images.submit(prune_audio)
+        return dest, dur
+    except StreamCancelled:
+        tmp.unlink(missing_ok=True)
+        raise
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        return None
+
+
+def resolve_audio(vid, seq=None, cancel_event=None):
+    global active_streams, consecutive_stream_errors, last_error_update_check
+    if not re.fullmatch(r'([A-Za-z0-9_-]{11}|sc_[A-Za-z0-9_-]{1,64})', vid):
         raise ValueError('Некоректний Video ID')
-    if is_stale_stream(seq):
+    if (cancel_event is not None and cancel_event.is_set()) or is_stale_stream(seq):
         raise StreamCancelled()
     hit = cached_audio(vid)
     if hit:
@@ -915,11 +1243,19 @@ def resolve_audio(vid, seq=None):
             active_streams += 1
     try:
         with lock:
-            if is_stale_stream(seq):
+            if (cancel_event is not None and cancel_event.is_set()) or is_stale_stream(seq):
                 raise StreamCancelled()
             hit = cached_audio(vid)
             if hit:
                 return hit, 0
+
+            # Fast path: direct InnerTube ANDROID_VR stream (~0.4-0.8s) before spawning yt-dlp + deno.
+            if not vid.startswith('sc_'):
+                fast_hit = fast_innertube_resolve(vid, seq=seq, cancel_event=cancel_event)
+                if fast_hit is not None:
+                    with stream_locks_guard:
+                        consecutive_stream_errors = 0
+                    return fast_hit
 
             cookie = get_auth_cookie()
             tid = threading.get_ident()
@@ -933,21 +1269,23 @@ def resolve_audio(vid, seq=None):
                         cookiefile = None
 
                 def hook(_d):
-                    if is_stale_stream(seq):
+                    if (cancel_event is not None and cancel_event.is_set()) or is_stale_stream(seq):
                         raise StreamCancelled()
-                    if seq is None:
+                    if seq is None and cancel_event is None:
                         with stream_locks_guard:
                             if active_streams > 0:
                                 raise StreamCancelled()
 
                 if vid.startswith('sc_'):
-                    sc_idx_path = CACHE / 'sc_index.json'
                     sc_url = ''
-                    if sc_idx_path.is_file():
-                        try:
-                            sc_url = json.loads(sc_idx_path.read_text(encoding='utf-8')).get(vid, '')
-                        except Exception:
-                            sc_url = ''
+                    for sc_idx_path in (BASE / 'sc_index.json', CACHE / 'sc_index.json'):
+                        if sc_idx_path.is_file():
+                            try:
+                                sc_url = json.loads(sc_idx_path.read_text(encoding='utf-8')).get(vid, '')
+                            except Exception:
+                                sc_url = ''
+                        if sc_url:
+                            break
                     if not sc_url:
                         raise RuntimeError('Трек SoundCloud не знайдено в індексі. Повтори пошук.')
                     url = sc_url
@@ -1001,8 +1339,7 @@ def resolve_audio(vid, seq=None):
                         base_opts['js_runtimes'] = {'deno': {'path': deno_path}}
                         base_opts['remote_components'] = ['ejs:github']
 
-                    fmt_primary = 'bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]/bestaudio[ext=mp3]/bestaudio[ext=ogg]/bestaudio[acodec!=opus]'
-                    fmt_fallback = 'bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]/best[ext=mp4][acodec^=mp4a]/best[ext=mp4]'
+                    fmt_primary, fmt_fallback = select_audio_formats()
 
                     attempts = []
                     if cookiefile:
@@ -1012,7 +1349,7 @@ def resolve_audio(vid, seq=None):
 
                 last_error = None
                 for fmt, extra in attempts:
-                    if is_stale_stream(seq):
+                    if (cancel_event is not None and cancel_event.is_set()) or is_stale_stream(seq):
                         raise StreamCancelled()
                     tmp_stem = CACHE / f'.{vid}.{tid}'
                     opts = dict(base_opts, format=fmt, outtmpl=str(tmp_stem) + '.%(ext)s', **extra)
@@ -1031,6 +1368,8 @@ def resolve_audio(vid, seq=None):
                         dest = CACHE / f'{vid}.{ext}'
                         downloaded.replace(dest)
                         duration = int(info.get('duration') or 0)
+                        with stream_locks_guard:
+                            consecutive_stream_errors = 0
                         images.submit(prune_audio)
                         return dest, duration
                     except StreamCancelled:
@@ -1045,6 +1384,22 @@ def resolve_audio(vid, seq=None):
                             downloaded.unlink(missing_ok=True)
                         for leftover in CACHE.glob(f'.{vid}.{tid}.*'):
                             leftover.unlink(missing_ok=True)
+                        kind = is_rate_or_bot_error(exc)
+                        if kind == 'rate':
+                            raise RuntimeError('YouTube Music тимчасово обмежив запити (429). Зачекай хвилину й спробуй ще раз.') from exc
+                if not vid.startswith('sc_'):
+                    trigger_update = False
+                    with stream_locks_guard:
+                        consecutive_stream_errors += 1
+                        now_m = time.monotonic()
+                        if consecutive_stream_errors >= 2 and now_m - last_error_update_check > 900:
+                            last_error_update_check = now_m
+                            consecutive_stream_errors = 0
+                            trigger_update = True
+                    if trigger_update:
+                        threading.Thread(target=maybe_update_ytdlp, kwargs={'force': True}, daemon=True).start()
+                    if is_rate_or_bot_error(last_error) == 'bot':
+                        raise RuntimeError('YouTube попросив підтвердити акаунт. Онови вхід у Google в налаштуваннях.') from last_error
                 raise last_error or RuntimeError('Не вдалося отримати аудіопотік YouTube Music.')
             finally:
                 ck_path.unlink(missing_ok=True)
@@ -1219,24 +1574,69 @@ def cdp_get_cookies(ws_url):
     return []
 
 
-def verify_and_save_cookie(cookie_str, authuser='0'):
+def is_music_page_url(url):
+    p = urlsplit(str(url or ''))
+    return p.scheme == 'https' and (p.hostname or '').lower() == 'music.youtube.com'
+
+
+def filter_browser_cookies(all_cookies):
+    """Collect non-expired, safe YouTube/Google auth cookies for browser sign-in."""
+    now = time.time()
+    merged = {}
+    for c in all_cookies or ():
+        if not isinstance(c, dict):
+            continue
+        dom = str(c.get('domain') or '').lower()
+        name = str(c.get('name') or '')
+        val = c.get('value')
+        if not name or val is None:
+            continue
+        val = str(val)
+        if not val or any(ch in val for ch in ';\r\n') or any(ch in name for ch in '=;\r\n'):
+            continue
+        exp = c.get('expires')
+        if isinstance(exp, (int, float)) and exp > 0 and exp < now:
+            continue
+        if dom in ('google.com', '.google.com') and name in GOOGLE_AUTH_COOKIE_NAMES:
+            merged.setdefault(name, val)
+        elif dom in ('youtube.com', '.youtube.com', 'music.youtube.com', '.music.youtube.com'):
+            merged[name] = val
+    return merged
+
+
+def verify_and_save_cookie(cookie_str, authuser='0', expected_token=None):
     rev = revision
     headers = build_browser_headers(cookie_str, authuser)
     http = BrowserHttp()
     yt = YTMusic(location='UA', auth=headers, requests_session=http)
+    if isinstance(yt, BaseYTMusic):
+        sapisid = extract_sapisid(cookie_str)
+        if sapisid:
+            yt.sapisid = sapisid
     account_name = ''
     try:
         info = yt.get_account_info()
         account_name = (info or {}).get('accountName') or ''
-    except Exception:
-        pass
-    if not account_name:
-        # The library endpoint can return [] for signed-out users too.
-        snapshot = yt.get_liked_songs(limit=1)
-        if not isinstance(snapshot, dict) or not isinstance(snapshot.get('tracks'), list):
-            raise SessionUnavailable()
+    except (requests.RequestException, SessionUnavailable):
+        raise
+    except Exception as exc:
+        if needs_login(exc):
+            raise SessionUnavailable() from exc
+    # Always verify a private library endpoint so expired or partial cookies cannot pass.
+    snapshot = yt.get_liked_songs(limit=1)
+    if not isinstance(snapshot, dict) or not isinstance(snapshot.get('tracks'), list):
+        raise SessionUnavailable()
     label = f'Підключено Google · {account_name}' if account_name else 'Підключено Google'
-    change_account(dict(mode='browser', cookie=http.renewed(cookie_str), authuser=str(authuser or '0'), account=account_name), label, rev)
+    profile = dict(mode='browser', cookie=http.renewed(cookie_str),
+                   authuser=str(authuser or '0'), account=account_name)
+    if expected_token is None:
+        return change_account(profile, label, rev)
+    # Cancellation and commit must agree on which login owns this response.
+    # All network calls above have already finished before we enter this lock.
+    with login_proc_lock:
+        if expected_token != login_token:
+            return False
+        return change_account(profile, label, rev)
 
 
 def parse_cookie_input(raw):
@@ -1251,12 +1651,20 @@ def parse_cookie_input(raw):
             if isinstance(data, dict):
                 lower = {k.lower(): v for k, v in data.items()}
                 if 'cookie' in lower:
-                    return str(lower['cookie']).strip(), str(lower.get('x-goog-authuser', '0')).strip()
+                    cookie_val = str(lower['cookie']).strip()
+                    if any(ch in cookie_val for ch in '\r\n'):
+                        raise ValueError('Некоректний формат cookies.')
+                    return cookie_val, str(lower.get('x-goog-authuser', '0')).strip()
             elif isinstance(data, list):
+                if any(isinstance(c, dict) and c.get('domain') for c in data):
+                    merged = filter_browser_cookies(data)
+                    if merged:
+                        return '; '.join(f'{k}={v}' for k, v in merged.items()), '0'
                 pairs = [
                     f"{c['name']}={c['value']}"
                     for c in data
                     if isinstance(c, dict) and c.get('name') and c.get('value') is not None
+                    and not any(ch in str(c['value']) for ch in ';\r\n')
                 ]
                 if pairs:
                     return '; '.join(pairs), '0'
@@ -1284,6 +1692,8 @@ def parse_cookie_input(raw):
     # Case 3: Raw Cookie string (with or without leading "Cookie: ")
     if raw.lower().startswith('cookie:'):
         raw = raw.split(':', 1)[1].strip()
+    if any(ch in raw for ch in '\r\n'):
+        raise ValueError('Некоректний формат cookies.')
     return raw, authuser
 
 
@@ -1296,6 +1706,7 @@ def cancel_browser_login():
     if p and p.poll() is None:
         try:
             p.terminate()
+            p.wait(timeout=2)
         except Exception:
             pass
 
@@ -1336,48 +1747,88 @@ def login_browser():
     until = started_at + 360
     cdp_seen = False
     cdp_miss = 0
+    rejected_fps = set()
+    prompted_relogin = False
     try:
         while time.monotonic() < until:
             with login_proc_lock:
                 if my_token != login_token:
                     return
-            if not cdp_seen and proc.poll() is not None and time.monotonic() - started_at > 8:
+            if proc.poll() is not None and (cdp_seen or time.monotonic() - started_at > 8):
                 return emit(op='login', msg='Вікно входу закрито до завершення авторизації.')
             try:
                 targets = requests.get(f'http://127.0.0.1:{port}/json', timeout=2).json()
                 cdp_seen = True
                 cdp_miss = 0
-                ws = next(
+                page = next(
                     (
-                        t.get('webSocketDebuggerUrl')
+                        t
                         for t in targets
                         if t.get('type') == 'page' and t.get('webSocketDebuggerUrl')
+                        and is_music_page_url(t.get('url'))
                     ),
                     None,
                 )
-                if ws:
-                    all_cookies = cdp_get_cookies(ws)
-                    yt_cookies = {}
-                    for c in all_cookies:
-                        dom = (c.get('domain') or '').lower()
-                        if dom.endswith('youtube.com'):
-                            yt_cookies[c['name']] = c['value']
-                    has_sapisid = any(k in yt_cookies for k in ('SAPISID', '__Secure-3PAPISID', '__Secure-1PAPISID'))
-                    has_sid = any(k in yt_cookies for k in ('SID', '__Secure-3PSID', '__Secure-1PSID'))
-                    if has_sapisid and has_sid:
-                        cookie_str = '; '.join(f'{k}={v}' for k, v in yt_cookies.items())
-                        emit(op='login', msg='Перевіряю сесію YouTube Music…')
-                        verify_and_save_cookie(cookie_str, '0')
-                        try:
-                            proc.terminate()
-                        except Exception:
-                            pass
-                        return
+                ws = page.get('webSocketDebuggerUrl') if page else None
+                all_cookies = cdp_get_cookies(ws) if ws else []
             except Exception:
                 if cdp_seen:
                     cdp_miss += 1
                     if cdp_miss >= 3:
                         return emit(op='login', msg='Вікно входу закрито до завершення авторизації.')
+                time.sleep(1.0)
+                continue
+
+            if ws:
+                yt_cookies = filter_browser_cookies(all_cookies)
+                has_sapisid = any(k in yt_cookies for k in ('SAPISID', '__Secure-3PAPISID', '__Secure-1PAPISID'))
+                has_sid = any(k in yt_cookies for k in ('SID', '__Secure-3PSID', '__Secure-1PSID'))
+                if has_sapisid and has_sid:
+                    cookie_str = '; '.join(f'{k}={v}' for k, v in yt_cookies.items())
+                    fp = hashlib.sha256(cookie_str.encode()).hexdigest()
+                    if fp in rejected_fps:
+                        if not prompted_relogin:
+                            emit(op='login', msg='Відкрито вікно Google / YouTube Music. Увійди в акаунт — підключення завершиться автоматично…')
+                            prompted_relogin = True
+                        time.sleep(1.0)
+                        continue
+                    time.sleep(1.2)
+                    with login_proc_lock:
+                        if my_token != login_token:
+                            return
+                    try:
+                        refreshed = filter_browser_cookies(cdp_get_cookies(ws))
+                        if refreshed:
+                            yt_cookies = refreshed
+                            cookie_str = '; '.join(f'{k}={v}' for k, v in yt_cookies.items())
+                            fp = hashlib.sha256(cookie_str.encode()).hexdigest()
+                    except Exception:
+                        pass
+                    if fp in rejected_fps:
+                        time.sleep(1.0)
+                        continue
+                    emit(op='login', msg='Перевіряю сесію YouTube Music…')
+                    try:
+                        saved = verify_and_save_cookie(cookie_str, '0', expected_token=my_token)
+                        if saved:
+                            try:
+                                proc.terminate()
+                            except Exception:
+                                pass
+                        return
+                    except (requests.Timeout, requests.ConnectionError):
+                        emit(op='login', msg='Немає з’єднання з інтернетом')
+                        time.sleep(2.0)
+                        continue
+                    except Exception as exc:
+                        if isinstance(exc, (SessionUnavailable, ValueError)) or needs_login(exc):
+                            rejected_fps.add(fp)
+                            prompted_relogin = True
+                            emit(op='login', msg='Увійди в акаунт Google у відкритому вікні та заверши вхід.')
+                        else:
+                            emit(op='login', msg='Не вдалося підтвердити вхід. Повтори спробу.')
+                        time.sleep(1.2)
+                        continue
             time.sleep(1.0)
         emit(op='login', msg='Час очікування входу вичерпано. Спробуй ще раз.')
     finally:
@@ -1395,11 +1846,23 @@ def login_cookie(req):
     try:
         cookie_str, authuser = parse_cookie_input(req.get('cookie', ''))
         emit(op='login', msg='Перевіряю Cookie у YouTube Music…')
-        verify_and_save_cookie(cookie_str, authuser)
-    except SessionUnavailable:
-        emit(op='login', msg='Перевір вхід у Google.')
-    except Exception:
-        emit(op='login', msg='Не вдалося підтвердити вхід. Повтори спробу.')
+        if verify_and_save_cookie(cookie_str, authuser):
+            cancel_browser_login()
+    except requests.Timeout:
+        emit(op='login', msg='YouTube Music не відповідає. Спробуй ще раз.')
+    except requests.ConnectionError:
+        emit(op='login', msg='Немає з’єднання з інтернетом')
+    except ValueError as exc:
+        msg = str(exc)
+        if msg in ('Порожнє поле cookies.', 'У cookies відсутній SAPISID — переконайся, що ти увійшов в акаунт Google.'):
+            emit(op='login', msg=msg)
+        else:
+            emit(op='login', msg='Не вдалося підтвердити вхід. Повтори спробу.')
+    except Exception as exc:
+        if needs_login(exc):
+            emit(op='login', msg='Перевір вхід у Google.')
+        else:
+            emit(op='login', msg='Не вдалося підтвердити вхід. Повтори спробу.')
 
 
 def login_oauth(req):
@@ -1415,15 +1878,22 @@ def login_oauth(req):
         time.sleep(wait)
         if rev != revision:
             return
-        t = cred.token_from_code(code['device_code'])
+        try:
+            t = cred.token_from_code(code['device_code'])
+        except (requests.Timeout, requests.ConnectionError):
+            continue
         if t.get('access_token') and t.get('refresh_token'):
             t = {k: v for k, v in t.items() if k in ('access_token', 'refresh_token', 'scope', 'expires_in', 'token_type')}
             t['expires_at'] = int(time.time()) + int(t['expires_in'])
-            return change_account(dict(mode='oauth', id=ident, secret=secret, token=t), 'Підключено Google', rev)
+            if change_account(dict(mode='oauth', id=ident, secret=secret, token=t), 'Підключено Google', rev):
+                cancel_browser_login()
+            return
         if t.get('error') == 'slow_down':
             wait += 5
         elif t.get('error') != 'authorization_pending':
             break
+    if rev != revision:
+        return
     emit(op='login', msg='Підключення скасовано або код прострочено')
 
 
@@ -1443,13 +1913,16 @@ def liked_snapshot(yt):
 
 
 def needs_login(exc):
-    if isinstance(exc, ProfileBusy):
+    if isinstance(exc, (ProfileBusy, requests.Timeout, requests.ConnectionError)):
         return False
     text = str(exc).lower()
+    status = getattr(getattr(exc, 'response', None), 'status_code', None)
     return (isinstance(exc, SessionUnavailable)
-            or getattr(getattr(exc, 'response', None), 'status_code', None) == 401
+            or status == 401
             or any(key in text for key in ('http 401', 'login_required', 'invalid_grant',
-                                            'unauthenticated', 'request is missing required authentication')))
+                                            'invalid_token', 'token has been expired or revoked',
+                                            'unauthenticated', 'request is missing required authentication',
+                                            'missing sapisid', 'відсутній sapisid')))
 
 
 def handle_ratings(r, rev):
@@ -1461,6 +1934,8 @@ def handle_ratings(r, rev):
     try:
         if rev != revision:
             return
+        if not change and r.get('revision') is not None and r.get('revision') != rev:
+            return
         if not (BASE / 'google.bin').is_file():
             raise SessionUnavailable()
         if change and not (type(seq) is int and seq > 0 and type(r.get('liked')) is bool
@@ -1468,7 +1943,7 @@ def handle_ratings(r, rev):
                            and isinstance(vid, str) and VIDEO_ID.fullmatch(vid)):
             raise ValueError('invalid rating')
         if refresh or (listing and r.get('refresh')):
-            local.revision = -1
+            reset_local_client()
         yt = api()
         if rev != revision:
             return
@@ -1485,7 +1960,7 @@ def handle_ratings(r, rev):
                 return
             # Re-open the current profile once. Retry the read, never the mutation.
             time.sleep(0.8)
-            local.revision = -1
+            reset_local_client()
             yt = api()
             if rev != revision:
                 return
@@ -1512,8 +1987,8 @@ def handle_ratings(r, rev):
             if rev != revision:
                 return
             reauth = needs_login(exc)
-            if reauth:
-                local.revision = -1
+            if reauth or isinstance(exc, (requests.ConnectionError, requests.Timeout)):
+                reset_local_client()
             if listing and reauth:
                 emit(op='error', task='ratings', revision=rev, reauth=True)
             emit(op='error', task=k, seq=seq, id=vid, revision=rev, reauth=reauth, refresh=refresh,
@@ -1841,12 +2316,43 @@ def stations_command(r):
         emit(op='error', task=op, seq=seq)
 
 
+def lyrics_cache_path(key):
+    digest = hashlib.sha256(key.encode('utf-8')).hexdigest()[:24]
+    return LYRICS_CACHE / f'{digest}.json'
+
+
+def read_cached_lyrics(key):
+    p = lyrics_cache_path(key)
+    if p.is_file():
+        try:
+            data = json.loads(p.read_text(encoding='utf-8'))
+            if isinstance(data, dict) and data.get('lyrics'):
+                return data
+        except Exception:
+            pass
+    return None
+
+
+def write_cached_lyrics(key, text, credit):
+    if not text or text == 'Для цієї пісні немає тексту.':
+        return
+    try:
+        p = lyrics_cache_path(key)
+        p.write_text(json.dumps({'lyrics': text, 'credit': credit}, ensure_ascii=False), encoding='utf-8')
+    except OSError:
+        pass
+
+
 def lookup_synced(r):
     # Explicit opt-in only. No user session, video ID or playback data.
     title, artist = r.get('title', '').strip(), r.get('artist', '').strip()
     duration = float(r.get('duration') or 0)
     if not title or not artist or duration <= 0:
         return ''
+    cache_key = f'lrclib:{title.casefold()}:{artist.casefold()}:{int(round(duration))}'
+    cached = read_cached_lyrics(cache_key)
+    if cached:
+        return cached['lyrics']
     response = requests.get(
         'https://lrclib.net/api/search',
         params={'track_name': title, 'artist_name': artist},
@@ -1866,6 +2372,8 @@ def lookup_synced(r):
         lrc = entry.get('syncedLyrics') or ''
         if delta <= margin and len(lrc) <= 200000 and re.search(r'(?m)^\[\d+:[0-5]\d(?:\.\d+)?\].*\S', lrc):
             best, margin = lrc, delta
+    if best:
+        write_cached_lyrics(cache_key, best, 'LRCLIB')
     return best
 
 
@@ -1904,11 +2412,88 @@ def skip_ranges(video, length):
     return merged if sum(b-a for a,b in merged)<length*0.85 else []
 
 
+def handle_export_fetch(vid, req_id, cancel_event):
+    try:
+        path, _ = resolve_audio(vid, seq=None, cancel_event=cancel_event)
+        emit(op='export_fetch', req=req_id, id=vid, path=str(path))
+    except StreamCancelled:
+        emit(op='export_fetch', req=req_id, id=vid, cancelled=True)
+    except Exception as exc:
+        emit(op='export_fetch', req=req_id, id=vid, error=str(exc) or 'Download failed')
+
+
+def pin_offline_worker(items):
+    idx = load_offline_index()
+    valid = [
+        it for it in (items or [])
+        if isinstance(it, dict) and re.fullmatch(r'([A-Za-z0-9_-]{11}|sc_[A-Za-z0-9_-]{1,64})', str(it.get('id') or ''))
+    ]
+    total = len(valid)
+    if total == 0:
+        emit(op='offline_status', pinned=len(idx), done=0, total=0, msg='Немає онлайн-треків для збереження офлайн.')
+        return
+    saved = 0
+    keep_running = threading.Event()
+    for pos, it in enumerate(valid, 1):
+        vid = str(it['id'])
+        try:
+            existing = next((OFFLINE / f'{vid}.{e}' for e in ('m4a', 'mp3', 'ogg', 'aac', 'wav') if (OFFLINE / f'{vid}.{e}').is_file()), None)
+            if existing is None:
+                src_path, dur = resolve_audio(vid, seq=None, cancel_event=keep_running)
+                ext = src_path.suffix.lstrip('.').lower() or 'm4a'
+                dest = OFFLINE / f'{vid}.{ext}'
+                if src_path.resolve() != dest.resolve():
+                    tmp = OFFLINE / f'.pin.{vid}.{ext}.tmp'
+                    shutil.copy2(src_path, tmp)
+                    tmp.replace(dest)
+                if dur and not it.get('duration'):
+                    it = dict(it, duration=dur)
+            idx[vid] = {
+                'title': str(it.get('title') or vid)[:220],
+                'artist': str(it.get('artist') or '')[:180],
+                'album': str(it.get('album') or '')[:180],
+                'artist_id': str(it.get('artist_id') or ''),
+                'source': str(it.get('source') or ('SoundCloud' if vid.startswith('sc_') else 'YouTube Music')),
+                'duration': int(it.get('duration') or 0),
+                'art': str(it.get('art') or ''),
+                'url': str(it.get('url') or ''),
+                'replay_db': float(it.get('replay_db') or 0.0),
+                'saved_at': int(time.time()),
+            }
+            save_offline_index(idx)
+            saved += 1
+            emit(op='offline_status', pinned=len(idx), done=pos, total=total,
+                 msg=f'Збережено офлайн · {saved}/{total}')
+        except Exception:
+            emit(op='offline_status', pinned=len(idx), done=pos, total=total,
+                 msg=f'Пропущено трек · {pos}/{total}')
+    emit(op='offline_status', pinned=len(idx), done=total, total=total,
+         msg=f'Офлайн готово · {saved}/{total} (всього {len(idx)})')
+
+
 def perform(r):
     k = r['op']
     v = r.get('id', '')
     s = r.get('seq', 0)
+    req_rev = r.get('revision')
+    if req_rev is not None and req_rev != revision:
+        return
+    request_revision = revision
     try:
+        if k == 'audio_quality':
+            q = set_audio_quality(r.get('quality'))
+            return emit(op='audio_quality', quality=q)
+        if k == 'pin_offline':
+            threading.Thread(target=pin_offline_worker, args=(r.get('items') or [],), daemon=True).start()
+            return
+        if k == 'unpin_offline':
+            idx = load_offline_index()
+            if v in idx:
+                idx.pop(v, None)
+                save_offline_index(idx)
+            for ext in ('m4a', 'mp3', 'ogg', 'aac', 'wav'):
+                (OFFLINE / f'{v}.{ext}').unlink(missing_ok=True)
+            return emit(op='offline_status', pinned=len(idx), msg='Прибрано з офлайн-сховища')
         if k == 'segments':
             try:
                 ranges=skip_ranges(v,float(r.get('duration') or 0))
@@ -1944,13 +2529,17 @@ def perform(r):
         if k == 'logout':
             cancel_browser_login()
             return change_account(None, 'Від’єднано Google')
-        if k == 'library' and r.get('refresh'):
-            local.revision = -1
+        if k in ('library', 'songs', 'history', 'uploads', 'likes') and r.get('refresh'):
+            reset_local_client()
         if k == 'lyrics':
             if r.get('lookup'):
                 return emit(op=k, seq=s, msg=lookup_synced(r), credit='LRCLIB')
             if not re.fullmatch(r'[A-Za-z0-9_-]{11}', v):
                 raise ValueError('id')
+            yt_cache_key = f'yt:{v}'
+            cached = read_cached_lyrics(yt_cache_key)
+            if cached:
+                return emit(op=k, seq=s, msg=cached['lyrics'], credit=cached.get('credit') or 'YouTube Music')
             lid = api().get_watch_playlist(videoId=v, limit=2).get('lyrics')
             result = {}
             if lid:
@@ -1978,8 +2567,11 @@ def perform(r):
                 if last_end:
                     stamped.append(cue(last_end, '♪'))
                 lines = "\n".join(stamped)
+            credit = result.get("source") or "YouTube Music"
+            if lines:
+                write_cached_lyrics(yt_cache_key, lines, credit)
             return emit(op=k, seq=s, msg=lines or "Для цієї пісні немає тексту.",
-                        credit=result.get("source") or "YouTube Music")
+                        credit=credit)
         if k == 'follow_artist':
             return follow_artist(r, revision)
         language = 'uk' if r.get('language') == 'uk' else 'en'
@@ -2004,29 +2596,49 @@ def perform(r):
         key = ('user' if (BASE / 'google.bin').exists() else 'public') + ':' + cache_kind + ':' + v
         rev = revision
         cache = None
-        if k not in ('file', 'import', 'library', 'likes', 'songs', 'history', 'uploads') and not r.get('refresh'):
+        uncached = (k in ('file', 'import', 'library', 'likes', 'songs', 'history', 'uploads')
+                    or (k == 'playlist' and v in ('LM', 'VLLM')))
+        if not uncached and not r.get('refresh'):
             with db_lock:
                 cache = db.execute('select at,data from pages where name=?', (key,)).fetchone()
+        fresh = False
         if cache and time.time() - cache[0] < 720:
             rows = json.loads(cache[1])
         else:
             try:
                 rows = query(k, v, language)
-            except Exception:
-                if not cache:
+                fresh = True
+            except Exception as exc:
+                retry_private = (
+                    k in ('library', 'songs', 'uploads', 'history')
+                    and rev == revision
+                    and not isinstance(exc, ProfileBusy)
+                    and isinstance(exc, (requests.ConnectionError, requests.Timeout, SessionUnavailable))
+                )
+                if retry_private:
+                    time.sleep(0.8)
+                    reset_local_client()
+                    if rev != revision:
+                        return
+                    rows = query(k, v, language)
+                    fresh = True
+                elif not cache or needs_login(exc):
                     raise
-                rows = json.loads(cache[1])
+                else:
+                    rows = json.loads(cache[1])
+            rows = list({(t['kind'], t['id']): t for t in rows if t}.values())[:350]
+        extra = {'revision': rev} if 'revision' in r else {}
+        with session_lock:
             if rev != revision:
                 return
-            rows = list({(t['kind'], t['id']): t for t in rows if t}.values())[:350]
-            if rows and k not in ('file', 'import', 'library', 'likes', 'songs', 'history', 'uploads'):
+            if rows and fresh and not uncached:
                 with db_lock:
                     db.execute('insert or replace into pages values(?,?,?)', (key, time.time(), json.dumps(rows)))
                     db.execute(
                         'delete from pages where rowid in (select rowid from pages order by at desc limit -1 offset 60)'
                     )
                     db.commit()
-        emit(op=k, seq=s, rows=rows)
+            emit(op=k, seq=s, rows=rows, **extra)
         for row in rows:
             if row.get('url') and not (COV / row['art']).exists():
                 images.submit(cover, row['url'])
@@ -2036,12 +2648,31 @@ def perform(r):
             'login': 'Не вдалося підключити Google. Перевір дані OAuth.',
             'lyrics': 'Не вдалося отримати текст.',
         }
+        reauth = (
+            (k in ('library', 'songs', 'history', 'uploads', 'likes', 'follow_artist')
+             or (k == 'playlist' and v in ('LM', 'VLLM')))
+            and request_revision == revision
+            and needs_login(error)
+        )
+        is_offline = isinstance(error, (requests.ConnectionError, requests.Timeout))
+        if reauth or (is_offline and request_revision == revision):
+            reset_local_client()
+        default_msg = (
+            'Перевір вхід у Google.' if reauth else
+            'YouTube Music не відповідає. Спробуй ще раз.' if isinstance(error, requests.Timeout) else
+            'Немає з’єднання з інтернетом' if isinstance(error, requests.ConnectionError) else
+            'Відновлюю вхід у YouTube Music…' if isinstance(error, ProfileBusy) else
+            'Не вдалося отримати список. Перевір мережу або доступ до акаунта.'
+        )
+        extra = {'revision': request_revision} if 'revision' in r else {}
         emit(
             op='error',
             task=k,
             seq=s,
-            msg=messages.get(k, 'Не вдалося отримати список. Перевір мережу або доступ до акаунта.'),
+            msg=default_msg if (reauth or is_offline or isinstance(error, ProfileBusy)) else messages.get(k, default_msg),
             reason=type(error).__name__,
+            reauth=reauth,
+            **extra,
         )
 
 
@@ -2070,6 +2701,18 @@ if __name__ == '__main__':
                     with station_lock:
                         station_query = req['seq']
                 station_pool.submit(stations_command, req)
+            elif req['op'] == 'export_fetch':
+                with export_cancel_lock:
+                    export_cancel_event = threading.Event()
+                    ev = export_cancel_event
+                exports.submit(handle_export_fetch, str(req.get('id') or ''), req.get('req', 0), ev)
+            elif req['op'] == 'export_cancel':
+                with export_cancel_lock:
+                    export_cancel_event.set()
+            elif req['op'] == 'login_browser':
+                threading.Thread(target=login_browser, daemon=True).start()
+            elif req['op'] == 'login_cancel':
+                cancel_browser_login()
             elif req['op'] in ('rating', 'ratings', 'likes') or (
                 req['op'] == 'playlist' and req.get('id') in ('LM', 'VLLM')
             ):

@@ -5,10 +5,14 @@ use std::{
     sync::mpsc::{channel, Receiver, Sender},
     thread,
 };
+#[path="optics.rs"]
+mod optics;
+pub(super) type Hero = (RgbaImage, RgbaImage, Palette, optics::Rims, RgbaImage, RgbaImage);
 pub struct Art {
     pub key: String,
     pub thumb: RgbaImage,
-    pub large: Option<(RgbaImage, RgbaImage, Palette)>,
+    pub large: Option<Hero>,
+    pub grayscale: Option<RgbaImage>,
 }
 pub fn img(i: &RgbaImage) -> Image {
     Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
@@ -17,22 +21,34 @@ pub fn img(i: &RgbaImage) -> Image {
         i.height(),
     ))
 }
+fn monochrome(src: &RgbaImage) -> RgbaImage {
+    let mut out = src.clone();
+    for p in out.pixels_mut() {
+        let y = ((54*p[0] as u32 + 183*p[1] as u32 + 19*p[2] as u32) >> 8) as u8;
+        p[0] = y;
+        p[1] = y;
+        p[2] = y;
+    }
+    out
+}
+
 impl Art {
     pub fn apply(&self, w: &super::App) {
-        if let Some((a, c, tones)) = &self.large {
-            if w.get_mono(){
-                let mut mono=a.clone();
-                for p in mono.pixels_mut(){
-                    let y=((54*p[0] as u32 + 183*p[1] as u32 + 19*p[2] as u32)>>8) as u8;
-                    p[0]=y;p[1]=y;p[2]=y;
-                }
-                w.set_carved(img(&mono));
-            }else{w.set_carved(img(a));}
+        if let Some((a, c, tones, lens, frost, aurora)) = &self.large {
+            let cover = if w.get_mono() { self.grayscale.as_ref().unwrap_or(a) } else { a };
+            w.set_carved(img(cover));
 
             let ink = |[r, g, b]: [u8; 3]| slint::Color::from_rgb_u8(r, g, b);
             w.set_album_light(ink(tones[0]));
             w.set_album_shadow(ink(tones[1]));
             w.set_ambient(img(c));
+            w.set_last_wash(w.get_wash());
+            w.set_wash(img(&lens.wash));
+            w.set_lens_art(img(frost));
+            w.set_aurora_art(img(aurora));
+            w.set_bar_map(img(&lens.bar));
+            w.set_rail_map(img(&lens.rail));
+            w.set_sheet_map(img(&lens.sheet));
         }
     }
 }
@@ -72,13 +88,16 @@ fn generated(seed: u32) -> RgbaImage {
     })
 }
 fn read(key: &str) -> Option<image::DynamicImage> {
+    read_at(key,&super::bridge::base())
+}
+pub(super) fn read_at(key:&str,base:&std::path::Path) -> Option<image::DynamicImage> {
     if let Some(ident) = key.strip_prefix('!') {
         return Some(image::DynamicImage::ImageRgba8(generated(seed(ident))));
     }
     if key.len() != 36 || !key.bytes().all(|v| v.is_ascii_hexdigit()) {
         return None;
     }
-    let bytes = std::fs::read(super::bridge::base().join("Covers").join(key)).ok()?;
+    let bytes = std::fs::read(base.join("Covers").join(key)).ok()?;
     let mut reader = image::ImageReader::new(Cursor::new(&bytes))
         .with_guessed_format()
         .ok()?;
@@ -124,17 +143,18 @@ fn palette(sample: &RgbaImage) -> Palette {
     [main, fill]
 }
 
-fn carve(art: &image::DynamicImage) -> (RgbaImage, RgbaImage, Palette) {
-    let tones = palette(&art.resize_exact(56, 36, Triangle).to_rgba8());
-    let bg = RgbaImage::from_fn(96, 60, |x,y| {
-        let x = x as f32 / 96.;
-        let y = y as f32 / 60.;
-        let light = |cx:f32,cy:f32| (-5.2*(x-cx).powi(2)-3.8*(y-cy).powi(2)).exp();
-        let a = light(0.18,0.06)*0.67 + light(0.91,1.03)*0.32;
-        let b = light(0.87,0.22)*0.59 + light(0.1,0.93)*0.22;
-        let mut rgb = [12u8,16,33,255];
+pub(super) fn carve(art: &image::DynamicImage) -> Hero {
+    let sample=art.resize_exact(96,60,Triangle).to_rgba8();
+    let tones=palette(&sample);
+    let bg = RgbaImage::from_fn(192, 120, |x,y| {
+        let x = x as f32 / 192.;
+        let y = y as f32 / 120.;
+        let light = |cx:f32,cy:f32| (-4.6*(x-cx).powi(2)-3.4*(y-cy).powi(2)).exp();
+        let a = light(0.18,0.08)*0.74 + light(0.91,1.02)*0.36;
+        let b = light(0.86,0.22)*0.66 + light(0.1,0.92)*0.26;
+        let mut rgb = [10u8,14,30,255];
         for k in 0..3 {
-            rgb[k] = (rgb[k] as f32 + tones[0][k] as f32*a + tones[1][k] as f32*b) as u8;
+            rgb[k] = (rgb[k] as f32 + tones[0][k] as f32*a + tones[1][k] as f32*b).min(242.) as u8;
         }
         image::Rgba(rgb)
     });
@@ -156,9 +176,40 @@ fn carve(art: &image::DynamicImage) -> (RgbaImage, RgbaImage, Palette) {
         let alpha = |z: f32| (255. * (z * N as f32 + 0.5).clamp(0., 1.)) as u8;
         p[3] = alpha(d);
     }
-    (open, bg, tones)
+    let lens=optics::Rims::new(&bg);
+    // Filter the thumbnail once on the artwork worker. Feed the lens actual
+    // album pixels, retaining the dark reading gradient from the fallback.
+    let soft=image::imageops::blur(&sample,3.2);
+    let frost=RgbaImage::from_fn(192,120,|x,y|{
+        let mut p=*lens.wash.get_pixel(x,y);
+        let q=soft.get_pixel(x*96/192,y*60/120);
+        let amount=0.34-0.18*y as f32/120.;
+        for k in 0..3 { p[k]=(p[k] as f32*(1.-amount)+q[k] as f32*amount) as u8; }
+        p
+    });
+    let aurora=optics::aurora(&frost);
+    (open, bg, tones, lens, frost, aurora)
 }
-pub fn worker() -> (Sender<(String, bool)>, Receiver<Art>) {
+fn is_hero_job(key: &str, hero: bool) -> bool {
+    hero
+        && !key.starts_with("station:")
+        && !key.starts_with("banner:")
+        && !key.starts_with("gallery:")
+}
+fn enqueue_job(jobs: &mut std::collections::VecDeque<(String, bool)>, job: (String, bool)) {
+    if is_hero_job(&job.0, job.1) {
+        jobs.retain(|(k, h)| !is_hero_job(k, *h));
+        jobs.push_front(job);
+    } else if job.1 {
+        jobs.push_front(job);
+    } else {
+        jobs.push_back(job);
+    }
+}
+fn has_newer_hero(jobs: &std::collections::VecDeque<(String, bool)>, current_key: &str) -> bool {
+    jobs.iter().any(|(k, h)| is_hero_job(k, *h) && k != current_key)
+}
+pub fn worker(mono: std::sync::Arc<std::sync::atomic::AtomicBool>) -> (Sender<(String, bool)>, Receiver<Art>) {
     let (tx, queue) = channel::<(String, bool)>();
     let (out, rx) = channel();
     thread::spawn(move || {
@@ -166,20 +217,19 @@ pub fn worker() -> (Sender<(String, bool)>, Receiver<Art>) {
         loop {
             if jobs.is_empty() {
                 let Ok(first) = queue.recv() else { break };
-                jobs.push_back(first)
+                enqueue_job(&mut jobs, first);
             }
             for j in queue.try_iter() {
-                if j.1 {
-                    jobs.push_front(j)
-                } else {
-                    jobs.push_back(j)
-                }
+                enqueue_job(&mut jobs, j);
             }
-            let (key, hero) = jobs.pop_front().unwrap();
+            let Some((key, hero)) = jobs.pop_front() else {
+                continue;
+            };
             let mut a = Art {
                 key: key.clone(),
                 thumb: RgbaImage::new(0, 0),
                 large: None,
+                grayscale: None,
             };
             if let Some(id) = key.strip_prefix("station:") {
                 if let Some(pic) = super::station_logo::load(id) {
@@ -196,7 +246,16 @@ pub fn worker() -> (Sender<(String, bool)>, Receiver<Art>) {
                 }
             } else if let Some(pic) = read(&key) {
                 if hero {
-                    a.large = Some(carve(&pic))
+                    for j in queue.try_iter() {
+                        enqueue_job(&mut jobs, j);
+                    }
+                    if !has_newer_hero(&jobs, &key) {
+                        let large = carve(&pic);
+                        if mono.load(std::sync::atomic::Ordering::Relaxed) {
+                            a.grayscale = Some(monochrome(&large.0));
+                        }
+                        a.large = Some(large);
+                    }
                 }
                 a.thumb = pic.resize_to_fill(212, 212, Triangle).to_rgba8();
             }
@@ -223,5 +282,63 @@ mod palette_tests {
     fn neutral_cover_keeps_cool_fill() {
         let [a,b] = palette(&RgbaImage::from_pixel(6,6,image::Rgba([90,90,90,255])));
         assert!(a[2] > a[0] && a != b);
+    }
+    #[test]
+    fn enqueue_drops_stale_hero_but_preserves_thumbs_and_special_jobs() {
+        let mut jobs = std::collections::VecDeque::new();
+        enqueue_job(&mut jobs, ("thumb-1".into(), false));
+        enqueue_job(&mut jobs, ("hero-1".into(), true));
+        enqueue_job(&mut jobs, ("banner:art-1".into(), true));
+        enqueue_job(&mut jobs, ("gallery:art-2".into(), true));
+        enqueue_job(&mut jobs, ("station:st-1".into(), false));
+        enqueue_job(&mut jobs, ("hero-2".into(), true));
+        enqueue_job(&mut jobs, ("hero-3".into(), true));
+        enqueue_job(&mut jobs, ("thumb-2".into(), false));
+
+        let items: Vec<(String, bool)> = jobs.into_iter().collect();
+        assert_eq!(
+            items,
+            vec![
+                ("hero-3".into(), true),
+                ("gallery:art-2".into(), true),
+                ("banner:art-1".into(), true),
+                ("thumb-1".into(), false),
+                ("station:st-1".into(), false),
+                ("thumb-2".into(), false),
+            ]
+        );
+    }
+    #[test]
+    fn has_newer_hero_ignores_same_key_and_non_hero_jobs() {
+        let mut jobs = std::collections::VecDeque::new();
+        enqueue_job(&mut jobs, ("hero-1".into(), true));
+        enqueue_job(&mut jobs, ("banner:art-1".into(), true));
+        enqueue_job(&mut jobs, ("gallery:art-2".into(), true));
+        enqueue_job(&mut jobs, ("thumb-1".into(), false));
+        assert!(!has_newer_hero(&jobs, "hero-1"));
+
+        enqueue_job(&mut jobs, ("hero-2".into(), true));
+        assert!(has_newer_hero(&jobs, "hero-1"));
+        assert!(!has_newer_hero(&jobs, "hero-2"));
+    }
+    #[test]
+    fn worker_keeps_latest_hero_and_thumbnails() {
+        let (tx, rx) = worker(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)));
+        tx.send(("!fast-1".into(), true)).unwrap();
+        tx.send(("!fast-2".into(), true)).unwrap();
+        tx.send(("!fast-3".into(), true)).unwrap();
+        tx.send(("!thumb-a".into(), false)).unwrap();
+        tx.send(("!thumb-b".into(), false)).unwrap();
+        drop(tx);
+
+        let results: Vec<Art> = rx.iter().collect();
+        let latest = results.iter().find(|a| a.key == "!fast-3").expect("latest hero");
+        assert_eq!(latest.grayscale.as_ref(), Some(&monochrome(&latest.large.as_ref().unwrap().0)));
+        assert_eq!(latest.thumb.dimensions(), (212, 212));
+        for k in ["!thumb-a", "!thumb-b"] {
+            let thumb = results.iter().find(|a| a.key == k).expect("thumbnail");
+            assert!(thumb.large.is_none());
+            assert_eq!(thumb.thumb.dimensions(), (212, 212));
+        }
     }
 }

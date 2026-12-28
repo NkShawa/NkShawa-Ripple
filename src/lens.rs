@@ -4,7 +4,7 @@ use std::{io::Write, process::Stdio};
 
 pub(super) fn request(req: Value) -> Option<Value> {
     let root = bridge::home();
-    let mut p = Command::new(root.join(crate::platform::PYTHON))
+    let mut p = crate::profiles::worker(root.join(crate::platform::PYTHON))
         .current_dir(root)
         .creation_flags(0x08000000)
         .args(["-I", "-B", "-X", "utf8", "-c", include_str!("discover.py")])
@@ -42,26 +42,23 @@ fn strings(v: Vec<String>) -> ModelRc<slint::SharedString> {
 }
 impl Player {
     pub(super) fn suggest(&self, w: &App) {
-        let q = norm(&w.get_query());
+        let text=w.get_query();
+        let query=crate::quick::Query::new(&text);
         let mut seen = HashSet::new();
-        let mut out = Vec::new();
-        let history = self.cfg.queries.iter().filter(|_| !w.get_private_session());
-        for s in history.chain(
-            self.list
-                .iter()
-                .chain(&self.cfg.recent)
-                .chain(&self.cfg.saved)
-                .flat_map(|t| [&t.artist, &t.title])
-                .filter(|_| !q.is_empty()),
-        ) {
-            let n = norm(s);
-            if !n.is_empty() && n.contains(&q) && seen.insert(n) {
-                out.push(s.clone());
-            }
-            if out.len() == 5 {
-                break;
+        let mut hits=Vec::new();
+        let history=self.cfg.queries.iter().filter(|_|!w.get_private_session());
+        let titles=self.list.iter().chain(&self.cfg.recent).chain(&self.cfg.saved)
+            .flat_map(|t|[&t.artist,&t.title]).take(if text.trim().is_empty(){0}else{2500});
+        for candidate in history.chain(titles){
+            let key=norm(candidate);
+            if key.is_empty() || !seen.insert(key) {continue}
+            if let Some(rank)=query.score(candidate){
+                hits.push((rank,candidate));
+                if hits.len()==5 && hits.iter().all(|(n,_)|*n==0){break}
             }
         }
+        hits.sort_by_key(|(rank,_)|*rank);
+        let out=hits.into_iter().take(5).map(|(_,v)|v.clone()).collect();
         w.set_hints(strings(out));
     }
     pub(super) fn lookup(&self, w: &App, kind: &str, id: &str) {
@@ -130,24 +127,30 @@ impl Player {
                 self.history_cache.iter().map(|v| v.2.clone()).collect(),
             ));
         }
-        let mut info = strval(data, "info").to_string();
-        if self.page.kind == "album" {
-            if let Some(row) = rows.first() {
-                info = format!(
-                    "{}   ·   {}   ·   {}",
-                    row.artist,
-                    clock(rows.iter().map(|t| t.duration).sum()),
-                    info
-                )
-            }
-            if !strval(data, "title").is_empty() {
-                w.set_heading(strval(data, "title").into())
-            }
-        }
-        w.set_summary(info.into());
+        if self.page.kind=="album" {
+            self.album_summary(w,&rows,data);
+        } else { w.set_summary(strval(data,"info").into()); }
         if rows.is_empty() {
             self.note(w, &language::text(w, "No results for this selection"));
         }
+        self.request_album_art(w,&rows);
+        self.enhance(&mut rows);
+        self.list = rows;
+        self.render(w);
+        self.animate(w);
+    }
+    pub(super) fn album_summary(&self,w:&App,rows:&[Item],data:&Value){
+        let mut fields=Vec::new();
+        if let Some(first)=rows.first() {
+            if !first.artist.is_empty(){fields.push(first.artist.clone());}
+            let duration=rows.iter().map(|t|t.duration).sum();
+            if duration>0 {fields.push(clock(duration));}
+        }
+        if !strval(data,"info").is_empty(){fields.push(strval(data,"info").to_string());}
+        if !strval(data,"title").is_empty(){w.set_heading(strval(data,"title").into());}
+        w.set_summary(fields.join("   ·   ").into());
+    }
+    pub(super) fn request_album_art(&mut self,w:&App,rows:&[Item]){
         for t in rows
             .iter()
             .filter(|t| !t.url.is_empty() && !t.art.is_empty())
@@ -157,10 +160,6 @@ impl Player {
                 self.send(w, json!({"op":"cover","id":t.art,"url":t.url}));
             }
         }
-        self.enhance(&mut rows);
-        self.list = rows;
-        self.render(w);
-        self.animate(w);
     }
     pub(super) fn publish_rules(&self,w:&App){
         w.set_saved_rules(strings(if w.get_private_session(){vec![]}else{self.cfg.rules.clone()}));

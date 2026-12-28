@@ -3,7 +3,7 @@ use crate::platform::CommandExt;
 use std::{
     io::{BufRead, BufReader, Write},
     path::PathBuf,
-    process::{Child, Command, Stdio},
+    process::{Child, Stdio},
     sync::mpsc::{channel, Sender},
     thread,
 };
@@ -15,7 +15,7 @@ pub fn home() -> PathBuf {
         .to_owned()
 }
 pub fn base() -> PathBuf {
-    PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap()).join("NkShawa/Native8")
+    crate::profiles::data()
 }
 pub struct Bridge {
     child: Child,
@@ -28,7 +28,7 @@ impl Drop for Bridge {
     }
 }
 impl Bridge {
-    pub fn start(out: Sender<Value>) -> std::io::Result<Self> {
+    pub fn start(out: Sender<Value>, gen_id: u64) -> std::io::Result<Self> {
         let root = home();
         let (exe, script) = if root.join("bridge.py").is_file() {
             (crate::platform::PYTHON, "bridge.py")
@@ -37,7 +37,7 @@ impl Bridge {
         } else {
             (crate::platform::PYTHON, "bridge.py")
         };
-        let mut child = Command::new(root.join(exe))
+        let mut child = crate::profiles::worker(root.join(exe))
             .creation_flags(0x08000000)
             .args(["-I", "-B", "-X", "utf8"])
             .arg(root.join(script))
@@ -58,18 +58,24 @@ impl Bridge {
         });
         thread::spawn(move || {
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                if let Ok(v) = serde_json::from_str(&line) {
+                if let Ok(serde_json::Value::Object(mut msg)) = serde_json::from_str(&line) {
+                    // Tag every reply, even queued messages from an old worker.
+                    msg.insert("_worker".to_owned(), gen_id.into());
+                    let v = serde_json::Value::Object(msg);
                     if out.send(v).is_err() {
                         return;
                     }
                 }
             }
-            let _ = out.send(json!({"op":"exit"}));
+            let _ = out.send(json!({"op":"exit","gen":gen_id}));
         });
         Ok(Self { child, tx })
     }
     pub fn send(&self, v: Value) {
         let _ = self.tx.send(v);
+    }
+    pub fn sender(&self) -> Sender<Value> {
+        self.tx.clone()
     }
 }
 // The dialog is owned by a worker so disk and shell extensions never block Slint.
@@ -108,7 +114,8 @@ extern "system" {
 #[cfg(windows)]
 pub fn choose(id: String, tx: Sender<Value>, files: String, link: String) {
     thread::spawn(move || {
-        let filter: Vec<_> = format!("{files}\0*.m4a;*.aac;*.wav;*.ogg;*.opus;*.flac;*.mp3\0\0")
+        let mask = if id == "profile-art" { "*.png;*.jpg;*.jpeg;*.webp;*.gif" } else { "*.m4a;*.aac;*.wav;*.ogg;*.opus;*.flac;*.mp3" };
+        let filter: Vec<_> = format!("{files}\0{mask}\0\0")
             .encode_utf16()
             .collect();
         let title: Vec<_> = format!("NkShawa · {link}\0").encode_utf16().collect();
@@ -132,7 +139,7 @@ pub fn choose(id: String, tx: Sender<Value>, files: String, link: String) {
 #[cfg(target_os="linux")]
 pub fn choose(id:String, tx:Sender<Value>, _:String, _:String) {
     thread::spawn(move || {
-        let path=Command::new("zenity").args(["--file-selection","--title=NkShawa"])
+        let path=std::process::Command::new("zenity").args(["--file-selection","--title=NkShawa"])
             .output().ok().filter(|o| o.status.success())
             .map(|o| String::from_utf8_lossy(&o.stdout).trim_end().to_string()).unwrap_or_default();
         let _=tx.send(json!({"op":"choose","path":path,"id":id}));

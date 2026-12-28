@@ -4,7 +4,7 @@ use std::{io::Write, process::Stdio};
 
 fn execute(req: &Value) -> Option<Value> {
     let root = bridge::home();
-    let mut worker = Command::new(root.join(crate::platform::PYTHON))
+    let mut worker = crate::profiles::worker(root.join(crate::platform::PYTHON))
         .creation_flags(0x08000000)
         .current_dir(root)
         .args(["-I", "-B", "-X", "utf8", "-c", include_str!("cloud.py")])

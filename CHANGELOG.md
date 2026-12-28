@@ -20,6 +20,36 @@
 
 # Changelog
 
+## [1.0.0 · Orbit](https://github.com/NkShawa/NkShawa-Ripple/releases/tag/v1.0.0)
+
+### Listen Together (LAN)
+
+- Open **Together** from the sidebar, profile panel or `Ctrl+J`. Create a room, share the invite code or QR code, and sync playback across devices on a trusted local network.
+- Collaborative shared queue (up to 12 tracks) with per-track voting, skip voting with majority threshold, and host controls (guest queue toggle, voting toggle, auto-skip, promote, play now, remove, clear votes).
+- Host can grant or revoke DJ roles and playback control transfer on the **Participants** tab. Clock sync filters jitter, rejects stale frames and follows seeks while paused.
+
+### Profiles, Friends and Wrapped
+
+- Local multi-profile switcher with separate windows, isolated guest sessions, custom avatar/banner/button cropping (PNG, JPEG, WebP, GIF) and animated frames/effects.
+- Offline friend cards (strict allowlisted JSON, no secrets or local paths) with up to 4 **Pinned Albums** per profile, honest local **Taste Comparison** (only from real local history and saved tracks, disabled in private sessions), and **Shared Mix** generation from available library matches.
+- **Achievements** panel driven by real local history and library milestones.
+- **Wrapped** interactive stories, 52-week listening rhythm heatmap, records, PNG export and friend code comparison with shared top artists.
+
+### Orbit Menu, Library and Audio Studio Pro
+
+- Right-click context menu (**Orbit Menu**) and `⋯` menu on tracks, albums, playlists and queue items.
+- Export local library tracks, albums and playlists to MP3 (via FFmpeg) or copy original files for offline access.
+- Drag-to-reorder tracks in the queue with edge auto-scroll, `Escape` cancel, `Ctrl+Z` undo and persistent Shuffle order across restarts.
+- **Audio Studio Pro**: 10-band and 31-band ISO equalizer, 3 parametric bands, A/B slot comparison, bypass, brickwall limiter with gain-reduction metering, pitch/speed controls and per-device/per-track preset bindings.
+- **Universal Library Import** (CSV, JSON, M3U, XSPF and playlist links) with preview, confidence scoring, manual fixes and one-way re-sync.
+- **Wave** mood/genre/BPM local mix generator with custom tags and feedback.
+
+### Fluid AI, Liquid Glass and Reliability
+
+- **Liquid Glass** OpenGL shader and **Orbit Flow** optimizations: prioritized visible cover loading, idle throttling, shared tab/dock GL state, Dynamic Island mini-HUD and `Ctrl+K` quick command palette.
+- **Stats for Nerds** diagnostics showing real audio/runtime metrics, QueueFluid seamless/prefetch telemetry, display refresh & glass state, Studio FX state and session/Together counters (`—` for unavailable hardware metrics, privacy-safe clipboard report).
+- **Stability Engine**: atomic `state.json` writes with LKG fallback, corruption quarantine, `CrashGuard` unclean-exit detection, pre-update snapshots, reversible rollback, worker auto-recovery and Windows installer rollback guard.
+
 ## [9.2.0 · Ripple](https://github.com/NkShawa/NkShawa-Ripple/releases/tag/v9.2.0)
 
 - Select the pencil to move, resize, add or hide widgets. Save a separate layout for each of seven page types. Albums and playlists share a layout.

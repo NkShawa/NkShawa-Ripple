@@ -5,11 +5,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 #[derive(Default)]
 pub(super) struct Listening {
     play: Option<Play>,
-    undo: Option<Vec<Item>>,
+    pub(super) undo: Option<play_order::Undo>,
     retry: Option<Instant>,
     waiting: Option<Instant>,
     generation: u64,
 }
+
 
 struct Play {
     track: Value,
@@ -91,6 +92,8 @@ impl Player {
         }
 
         w.set_brainz_user(strval(v, "lb").into());
+        w.set_lastfm_user(strval(v, "fm").into());
+        w.set_lastfm_linking(v["linking"] == true);
 
         w.set_scrobbling(v["enabled"] == true);
         w.set_scrobble_count(v["pending"].as_i64().unwrap_or(0) as i32);
@@ -112,7 +115,7 @@ impl Player {
             w.set_scrobble_status("Service unavailable".into());
             return;
         }
-        if action!="lb-settings" {
+        if !matches!(action, "lb-settings" | "fm-create") {
             self.listening.waiting = Some(Instant::now());
             w.set_scrobble_busy(true);
             w.set_scrobble_status("Connecting…".into());
@@ -125,7 +128,7 @@ impl Player {
 
     pub(super) fn listening_started(&mut self, w: &App) {
         if !w.get_private_session() {
-            self.studio.record(self.current());
+            let track=self.current();let tags=self.cfg.wave_settings.tags(&track);self.studio.record(track,tags);
             let t = self.current();
             self.cfg.recent.retain(|v| v.id != t.id);
             self.cfg.recent.insert(0, t);
@@ -139,6 +142,7 @@ impl Player {
     }
 
     pub(super) fn listening_tick(&mut self, w: &App) {
+        self.studio.meter_tick(!w.get_private_session() && w.get_playing() && !w.get_buffering() && self.deck.is_some());
         if self
             .listening
             .waiting
@@ -180,6 +184,7 @@ impl Player {
         }
     }
     pub(super) fn end_listen(&mut self) {
+        self.studio.meter_end(false);
         self.listening.play = None;
     }
 
@@ -194,18 +199,9 @@ impl Player {
         );
     }
 
-    pub(super) fn discard_undo(&mut self, w: &App) {
-        self.listening.undo = None;
-        w.set_queue_undo(false);
-    }
-
     pub(super) fn queue_tool(&mut self, w: &App, action: &str) {
         if action == "undo-queue" {
-            if let Some(q) = self.listening.undo.take() {
-                self.cfg.queue = q;
-                self.changed(w);
-                self.note(w, "Queue restored");
-            }
+            self.undo_upcoming(w);
             return;
         }
         if self.cfg.queue.is_empty() {
@@ -241,10 +237,7 @@ impl Player {
             self.note(w, "No duplicates");
             return;
         }
-        let old = std::mem::replace(&mut self.cfg.queue, new);
-        self.changed(w);
-        self.listening.undo = Some(old);
-        w.set_queue_undo(true);
+        self.replace_upcoming(w, new);
         self.note(
             w,
             if action == "unique-queue" {

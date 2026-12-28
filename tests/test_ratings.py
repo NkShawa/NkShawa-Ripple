@@ -38,6 +38,22 @@ class AccountTest(unittest.TestCase):
         self.g['handle_ratings'](req, self.g['revision'])
         return self.events[-1]
 
+    def test_library_reauth_only_for_current_expired_session(self):
+        for reason, expected in (("SessionUnavailable", True), ("ProfileBusy", False)):
+            with patch.dict(self.g, query=Mock(side_effect=self.g[reason]())):
+                self.g["perform"]({"op": "library", "seq": 31})
+                self.assertEqual(self.events[-1]["seq"], 31)
+                self.assertIs(self.events[-1]["reauth"], expected)
+        def stale(*args):
+            self.g["revision"] += 1
+            raise self.g["SessionUnavailable"]()
+        with patch.dict(self.g, query=stale):
+            self.g["perform"]({"op": "songs", "seq": 32})
+            self.assertFalse(self.events[-1]["reauth"])
+        with patch.dict(self.g, query=Mock(return_value=[])):
+            self.g["perform"]({"op": "library", "seq": 33})
+            self.assertEqual(self.events[-1], dict(op="library", seq=33, rows=[]))
+
     def test_sign_in_message_is_not_a_network_failure(self):
         message = {"button": {"buttonRenderer": {"navigationEndpoint": {"signInEndpoint": {}}}}}
         section = {"itemSectionRenderer": {"contents": [{"messageRenderer": message}]}}
@@ -49,6 +65,11 @@ class AccountTest(unittest.TestCase):
             yt = self.client(location="UA", requests_session=self.g["Http"]())
             with self.assertRaises(self.g["SessionUnavailable"]):
                 yt.get_playlist("LM", limit=None)
+            for key in ("FEmusic_liked_playlists", "FEmusic_library_corpus_artists",
+                        "FEmusic_liked_albums", "FEmusic_liked_videos", "FEmusic_history"):
+                with self.subTest(key=key), self.assertRaises(self.g["SessionUnavailable"]):
+                    yt._send_request("browse", {"browseId": key})
+            self.assertIs(yt._send_request("browse", {"browseId": "FEmusic_home"}), body)
         self.yt.get_liked_songs.side_effect = self.g["SessionUnavailable"]()
         event = self.call("likes")
         self.assertTrue(event["reauth"])

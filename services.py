@@ -325,12 +325,18 @@ def catalog_search(kind, term):
                     t.get('trackTimeMillis'),t.get('artworkUrl100'))
     elif kind == 'sc-search':
         import hashlib
+        sc_idx_durable = BASE.parent / 'sc_index.json'
         sc_idx_path = BASE.parent / 'AudioCache' / 'sc_index.json'
         sc_idx_path.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            sc_index = json.loads(sc_idx_path.read_text(encoding='utf-8')) if sc_idx_path.is_file() else {}
-        except Exception:
-            sc_index = {}
+        sc_index = {}
+        for idx_file in (sc_idx_path, sc_idx_durable):
+            if idx_file.is_file():
+                try:
+                    data_idx = json.loads(idx_file.read_text(encoding='utf-8'))
+                    if isinstance(data_idx, dict):
+                        sc_index.update(data_idx)
+                except Exception:
+                    pass
 
         def add_sc_song(url_or_id, title, by, duration_ms=0, image=''):
             if not url_or_id or not title:
@@ -374,12 +380,14 @@ def catalog_search(kind, term):
                             e.get('title'), e.get('uploader') or e.get('channel'),
                             int(float(e.get('duration') or 0) * 1000), pic)
         try:
-            if len(sc_index) > 4000:
-                keys = list(sc_index.keys())[-2500:]
+            if len(sc_index) > 20000:
+                keys = list(sc_index.keys())[-15000:]
                 sc_index = {k: sc_index[k] for k in keys}
-            tmp_idx = sc_idx_path.with_suffix('.tmp')
-            tmp_idx.write_text(json.dumps(sc_index, ensure_ascii=False), encoding='utf-8')
-            tmp_idx.replace(sc_idx_path)
+            encoded_idx = json.dumps(sc_index, ensure_ascii=False)
+            for target_idx in (sc_idx_durable, sc_idx_path):
+                tmp_idx = target_idx.with_suffix('.tmp')
+                tmp_idx.write_text(encoded_idx, encoding='utf-8')
+                tmp_idx.replace(target_idx)
         except OSError:
             pass
     return list(rows.values())

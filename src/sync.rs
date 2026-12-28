@@ -418,6 +418,14 @@ mod tests {
         assert!(mgr.pending_proposal().is_none());
         assert!(!mgr.reject_proposal());
     }
+
+    #[test]
+    fn push_validates_private_ipv4_and_pairing_code() {
+        assert!(push("not-a-pair", BackupPayload::default()).is_err());
+        assert!(push("8.8.8.8:8080 aabbccddeeff", BackupPayload::default()).is_err());
+        assert!(push("192.168.1.10:8080 short", BackupPayload::default()).is_err());
+        assert!(push("192.168.1.10:8080 zzzzzzzzzzzz", BackupPayload::default()).is_err());
+    }
 }
 
 /// Fetch a preview from an explicitly paired private IPv4 endpoint. No redirects.
@@ -436,4 +444,45 @@ pub fn pull(pair:&str)->Result<crate::backup::BackupEnvelope,String>{
     let env=serde_json::from_slice(&msg[offset..]).map_err(|e|e.to_string())?;
     crate::backup::verify_envelope(&env)?;
     Ok(env)
+}
+
+/// Send an explicit-consent sync proposal to a paired private IPv4 LAN device (never transfers tokens).
+pub fn push(pair: &str, payload: BackupPayload) -> Result<String, String> {
+    let (host, code) = pair.trim().split_once(' ').ok_or("Enter address and code")?;
+    let addr = host.parse::<SocketAddrV4>().map_err(|_| "Invalid address")?;
+    if !addr.ip().is_private() || code.len() != 12 || !code.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("Invalid pairing".into());
+    }
+    let env = seal_envelope(payload)?;
+    let body = serde_json::to_vec(&env).map_err(|e| e.to_string())?;
+    if body.len() > MAX_BODY_BYTES {
+        return Err("Sync payload too large".into());
+    }
+    let timeout = Duration::from_secs(5);
+    let mut conn = TcpStream::connect_timeout(&addr.into(), timeout).map_err(|e| e.to_string())?;
+    conn.set_read_timeout(Some(timeout)).map_err(|e| e.to_string())?;
+    conn.set_write_timeout(Some(timeout)).map_err(|e| e.to_string())?;
+    write!(
+        conn,
+        "POST /sync/propose HTTP/1.1\r\nHost: {addr}\r\nX-NkShawa-Sync: {code}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    )
+    .map_err(|e| e.to_string())?;
+    conn.write_all(&body).map_err(|e| e.to_string())?;
+    let mut msg = Vec::new();
+    conn.take(65536).read_to_end(&mut msg).map_err(|e| e.to_string())?;
+    if !msg.starts_with(b"HTTP/1.1 202 ") {
+        return Err("Peer rejected sync proposal".into());
+    }
+    let offset = msg
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .ok_or("Invalid reply")?
+        + 4;
+    let resp: serde_json::Value =
+        serde_json::from_slice(&msg[offset..]).unwrap_or_default();
+    Ok(resp["proposal_id"]
+        .as_str()
+        .unwrap_or("awaiting_consent")
+        .to_string())
 }

@@ -10,11 +10,7 @@ use std::{
     },
     thread,
 };
-#[derive(Default, Serialize, Deserialize)]
-#[serde(default)]
-struct Log {
-    plays: Vec<(u64, String, String)>,
-}
+use crate::recap::History as Log;
 fn now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -141,8 +137,7 @@ fn timeline(text:&str) -> (Words,Vec<Words>) {
     out.sort_by(|a,b|a.0.0.total_cmp(&b.0.0));
     out.into_iter().unzip()
 }
-#[cfg(test)]
-fn parse(text:&str)->Words { timeline(text).0 }
+pub(super) fn parse(text:&str)->Words { timeline(text).0 }
 fn current_index(rows:&Words,pos:f32)->i32 {
     rows.partition_point(|r| r.0 <= pos+0.001) as i32-1
 }
@@ -225,7 +220,7 @@ fn split(file: String) -> Result<String, String> {
         key(&file).trim_end_matches(".lrc")
     ));
     fs::create_dir_all(dir()).map_err(|e| e.to_string())?;
-    let result = Command::new(python)
+    let result = crate::profiles::worker(python)
         .creation_flags(0x08000000)
         .args(["-I", "-c", include_str!("separate.py")])
         .arg(model)
@@ -248,6 +243,7 @@ fn split(file: String) -> Result<String, String> {
 type Mix = Vec<(Item, f32, f32)>;
 pub struct Studio {
     pub fx: effects::Controls,
+    pub pro: crate::studio_pro::StudioProBank,
     jobs: Option<Receiver<Mix>>,
     dj_seq:u64,
     pending:Option<(String,Instant)>,
@@ -255,7 +251,8 @@ pub struct Studio {
     mix: Mix,
     undo: Option<Vec<Item>>,
     split: Option<Receiver<String>>,
-    log: Log,
+    pub(super) log: Log,
+    meter:Option<(Instant,f32)>,
     pub length: f32,
     target: Option<Item>,
     rows: Vec<(f32, String)>,
@@ -267,16 +264,21 @@ pub struct Studio {
 }
 impl Studio {
     pub fn new() -> Self {
-        let mut values = fs::read(dir().join("audio.json"))
+        let legacy = fs::read(dir().join("audio.json"))
             .ok()
-            .and_then(|b| serde_json::from_slice::<(effects::Params, f32)>(&b).ok())
-            .unwrap_or((effects::FLAT, 4.));
-        for p in &mut values.0 {
-            *p = p.clamp(0., 1.)
+            .and_then(|b| serde_json::from_slice::<(effects::Params, f32)>(&b).ok());
+        let mut pro = crate::studio_pro::load_bank(&dir());
+        let length = legacy.as_ref().map_or(4., |v| v.1.clamp(1., 12.));
+        if !dir().join(crate::studio_pro::PRO_PRESETS_FILE).is_file() {
+            if let Some((legacy_params, _)) = legacy {
+                pro.slot_a = effects::FxState::from_legacy(legacy_params);
+            }
         }
+        let initial_fx = pro.active_state().sanitized();
         Self {
-            length: values.1.clamp(1., 12.),
-            fx: Arc::new(Mutex::new(values.0)),
+            length,
+            fx: Arc::new(Mutex::new(initial_fx)),
+            pro,
             jobs: None,
             dj_seq:1_000_000_000,
             pending:None,
@@ -284,6 +286,7 @@ impl Studio {
             mix: vec![],
             undo: None,
             split: None,
+            meter:None,
             log: fs::read(dir().join("stats.json"))
                 .ok()
                 .and_then(|b| serde_json::from_slice(&b).ok())
@@ -295,25 +298,51 @@ impl Studio {
             last_word:(-2,-2,false,false,false),
         }
     }
-    pub fn record(&mut self, t: Item) {
-        if cfg!(feature = "lab") {
-            return;
-        }
-        let cut = now().saturating_sub(366 * 86400);
-        self.log.plays.retain(|v| v.0 > cut);
-        self.log.plays.push((now(), t.artist, t.title));
-        let snapshot = self.log.plays.clone();
-        thread::spawn(move || {
-            let _ = store(
-                "stats.json",
-                &serde_json::to_vec(&Log { plays: snapshot }).unwrap(),
-            );
+    fn persist_history(&self) {
+        use std::sync::atomic::AtomicU64;
+        static LATEST: AtomicU64=AtomicU64::new(0);
+        static WRITE: Mutex<()>=Mutex::new(());
+        let seq=LATEST.fetch_add(1,Ordering::SeqCst)+1;
+        let snapshot=self.log.clone();
+        thread::spawn(move||{
+            let Ok(data)=serde_json::to_vec(&snapshot) else{return};
+            let Ok(_guard)=WRITE.lock() else{return};
+            if seq==LATEST.load(Ordering::SeqCst){let _=store("stats.json",&data);}
         });
+    }
+    pub fn record(&mut self, t: Item, tags:(String,String)) {
+        if cfg!(feature="lab") || !t.track() || t.title.is_empty(){return}
+        let i=self.log.plays.len();
+        self.log.plays.push((now(), t.artist, t.title));
+        self.log.details.insert(i,crate::recap::Detail{genre:tags.0,lang:tags.1,..Default::default()});
+        self.meter=Some((Instant::now(),0.0));
+        self.persist_history();
+    }
+    pub(super) fn meter_tick(&mut self,on:bool){
+        if let Some((prev,total))=&mut self.meter {
+            let now=Instant::now();let elapsed=now.duration_since(*prev).as_secs_f32();*prev=now;
+            if on && elapsed<2. {
+                *total+=elapsed;
+                if let Some((_,detail))=self.log.details.last_entry().map(|e|(*e.key(),e.into_mut())){
+                    let before=detail.seconds/30;detail.seconds=*total as u32;
+                    if before!=detail.seconds/30{self.persist_history();}
+                }
+            }
+        }
+    }
+    pub(super) fn meter_end(&mut self,skip:bool){
+        if self.meter.take().is_some(){
+            if let Some(mut e)=self.log.details.last_entry(){e.get_mut().skipped=skip;}
+            self.persist_history();
+        }
     }
     pub(super) fn counts(&self)->HashMap<(String,String),u32>{
         let mut map=HashMap::new();
         for (_,artist,title) in &self.log.plays{*map.entry((artist.clone(),title.clone())).or_insert(0)+=1;}
         map
+    }
+    pub(super) fn wave_history(&self)->std::collections::HashSet<(&str,&str)>{
+        self.log.plays.iter().map(|(_,by,name)|(by.as_str(),name.as_str())).collect()
     }
     pub(super) fn play_total(&self,t:&Item)->i32{
         self.log.plays.iter().filter(|(_,by,name)|by==&t.artist && name==&t.title).count() as i32
@@ -361,17 +390,18 @@ impl Studio {
     }
     pub(super) fn translations(&self,w:&App,both:bool){
         w.set_bilingual(!self.translated.is_empty() || self.rows.iter().any(|r|r.1.contains(" // ")));
+        w.set_verse_roles(ModelRc::new(VecModel::from(self.rows.iter().map(|r|crate::verse2::role(&r.1).0).collect::<Vec<_>>())));
         w.set_timed_lines(ModelRc::new(VecModel::from(self.rows.iter().enumerate().map(|(i,r)|{
             let text=match r.1.split_once(" // "){
                 Some((a,b)) if both=>format!("{a}\n{b}"),
                 Some((a,_))=>a.to_owned(),
                 None if both && self.translated.get(i).is_some_and(|line|!line.is_empty()&&line!=&r.1)=>format!("{}\n{}",r.1,self.translated[i]),
                 None=>r.1.clone()
-            };slint::SharedString::from(if w.get_latin(){super::desktop::latin(&text)}else{text})
+            };let text=crate::verse2::role(&text).1;slint::SharedString::from(if w.get_latin(){super::desktop::latin(text)}else{text.to_owned()})
         }).collect::<Vec<_>>())));
     }
     fn timed(&mut self,w:&App){self.invalidate_translation(w);
-        w.set_active_line(-1);self.active=-2;w.set_cue("".into());w.set_karaoke(false);self.last_word.0=-2;
+        w.set_verse_gap(0.);w.set_verse_unit("".into());w.set_active_line(-1);self.active=-2;w.set_cue("".into());w.set_karaoke(false);self.last_word.0=-2;
         self.translations(w,true);
     }
     fn stats(&self, w: &App, days: u64) {
@@ -408,9 +438,22 @@ impl Studio {
         );
     }
     fn controls(&self, w: &App) {
-        let values = *self.fx.lock().unwrap();
-        w.set_controls(ModelRc::new(VecModel::from(values.to_vec())));
+        let st = self.fx.lock().unwrap().clone();
+        w.set_controls(ModelRc::new(VecModel::from(st.params.to_vec())));
+        w.set_eq_mode_31(st.eq_mode_31);
+        w.set_eq31_bands(ModelRc::new(VecModel::from(st.eq31.to_vec())));
         w.set_fade_seconds(self.length as i32);
+        w.set_ab_slot(self.pro.active_slot as i32);
+        w.set_fx_bypass(st.bypass);
+        w.set_limiter_on(st.limiter_on);
+        w.set_limiter_ceil(st.limiter_ceiling_db);
+        w.set_limiter_gr(st.limiter_gr_db);
+        w.set_balance_val(st.balance);
+        w.set_bass_boost_val(st.bass_boost);
+        w.set_pitch_st(st.pitch_semitones);
+        w.set_pro_speed(if st.speed_override > 0.01 { st.speed_override } else { 1.0 });
+        w.set_active_preset_name(self.pro.active_name.as_str().into());
+        w.set_spectrum_bars(ModelRc::new(VecModel::from(st.spectrum.to_vec())));
     }
     pub fn editor(&mut self, w: &App, t: Item) {
         w.set_approximate(false);
@@ -422,7 +465,7 @@ impl Studio {
             .ok()
             .or_else(|| {
                 if t.kind == "file" {
-                    fs::read_to_string(Path::new(&t.id).with_extension("lrc")).ok()
+                    fs::read_to_string(Path::new(&t.id).with_extension("lrc")).ok().or_else(||fs::read_to_string(Path::new(&t.id).with_extension("ttml")).ok().and_then(|xml|crate::verse2::convert(&xml)))
                 } else {
                     None
                 }
@@ -527,6 +570,12 @@ impl Player {
                 w.set_splitting(false);
             }
         }
+        if w.get_page() == 8 && w.get_desk() == 1 {
+            if let Ok(st) = s.fx.try_lock() {
+                w.set_spectrum_bars(ModelRc::new(VecModel::from(st.spectrum.to_vec())));
+                w.set_limiter_gr(st.limiter_gr_db);
+            }
+        }
         let matches=s.target.as_ref().is_some_and(|t| Some(&t.id)==self.cfg.current.as_ref().map(|x|&x.id));
         if w.get_timed_match()!=matches{w.set_timed_match(matches);}
         if !s.rows.is_empty()
@@ -540,9 +589,35 @@ impl Player {
             let pos=pos+ms as f32/1000.;
             let n=current_index(&s.rows,pos);
             let words=s.words.get(n as usize);
-            let idx=words.map_or(-1,|c|current_index(c,pos));
+            let idx=words.map_or(-1,|c|{
+                let mut i=current_index(c,pos);
+                while i>=0 && c[i as usize].1.is_empty(){i-=1}
+                i
+            });
+            if w.get_verse_open() && w.get_page()==0 {
+                let next=s.rows.get((n+1) as usize).map(|x|x.0);
+                let pause=n<0||s.rows.get(n as usize).is_some_and(|x|x.1.is_empty());
+                w.set_verse_gap(if pause{next.map_or(0.,|x|(x-pos).max(0.))}else{0.});
+                if let Some(c)=words.filter(|c|idx>=0&&!c.is_empty()){
+                    let start=c[idx as usize].0;
+                    let end=c.get(idx as usize+1).map(|x|x.0).or(next).unwrap_or(start+0.6);
+                    let fraction=((pos-start)/(end-start).max(0.025)).clamp(0.,1.);
+                    w.set_verse_fill(if w.get_verse_eco(){1.}else{fraction});
+                }
+            }
             let key=(n,idx,w.get_latin(),w.get_light(),w.get_bilingual() && w.get_show_both());
             if key!=s.last_word || s.active == -2 {
+                w.set_verse_prefix("".into());w.set_verse_unit("".into());
+                if idx>=0 {
+                    if let (Some(c),Some(line))=(words,w.get_timed_lines().row_data(n as usize)){
+                        let converted;
+                        let cues=if w.get_latin(){converted=c.iter().map(|(at,v)|(*at,super::desktop::latin(v))).collect::<Words>();&converted}else{c};
+                        if let Some((a,b))=word_span(&line,cues,idx as usize){
+                            w.set_verse_prefix(line[..a].into());
+                            w.set_verse_unit(line[a..b].into());
+                        }
+                    }
+                }
                 s.last_word=key;
                 let text=words.and_then(|c|highlight(w,n,c,idx));
                 w.set_karaoke(text.is_some());
@@ -551,7 +626,7 @@ impl Player {
             if n != s.active {
                 s.active = n;w.set_active_line(n);
                 let cue=s.rows.get(n as usize).map_or("", |v| v.1.as_str());
-                w.set_cue(if w.get_latin(){super::desktop::latin(cue).into()}else{cue.into()});
+                let cue=crate::verse2::role(cue).1;w.set_cue(if w.get_latin(){super::desktop::latin(cue).into()}else{cue.into()});
             }
         } else if !w.get_cue().is_empty() {
             w.set_cue("".into());
@@ -714,15 +789,15 @@ impl Player {
                 }
             }
             "preset" | "fx" | "length" | "live-fx" | "live-length" => {
-                let live=k.starts_with("live-");
-                let k=k.trim_start_matches("live-");
-                let mut p = s.fx.lock().unwrap();
+                let live = k.starts_with("live-");
+                let k = k.trim_start_matches("live-");
+                let mut st = s.fx.lock().unwrap();
                 if k == "length" {
-                    s.length = (value * 11.).round() + 1.
+                    s.length = (value * 11.).round() + 1.;
                 } else if k == "fx" && i < 21 {
-                    p[i] = value.clamp(0., 1.)
+                    st.params[i] = value.clamp(0., 1.);
                 } else {
-                    *p = effects::FLAT;
+                    st.params = effects::FLAT;
                     let base = match i {
                         1 => [0.82, 0.47, 0.53, 0.58, 0., 1., 0., 0.25],
                         2 => [0.35, 0.69, 0.56, 0.42, 0., 1., 0., 0.15],
@@ -730,26 +805,233 @@ impl Player {
                         4 => [0.5, 0.5, 0.5, 0.5, 0., 0., 1., 0.],
                         _ => [0.5, 0.5, 0.5, 0.5, 0., 0., 0., 0.],
                     };
-                    p[..8].copy_from_slice(&base);
-                    let bands=match i {
-                        5=>Some([3,4,2,0,-2,-1,2,3,4,3]),
-                        6=>Some([-2,0,1,2,1,0,2,3,2,1]),
-                        7=>{p[5]=1.;p[7]=0.55;Some([-6,-4,-2,0,1,2,1,0,-2,-4])},
-                        8=>Some([1,2,1,-1,0,2,3,1,2,1]),
-                        _=>None
+                    st.params[..8].copy_from_slice(&base);
+                    let bands = match i {
+                        5 => Some([3, 4, 2, 0, -2, -1, 2, 3, 4, 3]),
+                        6 => Some([-2, 0, 1, 2, 1, 0, 2, 3, 2, 1]),
+                        7 => {
+                            st.params[5] = 1.;
+                            st.params[7] = 0.55;
+                            Some([-6, -4, -2, 0, 1, 2, 1, 0, -2, -4])
+                        }
+                        8 => Some([1, 2, 1, -1, 0, 2, 3, 1, 2, 1]),
+                        _ => None,
                     };
-                    if let Some(db)=bands{for (v,g) in p[8..18].iter_mut().zip(db){*v=0.5+g as f32/24.;}}
+                    if let Some(db) = bands {
+                        for (v, g) in st.params[8..18].iter_mut().zip(db) {
+                            *v = 0.5 + g as f32 / 24.;
+                        }
+                    }
                 }
-                if live{drop(p);s.controls(w);return}
-                let data = serde_json::to_vec(&(*p, s.length)).unwrap();
-                drop(p);
+                let snap = st.sanitized();
+                *st = snap.clone();
+                drop(st);
+                *s.pro.active_state_mut() = snap.clone();
+                if live {
+                    s.controls(w);
+                    return;
+                }
+                let data = serde_json::to_vec(&(snap.params, s.length)).unwrap();
                 s.controls(w);
-                if !cfg!(feature = "lab") && store("audio.json", &data).is_err() {
-                    self.note(w, "Не вдалося зберегти ефекти")
+                if !cfg!(feature = "lab") {
+                    let _ = crate::studio_pro::save_bank(&dir(), &s.pro);
+                    if store("audio.json", &data).is_err() {
+                        self.note(w, "Не вдалося зберегти ефекти");
+                    }
+                }
+            }
+            "ab-slot" => {
+                let next = s.pro.set_ab_slot(if i == 0 { 0 } else { 1 });
+                *s.fx.lock().unwrap() = next;
+                s.controls(w);
+                if !cfg!(feature = "lab") {
+                    let _ = crate::studio_pro::save_bank(&dir(), &s.pro);
+                }
+            }
+            "ab-copy" => {
+                s.pro.copy_active_to_other();
+                if !cfg!(feature = "lab") {
+                    let _ = crate::studio_pro::save_bank(&dir(), &s.pro);
+                }
+                let copied_a=s.pro.active_slot == 0;
+                self.note(w, if copied_a { "Слот A скопійовано в B" } else { "Слот B скопійовано в A" });
+            }
+            "bypass" => {
+                let mut st = s.fx.lock().unwrap();
+                st.bypass = !st.bypass;
+                let snap = st.sanitized();
+                drop(st);
+                *s.pro.active_state_mut() = snap;
+                s.controls(w);
+            }
+            "limiter-toggle" => {
+                let mut st = s.fx.lock().unwrap();
+                st.limiter_on = !st.limiter_on;
+                let snap = st.sanitized();
+                drop(st);
+                *s.pro.active_state_mut() = snap;
+                s.controls(w);
+                if !cfg!(feature = "lab") {
+                    let _ = crate::studio_pro::save_bank(&dir(), &s.pro);
+                }
+            }
+            "limiter-ceil" | "live-limiter-ceil"
+            | "balance" | "live-balance"
+            | "bass-boost" | "live-bass-boost"
+            | "pitch" | "live-pitch"
+            | "pro-speed" | "live-pro-speed" => {
+                let live = k.starts_with("live-");
+                let base = k.trim_start_matches("live-");
+                let mut st = s.fx.lock().unwrap();
+                match base {
+                    "limiter-ceil" => st.limiter_ceiling_db = (-6.0 + value.clamp(0., 1.) * 6.0).clamp(-6.0, 0.0),
+                    "balance" => st.balance = (value.clamp(0., 1.) * 2.0 - 1.0).clamp(-1.0, 1.0),
+                    "bass-boost" => st.bass_boost = value.clamp(0., 1.),
+                    "pitch" => st.pitch_semitones = ((value.clamp(0., 1.) * 24.0 - 12.0).round()).clamp(-12.0, 12.0),
+                    "pro-speed" => {
+                        let sp = (0.5 + value.clamp(0., 1.) * 1.5).clamp(0.5, 2.0);
+                        st.speed_override = if (sp - 1.0).abs() < 0.02 { 0.0 } else { (sp * 20.0).round() / 20.0 };
+                    }
+                    _ => {}
+                }
+                let snap = st.sanitized();
+                *st = snap.clone();
+                drop(st);
+                *s.pro.active_state_mut() = snap;
+                s.controls(w);
+                if !live && !cfg!(feature = "lab") {
+                    let _ = crate::studio_pro::save_bank(&dir(), &s.pro);
+                }
+            }
+            "eq-mode" => {
+                let want_31 = i == 1;
+                let mut st = s.fx.lock().unwrap();
+                if st.eq_mode_31 != want_31 {
+                    if want_31 && st.eq31.iter().all(|v| (*v - 0.5).abs() < 0.001) {
+                        st.eq31 = effects::eq10_to_eq31(&st.params[8..18]);
+                    } else if !want_31 && st.params[8..18].iter().all(|v| (*v - 0.5).abs() < 0.001) {
+                        let mapped = effects::eq31_to_eq10(&st.eq31);
+                        st.params[8..18].copy_from_slice(&mapped);
+                    }
+                    st.eq_mode_31 = want_31;
+                }
+                let snap = st.sanitized();
+                *st = snap.clone();
+                drop(st);
+                *s.pro.active_state_mut() = snap;
+                s.controls(w);
+                if !cfg!(feature = "lab") {
+                    let _ = crate::studio_pro::save_bank(&dir(), &s.pro);
+                }
+            }
+            "eq31" | "live-eq31" => {
+                let live = k == "live-eq31";
+                if i < 31 {
+                    let mut st = s.fx.lock().unwrap();
+                    st.eq_mode_31 = true;
+                    st.eq31[i] = value.clamp(0.0, 1.0);
+                    let snap = st.sanitized();
+                    *st = snap.clone();
+                    drop(st);
+                    *s.pro.active_state_mut() = snap;
+                    s.controls(w);
+                    if !live && !cfg!(feature = "lab") {
+                        let _ = crate::studio_pro::save_bank(&dir(), &s.pro);
+                    }
+                }
+            }
+            "eq-reset" => {
+                let mut st = s.fx.lock().unwrap();
+                st.params[8..18].fill(0.5);
+                st.eq31 = effects::FLAT_EQ31;
+                let snap = st.sanitized();
+                *st = snap.clone();
+                drop(st);
+                *s.pro.active_state_mut() = snap;
+                s.controls(w);
+                if !cfg!(feature = "lab") {
+                    let _ = crate::studio_pro::save_bank(&dir(), &s.pro);
+                }
+            }
+            "pro-preset" => {
+                if let Some(&name) = crate::studio_pro::BUILTIN_PRO_PRESETS.get(i) {
+                    if let Some(next) = s.pro.apply_preset_by_name(name) {
+                        *s.fx.lock().unwrap() = next;
+                        s.controls(w);
+                        if !cfg!(feature = "lab") {
+                            let _ = crate::studio_pro::save_bank(&dir(), &s.pro);
+                        }
+                        self.note(w, &format!("Audio Studio Pro · {name}"));
+                    }
+                }
+            }
+            "export-pro-preset" => {
+                match s.pro.export_active_json() {
+                    Ok(bytes) => {
+                        let ok = store(crate::studio_pro::EXPORT_PRESET_FILE, &bytes).is_ok();
+                        self.note(w, if ok { "Пресет експортовано у studio-pro-export.json" } else { "Помилка запису" });
+                    }
+                    Err(e) => self.note(w, &e),
+                }
+            }
+            "import-pro-preset" => {
+                match fs::read(dir().join(crate::studio_pro::EXPORT_PRESET_FILE)) {
+                    Ok(raw) => match s.pro.import_preset_json(&raw) {
+                        Ok((name, next)) => {
+                            *s.fx.lock().unwrap() = next;
+                            s.controls(w);
+                            if !cfg!(feature = "lab") {
+                                let _ = crate::studio_pro::save_bank(&dir(), &s.pro);
+                            }
+                            self.note(w, &format!("Пресет імпортовано · {name}"));
+                        }
+                        Err(e) => self.note(w, &e),
+                    },
+                    Err(_) => self.note(w, "Поклади studio-pro-export.json у теку студії"),
+                }
+            }
+            "bind-device-preset" => {
+                let dev = if self.cfg.output_name.trim().is_empty() {
+                    "System default".to_string()
+                } else {
+                    self.cfg.output_name.clone()
+                };
+                let pname = s.pro.active_name.clone();
+                let active_state = s.fx.lock().unwrap().clone();
+                let _ = s.pro.save_custom_preset(&pname, &active_state);
+                match s.pro.bind_device_preset(&dev, &pname) {
+                    Ok(_) => {
+                        if !cfg!(feature = "lab") {
+                            let _ = crate::studio_pro::save_bank(&dir(), &s.pro);
+                        }
+                        self.note(w, &format!("Пресет «{pname}» прив’язано до {dev}"));
+                    }
+                    Err(e) => self.note(w, &e),
+                }
+            }
+            "bind-track-preset" => {
+                if t.id.is_empty() || t.kind == "file" {
+                    self.note(w, "Обери онлайн-трек для автопресета");
+                } else {
+                    let pname = s.pro.active_name.clone();
+                    let active_state = s.fx.lock().unwrap().clone();
+                    let _ = s.pro.save_custom_preset(&pname, &active_state);
+                    match s.pro.bind_track_preset(&t.id, &pname) {
+                        Ok(_) => {
+                            if !cfg!(feature = "lab") {
+                                let _ = crate::studio_pro::save_bank(&dir(), &s.pro);
+                            }
+                            self.note(w, &format!("Пресет «{pname}» прив’язано до пісні"));
+                        }
+                        Err(e) => self.note(w, &e),
+                    }
                 }
             }
             "save-preset" => {
-                let data = serde_json::to_vec(&*s.fx.lock().unwrap()).unwrap();
+                let snap = s.fx.lock().unwrap().clone();
+                let _ = s.pro.save_custom_preset("My Preset", &snap);
+                let _ = crate::studio_pro::save_bank(&dir(), &s.pro);
+                let data = serde_json::to_vec(&snap.params).unwrap();
                 self.note(
                     w,
                     if store("preset.json", &data).is_ok() {
@@ -760,12 +1042,18 @@ impl Player {
                 )
             }
             "load-preset" => {
-                if let Some(values) = fs::read(dir().join("preset.json"))
+                if let Some(next) = s.pro.apply_preset_by_name("My Preset") {
+                    *s.fx.lock().unwrap() = next;
+                    s.controls(w);
+                    let _ = crate::studio_pro::save_bank(&dir(), &s.pro);
+                    self.note(w, "Власний пресет застосовано");
+                } else if let Some(values) = fs::read(dir().join("preset.json"))
                     .ok()
                     .and_then(|b| serde_json::from_slice::<effects::Params>(&b).ok())
                 {
-                    let values = values.map(|v| v.clamp(0., 1.));
-                    *s.fx.lock().unwrap() = values;
+                    let next = effects::FxState::from_legacy(values);
+                    *s.fx.lock().unwrap() = next.clone();
+                    *s.pro.active_state_mut() = next;
                     s.controls(w);
                     let _ = store(
                         "audio.json",
@@ -814,7 +1102,13 @@ impl Player {
                     return;
                 }
                 if k == "save" {
+                    let text=if text.trim_start_matches('\u{feff}').trim_start().starts_with("<?xml")||text.trim_start_matches('\u{feff}').trim_start().starts_with("<tt"){
+                        let Some(converted)=crate::verse2::convert(&text) else{self.note(w,"TTML · Перевір часові мітки");return};
+                        converted
+                    }else{text};
                     if store(&key(&track.id), text.as_bytes()).is_ok() {
+                        w.set_draft(text.as_str().into());
+                        w.set_lyrics(text.as_str().into());w.set_lyric_credit("Studio".into());
                         (s.rows,s.words)=timeline(&text);s.timed(w);
                         s.active = -2;
                         w.set_cue("".into());
@@ -921,6 +1215,23 @@ impl Player {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// Optional integration hook for `main.rs` on track change or audio output switch:
+    /// automatically applies bound track or headphone presets when configured.
+    pub fn auto_apply_studio_preset(&mut self, w: &App) {
+        let dev = if self.cfg.output_name.trim().is_empty() {
+            "System default"
+        } else {
+            self.cfg.output_name.as_str()
+        };
+        let track_id = self.current().id;
+        if let Some((name, st)) = self.studio.pro.resolve_auto_preset(dev, &track_id) {
+            *self.studio.fx.lock().unwrap() = st.clone();
+            *self.studio.pro.active_state_mut() = st;
+            self.studio.pro.active_name = name;
+            self.studio.controls(w);
         }
     }
 }

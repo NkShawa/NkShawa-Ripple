@@ -18,6 +18,7 @@ pub(super) struct Editor {
     page: i32,
     draft: Vec<Tile>,
     undo: Vec<Vec<Tile>>,
+    redo: Vec<Vec<Tile>>,
     editing: bool,
 }
 impl Tile {
@@ -156,6 +157,7 @@ impl Editor {
         w.set_available_tiles(ModelRc::new(VecModel::from(available)));
         w.set_widget_edit(self.editing);
         w.set_widget_undo(!self.undo.is_empty());
+        w.set_widget_redo(!self.redo.is_empty());
     }
     fn record(&mut self, w: &App, next: Vec<Tile>) {
         if next == self.draft || !valid(self.page, &next) {
@@ -164,6 +166,7 @@ impl Editor {
         if self.undo.len() >= 40 {
             self.undo.remove(0);
         }
+        self.redo.clear();
         self.undo.push(std::mem::replace(&mut self.draft, next));
         self.draw(w);
     }
@@ -188,7 +191,22 @@ impl Editor {
                 h: if kind == 5 { 1 } else { height.clamp(3, 12) },
             },
         );
+        let old = self.draft[i];
+        let new = v[i];
+        if old.y == new.y && old.h > new.h {
+            close_gap(&mut v, new.y + new.h, old.y + old.h);
+        }
         self.record(w, v)
+    }
+}
+// Remove only the rows actually vacated. Preserve intentional spacing elsewhere.
+fn close_gap(tiles: &mut [Tile], start: i32, end: i32) {
+    for row in (start..end).rev() {
+        if !tiles.iter().any(|t| t.y <= row && row < t.y + t.h) {
+            for tile in tiles.iter_mut().filter(|t| t.y > row) {
+                tile.y -= 1;
+            }
+        }
     }
 }
 // Older layouts stored Mood as a tall general-purpose card.
@@ -261,7 +279,11 @@ fn mood_collapse_respects_neighbors() {
 impl Player {
     pub(super) fn load_widgets(&mut self, w: &App) {
         let page = w.get_layout_slot();
-        let saved = self.cfg.boards.get(&page).filter(|v| valid(page, v));
+        let saved = self
+            .cfg
+            .boards
+            .get(&page)
+            .filter(|v| page != 3 && !v.is_empty() && valid(page, v));
         self.widgets = Editor {
             page,
             draft: saved.cloned().unwrap_or_default(),
@@ -275,7 +297,7 @@ impl Player {
     }
     pub(super) fn widget_action(&mut self, w: &App, op: &str, k: i32) {
         if op == "edit" {
-            if self.widgets.editing {
+            if !w.get_editable() || self.widgets.editing || w.get_layout_slot() == 3 {
                 return;
             }
             self.load_widgets(w);
@@ -291,7 +313,7 @@ impl Player {
             w.set_settings_open(false);
             return;
         }
-        if !self.widgets.editing {
+        if !self.widgets.editing || self.widgets.page != w.get_layout_slot() {
             return;
         }
         let e = &mut self.widgets;
@@ -323,12 +345,21 @@ impl Player {
                 }
             }
             "delete" => {
-                v.retain(|a| a.kind != k);
+                if let Some(tile) = v.iter().find(|a| a.kind == k).copied() {
+                    v.retain(|a| a.kind != k);
+                    close_gap(&mut v, tile.y, tile.y + tile.h);
+                }
                 e.record(w, v);
             }
             "undo" => {
                 if let Some(prev) = e.undo.pop() {
-                    e.draft = prev;
+                    e.redo.push(std::mem::replace(&mut e.draft, prev));
+                    e.draw(w);
+                }
+            }
+            "redo" => {
+                if let Some(next) = e.redo.pop() {
+                    e.undo.push(std::mem::replace(&mut e.draft, next));
                     e.draw(w);
                 }
             }
@@ -344,12 +375,16 @@ impl Player {
                 if e.page == 6 {
                     w.set_verse_open(false);
                 }
-                self.cfg.boards.insert(e.page, v);
-                self.save();
-                self.load_widgets(w);
-            }
-            "standard" => {
-                self.cfg.boards.remove(&e.page);
+                let defaults = initial(
+                    e.page,
+                    &super::preferences::normalized(&self.cfg.order),
+                    &self.cfg.layout.hidden,
+                );
+                if v == defaults {
+                    self.cfg.boards.remove(&e.page);
+                } else {
+                    self.cfg.boards.insert(e.page, v);
+                }
                 self.save();
                 self.load_widgets(w);
             }
@@ -378,6 +413,29 @@ mod tests {
             let s = serde_json::to_string(&v).unwrap();
             assert_eq!(v, serde_json::from_str::<Vec<Tile>>(&s).unwrap());
         }
+    }
+    #[test]
+    fn close_only_vacated_rows() {
+        let mut v = [
+            Tile {
+                kind: 1,
+                x: 0,
+                y: 0,
+                w: 4,
+                h: 3,
+            },
+            Tile {
+                kind: 2,
+                x: 0,
+                y: 7,
+                w: 8,
+                h: 3,
+            },
+        ];
+        close_gap(&mut v, 0, 5);
+        assert_eq!(v[1].y, 5);
+        assert_eq!(v[0].y, 0);
+        assert!(valid(0, &v));
     }
     #[test]
     fn swap_and_reject_invalid() {
@@ -433,6 +491,10 @@ pub(super) fn check_ui(w: &App, dir: &std::path::Path) -> Result<(), Box<dyn std
         w.set_artist_view(slot == 5);
         w.set_combined_search(slot == 3);
         assert_eq!(slot, w.get_layout_slot());
+        if slot == 3 {
+            assert!(!w.get_editable());
+            continue;
+        }
         *state.borrow_mut() = Editor {
             page: slot,
             editing: true,

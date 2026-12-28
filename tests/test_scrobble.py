@@ -118,6 +118,27 @@ class ScrobblingTest(unittest.TestCase):
             self.assertEqual(self.submit("lb-connect", secret=self.lb_token)["lb"], "")
         self.assertIsNone(self.saved)
 
+    def test_lastfm_connect_and_scrobble(self):
+        key = "a" * 32
+        secret = "b" * 32
+        responses = [
+            {"token": "tok12345678"},
+            {"session": {"key": "sess987654", "name": "LastUser"}},
+            {"nowplaying": {}},
+            {"scrobbles": {"@attr": {"accepted": "1"}}},
+        ]
+        with patch.dict(g, request=Mock(side_effect=responses), open_url=Mock()):
+            res = self.submit("fm-connect", key=key, secret=secret)
+            self.assertTrue(res["linking"])
+            res = self.submit("confirm")
+            self.assertEqual(res["fm"], "LastUser")
+            self.assertFalse(res["linking"])
+            self.submit("now", track=self.track)
+            res = self.submit("listen", track=self.track)
+            self.assertEqual(res["status"], "Synced")
+            self.assertEqual(res["pending"], 0)
+            self.assertEqual(g["request"].call_count, 4)
+
     @unittest.skipUnless(os.name == "nt", "Windows profile protection")
     def test_dpapi_roundtrip_separate_from_google(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, LOCALAPPDATA=tmp):

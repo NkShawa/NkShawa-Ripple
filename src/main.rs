@@ -1,12 +1,43 @@
 #![cfg_attr(not(feature = "lab"), windows_subsystem = "windows")]
 slint::include_modules!();
+mod profiles;
+mod guest;
+mod friends;
+mod friends_mix;
+mod together;
+mod room_invite;
+mod room_chat;
+mod party;
+mod spaces;
+mod identity_art;
+mod vencord;
+mod profile_card;
+mod listening_events;
 mod desktop;
 mod media;
 mod flow;
 mod services;
 mod art;
+mod art_plan;
+mod collection;
+mod offline_menu;
+mod mp3_export;
+#[cfg(debug_assertions)] mod glass_probe;
+#[cfg(debug_assertions)] mod account_probe;
+mod glass_gl;
 mod effects;
 mod studio;
+mod recap;
+mod wrapped;
+mod verse2;
+mod studio_pro;
+mod library_import;
+mod customization;
+mod nerds;
+mod stability;
+mod recovery;
+mod pacing;
+mod wave;
 mod ratings;
 mod cloud;
 mod lens;
@@ -18,8 +49,14 @@ mod listening;
 mod updates;
 mod output;
 mod droplet;
+mod display;
+mod island;
+mod search2;
+mod quick;
 mod springs;
 mod queue_fluid;
+mod play_order;
+mod profile_context;
 mod tempo;
 mod audio;
 mod bridge;
@@ -36,6 +73,7 @@ mod platform;
 mod remote;
 use audio::{Deck, Report};
 use rand::seq::SliceRandom;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use slint::{Color, ComponentHandle, Image, LogicalSize, Model, ModelRc, VecModel};
@@ -90,6 +128,11 @@ fn same(a: &Item, b: &Item) -> bool {
         && (x == y || x.len().min(y.len()) >= 8 && (x.starts_with(&y) || y.starts_with(&x)))
         && (a.duration == 0 || b.duration == 0 || a.duration.abs_diff(b.duration) < 6)
 }
+fn has_local_match(files: &[Item], index: &HashMap<String, Vec<usize>>, t: &Item) -> bool {
+    index
+        .get(&norm(&t.title))
+        .is_some_and(|hits| hits.iter().filter_map(|&i| files.get(i)).any(|f| same(f, t)))
+}
 fn is_sc_track(t: &Item) -> bool {
     t.source == "SoundCloud" || t.id.starts_with("sc_")
 }
@@ -118,9 +161,23 @@ fn clock(t: u32) -> String {
 fn strval<'a>(v: &'a Value, k: &str) -> &'a str {
     v[k].as_str().unwrap_or("")
 }
+fn default_quality() -> i32 {
+    2
+}
+fn quality_code(slot: i32) -> &'static str {
+    match slot {
+        0 => "low",
+        1 => "medium",
+        _ => "high",
+    }
+}
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Pref {
+    wave_settings:wave::Settings,
+    update_defaults_v2: bool,
+    #[serde(default = "default_quality")]
+    quality: i32,
     boards:widgets::Boards,
     layout:preferences::Layout,
     presence:preferences::Presence,
@@ -129,6 +186,7 @@ struct Pref {
     output_name:String,
     #[serde(default="flow::normal")]
     rate:i32,
+    verse_appearance: Option<([i32;5],bool)>,
     lyric_ms: HashMap<String,i32>,
     color: String,
     queries: Vec<String>,
@@ -147,6 +205,8 @@ struct Pref {
     bindings: HashMap<String, String>,
     enriched: HashMap<String, Item>,
     queue: Vec<Item>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    shuffle_order: Option<Vec<usize>>,
     current: Option<Item>,
     volume: Option<f32>,
     id: String,
@@ -160,36 +220,38 @@ macro_rules! flags {
  }}
 impl Pref {
     fn hide_files(&mut self) {
+        let len = self.queue.len();
         self.queue.retain(|t|t.kind!="file");
+        if self.queue.len()!=len { self.shuffle_order=None; }
         if self.current.as_ref().is_some_and(|t|t.kind=="file"){self.current=None;}
     }
     fn visible(&self,items:&[Item])->Vec<Item>{
         items.iter().filter(|t|self.local_enabled || t.kind!="file").cloned().collect()
     }
-    flags!(get_smtc=>set_smtc,get_skip_segments=>set_skip_segments,get_replay_gain=>set_replay_gain,get_cinema=>set_cinema,get_theme_sync=>set_theme_sync,get_to_tray=>set_to_tray,get_through=>set_through,get_latin=>set_latin,get_meters=>set_meters,get_large_type=>set_large_type,get_mono=>set_mono,get_notify=>set_notify,get_breaks=>set_breaks,get_oled=>set_oled,get_peach=>set_peach,get_square=>set_square,get_light=>set_light,get_motion=>set_motion,get_glass=>set_glass,get_dense=>set_dense,get_wide=>set_wide,get_side=>set_side,get_queue_visible=>set_queue_visible,get_rpc=>set_rpc,get_rpc_local=>set_rpc_local,get_rpc_private=>set_rpc_private,get_rpc_art=>set_rpc_art,get_crossfade=>set_crossfade,get_auto_mix=>set_auto_mix,get_repeat=>set_repeat,get_repeat_all=>set_repeat_all,get_gapless=>set_gapless,get_frost=>set_frost,get_soft_motion=>set_soft_motion,get_auto_updates=>set_auto_updates);
+    flags!(get_eco=>set_eco,get_smtc=>set_smtc,get_skip_segments=>set_skip_segments,get_replay_gain=>set_replay_gain,get_cinema=>set_cinema,get_theme_sync=>set_theme_sync,get_to_tray=>set_to_tray,get_through=>set_through,get_latin=>set_latin,get_meters=>set_meters,get_large_type=>set_large_type,get_mono=>set_mono,get_notify=>set_notify,get_breaks=>set_breaks,get_oled=>set_oled,get_peach=>set_peach,get_square=>set_square,get_light=>set_light,get_motion=>set_motion,get_glass=>set_glass,get_dense=>set_dense,get_wide=>set_wide,get_side=>set_side,get_queue_visible=>set_queue_visible,get_vc_enabled=>set_vc_enabled,get_rpc=>set_rpc,get_rpc_local=>set_rpc_local,get_rpc_private=>set_rpc_private,get_rpc_art=>set_rpc_art,get_crossfade=>set_crossfade,get_auto_mix=>set_auto_mix,get_repeat=>set_repeat,get_repeat_all=>set_repeat_all,get_gapless=>set_gapless,get_frost=>set_frost,get_soft_motion=>set_soft_motion,get_auto_updates=>set_auto_updates);
+    fn fresh() -> Self {
+        // Field-level serde defaults do not run when there is no state file.
+        Self { rate: flow::normal(), quality: default_quality(), ..Self::default() }
+    }
     fn read() -> Self {
         if cfg!(feature = "lab") {
-            return Self{rate:flow::normal(),..Default::default()};
+            return Self::fresh();
         }
-        fs::read(bridge::base().join("state.json"))
-            .ok()
-            .and_then(|s| serde_json::from_slice(&s).ok())
-            .unwrap_or_else(||Self{rate:flow::normal(),..Default::default()})
+        stability::load_state_safe::<Self>(&bridge::base())
+            .into_value(Self::fresh)
+            .0
     }
     fn write(&mut self, w: &App) {
         if cfg!(feature = "lab") {
             return;
         }
         self.capture(w);
+        self.verse_appearance=Some(([w.get_verse_font(),w.get_verse_weight(),w.get_verse_size(),w.get_verse_color(),w.get_verse_precision()],w.get_verse_eco()));
         let path=bridge::base().join("studio-library.json");
         let tmp=path.with_extension(format!("{}.new",std::process::id()));
         if let Ok(data)=serde_json::to_vec(&(&self.playlists,&self.recent)){if fs::write(&tmp,data).is_ok(){let _=fs::rename(tmp,path);}}
-        let f = bridge::base().join("state.json");
-        let tmp = f.with_extension(format!("{}.tmp", std::process::id()));
         if let Ok(bytes) = serde_json::to_vec(self) {
-            if fs::write(&tmp, bytes).is_ok() {
-                let _ = fs::rename(tmp, f);
-            }
+            let _ = stability::save_state_atomic(&bridge::base(), &bytes);
         }
     }
 }
@@ -203,6 +265,9 @@ struct View {
     seed: Image,
     scroll:f32,
     combined: bool,
+    catalog: Option<i32>,
+    edition: usize,
+    split_versions: bool,
     scope: i32,
     snapshot:Option<Vec<Item>>,
     origin:Option<(f32,f32,f32,String)>,
@@ -210,6 +275,17 @@ struct View {
     source_row:Option<i32>,
 }
 struct Player {
+    recovery: recovery::Recovery,
+    account_rev: u64,
+    library_pending: bool,
+    profile_refresh: Option<Instant>,
+    friend_mix: Vec<Item>,
+    wave:wave::Wave,
+    party:Option<together::Room>,
+    party_last:Option<Instant>,
+    party_track:Option<together::Song>,
+    follower:party::Follower,
+    events: listening_events::ListeningEvents,
     flow:flow::Flow,
     media:media::Session,
     verse_id: String,
@@ -219,6 +295,9 @@ struct Player {
     ratings: ratings::Ratings,
     cloud_seq: u64,
     studio:studio::Studio,
+    lib_import: library_import::LibraryImportState,
+    theme_bank: customization::ThemeBank,
+    nerds: nerds::NerdsState,
     closing:Option<(Instant,f32)>,
     shift:Option<Instant>,
     cfg: Pref,
@@ -232,7 +311,6 @@ struct Player {
     expanded:Vec<Item>,
     files: Vec<Item>,
     past: Vec<Item>,
-    original: Option<Vec<Item>>,
     device: Option<rodio::OutputStream>,
     pending_deck:Option<(String,Arc<Deck>,f32)>,
     deck: Option<Arc<Deck>>,
@@ -241,6 +319,7 @@ struct Player {
     index: HashMap<String, Vec<usize>>,
     duration: f32,
     old_gain: f32,
+    net_gen: u64,
     net: Option<bridge::Bridge>,
     post: Sender<Value>,
     recv: Receiver<Value>,
@@ -254,13 +333,23 @@ struct Player {
     sync: sync::SyncManager,
     pending_restore: Option<backup::BackupEnvelope>,
     phone_at: Instant,
+    vc: vencord::Bridge,
+    vc_at: Instant,
+    vc_present: bool,
     discord: discord::DiscordState,
+    mono_art: std::sync::Arc<std::sync::atomic::AtomicBool>,
     art: Sender<(String, bool)>,
     pics: Receiver<art::Art>,
     cache: HashMap<String, Image>,
     pending: HashSet<String>,
+    list_art_index: art_plan::RowIndex,
+    queue_art_index: art_plan::RowIndex,
+    thumb_plan: art_plan::ThumbPlanner,
     hero: String,
+    union:search2::Search,
     req: u64,
+    collections: collection::Collections,
+    export: mp3_export::Job,
     history_keys:Vec<String>,history_cache:Vec<(Item,String,String)>,
     epoch: u64,
     radio: u64,
@@ -271,6 +360,8 @@ struct Player {
     morph: Instant,
     notice: Instant,
     ui_at: Instant,
+    clock_second: Option<u32>,
+    hidden_position: bool,
     busy_at: Instant,
     preview: Option<String>,
     listened: Duration,
@@ -288,16 +379,26 @@ impl Player {
         let (post, recv) = channel();
         let (audio, report) = channel();
         let (commands, inputs) = channel();
-        let (art, pics) = art::worker();
         let _ = fs::create_dir_all(bridge::base());
         let mut cfg = Pref::read();
+        cfg.migrate_updates();
         if !cfg!(feature="lab"){
             if let Ok(data)=fs::read(bridge::base().join("studio-library.json")){
                 if let Ok((lists,recent))=serde_json::from_slice(&data){cfg.playlists=lists;cfg.recent=recent}
             }
         }
         cfg.rate=cfg.rate.clamp(0,3);w.set_rate_slot(cfg.rate);
-        cfg.restore(w);if w.get_crossfade(){w.set_gapless(false);}w.set_output_name(cfg.output_name.as_str().into());desktop::apply_color(w,&cfg.color);
+        cfg.quality=cfg.quality.clamp(0,2);w.set_quality_slot(cfg.quality);
+        cfg.restore(w);
+        let mono_art = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(w.get_mono()));
+        let (art, pics) = art::worker(mono_art.clone());
+        if let Some(([font,weight,size,color,step],eco))=cfg.verse_appearance{
+            w.set_verse_font(font.clamp(0,2));w.set_verse_weight(weight.clamp(0,2));
+            w.set_verse_size(size.clamp(0,2));w.set_verse_color(color.clamp(0,2));
+            w.set_verse_precision(step.clamp(0,2));w.set_verse_eco(eco);
+        }
+        if w.get_rpc_line2().as_str()=="{lyrics}" {w.set_rpc_line2("{artist}".into());w.set_draft_two("{artist}".into());cfg.presence.capture(w);}
+        if w.get_crossfade(){w.set_gapless(false);}w.set_output_name(cfg.output_name.as_str().into());desktop::apply_color(w,&cfg.color);
         let client=services::spotify_client();
         w.set_spotify_ready(client.is_some());
 
@@ -308,14 +409,36 @@ impl Player {
         if !cfg.online_defaults {w.set_auto_mix(true);cfg.online_defaults=true;}
         if cfg!(feature="lab") && std::env::var_os("NS_ONLINE_CHECK").is_none(){cfg.local_enabled=true;}
         w.set_local_enabled(cfg.local_enabled);
+        #[cfg(debug_assertions)]
+        if account_probe::active() {
+            w.set_rpc(false);
+            w.set_vc_enabled(false);
+            w.set_smtc(false);
+            w.set_auto_updates(false);
+            cfg.local_enabled = false;
+        }
         if !cfg.local_enabled {cfg.hide_files();}
-        let net = bridge::Bridge::start(post.clone()).ok();
+        cfg.validate_order();
+        w.set_shuffle(cfg.shuffle_order.is_some());
+        let net_gen = 1u64;
+        let island_demo=cfg!(debug_assertions) && std::env::var_os("NS_ISLAND_DEMO").is_some() && std::env::var_os("NS_PREVIEW_SPACES").is_some();
+        let net = if island_demo {None} else {bridge::Bridge::start(post.clone(), net_gen).ok()};
+        let mut recovery = recovery::Recovery::default();
+        if !island_demo && net.is_none() { recovery.worker.failed(Instant::now()); }
         #[cfg(windows)]
         if !cfg!(feature = "lab") {
-            hotkeys::listen(commands.clone())
+            let app = w.as_weak();
+            hotkeys::listen(commands.clone(), move || {
+                let _ = app.upgrade_in_event_loop(|w| w.invoke_wake_player());
+            })
         }
         let t = Instant::now();
         let mut p = Self {
+            recovery,
+            account_rev: 0,
+            library_pending: false,
+            profile_refresh: None,
+            friend_mix: Vec::new(),
             widgets:Default::default(),
             verse_id:String::new(),verse_seq:0,
             hub: Default::default(),
@@ -324,6 +447,9 @@ impl Player {
             ratings: ratings::Ratings::default(),
             cloud_seq: 0,
             studio:studio::Studio::new(),shift:None,closing:None,
+            lib_import: Default::default(),
+            theme_bank: customization::load_bank(&studio::dir()),
+            nerds: Default::default(),
             cfg,
             page: View::default(),
             stack: vec![],forward:vec![],
@@ -333,9 +459,10 @@ impl Player {
             expanded:vec![],
             files: vec![],
             past: vec![],
-            original: None,
             device: None,
             pending_deck:None,
+            wave:Default::default(),party:None,party_last:None,party_track:None,follower:Default::default(),
+            events: Default::default(),
             deck: None,
             tail: None,
             start_quiet: false,
@@ -344,6 +471,7 @@ impl Player {
             flow:Default::default(),
             media:Default::default(),
             old_gain: 0.65,
+            net_gen,
             net,
             post,
             recv,
@@ -357,13 +485,22 @@ impl Player {
             sync: sync::SyncManager::default(),
             pending_restore: None,
             phone_at: t,
+            vc: Default::default(), vc_at: Instant::now(),
+            vc_present: false,
             discord: discord::DiscordState::new(),
+            mono_art,
             art,
             pics,
             cache: HashMap::new(),
             pending: HashSet::new(),
+            list_art_index: Default::default(),
+            queue_art_index: Default::default(),
+            thumb_plan: Default::default(),
             hero: String::new(),
+            union:Default::default(),
             req: 5,
+            collections: Default::default(),
+            export: Default::default(),
             history_keys:vec![],history_cache:vec![],
             epoch: 1,
             radio: 0,
@@ -373,6 +510,8 @@ impl Player {
             arrival: t,
             morph: t,
             notice: t,
+            clock_second: None,
+            hidden_position: false,
             ui_at: t,
             busy_at: t,
             preview: None,
@@ -385,6 +524,7 @@ impl Player {
             match_id: 0,
             restore_size: LogicalSize::new(1280., 780.),
         };
+        if island_demo{return p;}
         w.set_song(Row {
             title: "NkShawa".into(),
             by: "YouTube Music".into(),
@@ -394,6 +534,7 @@ impl Player {
         });
         w.set_origin("YouTube Music".into());
         w.set_busy(true);
+        p.send(w, json!({"op":"audio_quality","quality":quality_code(p.cfg.quality)}));
         if p.cfg.local_enabled {p.send(w, json!({"op":"file","seq":1}));}
         w.set_slot(std::env::var("NS_SLOT").ok().and_then(|s|s.parse().ok()).unwrap_or(0));
         w.set_rule(p.cfg.rule.as_str().into());p.publish_rules(w);
@@ -420,6 +561,11 @@ impl Player {
         }
         p.update_lists(w);
         if let Ok(data)=fs::read(studio::dir().join("active-theme.json")){studio::apply_theme(w,&data);}
+        if !studio::dir().join(customization::THEME_BANK_FILE).exists() {
+            p.customization_action(w,"inherit",0);
+        }
+        if std::env::var_os("NS_AURORA").is_some() { p.theme_bank.active.design = 7; }
+        p.apply_customization(w);
         p.studio.editor(w,p.current());
         if w.get_auto_updates(){p.check_updates(w);}
         if !cfg!(feature="lab") || !p.cfg.local_enabled {p.nav(w,1);}
@@ -436,6 +582,8 @@ impl Player {
         self.dirty = Some(Instant::now())
     }
     fn send(&mut self, w: &App, v: Value) {
+        #[cfg(debug_assertions)]
+        if account_probe::active() && !matches!(strval(&v,"op"), "library"|"home"|"cover"|"ratings"|"account") { return; }
         // Test builds can read account metadata, but never send a rating.
         #[cfg(feature="lab")]
         if matches!(strval(&v,"op"), "rating" | "tune" | "scrobble") {return;}
@@ -477,25 +625,26 @@ impl Player {
         }
     }
     fn cached_stream(&self, t: &Item) -> Option<String> {
-        if t.kind != "song" || t.id.len() != 11 {
+        if !mp3_export::is_downloadable_track(t) {
             return None;
         }
-        let dir = bridge::base().join("AudioCache");
-        for ext in ["m4a", "mp3", "ogg", "aac", "wav"] {
-            let p = dir.join(format!("{}.{ext}", t.id));
-            if p.metadata().is_ok_and(|m| m.is_file() && m.len() > 8192) {
-                return Some(p.to_string_lossy().into_owned());
+        let base = bridge::base();
+        for dir in [base.join("Offline"), base.join("AudioCache")] {
+            for ext in ["m4a", "mp3", "ogg", "aac", "wav"] {
+                let p = dir.join(format!("{}.{ext}", t.id));
+                if p.metadata().is_ok_and(|m| m.is_file() && m.len() > 8192) {
+                    return Some(p.to_string_lossy().into_owned());
+                }
             }
         }
         None
     }
     fn playable_track(&self, t: &Item) -> bool {
-        t.track() && (self.path(t).is_some() || (t.kind == "song" && t.id.len() == 11))
+        t.track() && (self.path(t).is_some() || mp3_export::is_downloadable_track(t))
     }
     fn prefetch_next(&mut self, w: &App) {
         if let Some(next) = self.cfg.queue.first().cloned() {
-            if next.kind == "song"
-                && next.id.len() == 11
+            if mp3_export::is_downloadable_track(&next)
                 && self.path(&next).is_none()
                 && self.cached_stream(&next).is_none()
             {
@@ -505,6 +654,7 @@ impl Player {
         }
     }
     fn start_deck(&mut self, w: &App, path: String) {
+        self.auto_apply_studio_preset(w);
         if self.device.is_none() {
             self.device=output::open(&self.cfg.output_name);
             if self.device.is_none() && !self.cfg.output_name.is_empty(){
@@ -529,9 +679,12 @@ impl Player {
         self.deck = Some(d);
     }
     fn row(&self, t: &Item, i: usize) -> Row {
+        self.row_with_key(t, i, &t.key())
+    }
+    fn row_with_key(&self, t: &Item, i: usize, key: &str) -> Row {
         let (a, b) = art::pair(art::seed(&t.id));
         let color = |v: [u8; 3]| Color::from_rgb_u8(v[0], v[1], v[2]);
-        let pic = self.cache.get(&t.key());
+        let pic = self.cache.get(key);
         Row {
             title: t.title.as_str().into(),
             by: t.artist.as_str().into(),
@@ -548,7 +701,7 @@ impl Player {
             color_b: color(b),
             collection: !t.track(),
             badge: if t.kind=="catalog-song" && matches!(t.source.as_str(),"Apple Music"|"Spotify"){
-                if self.cfg.local_enabled && self.files.iter().any(|f|same(f,t)){"quick-file".into()}else{"quick".into()}
+                if self.cfg.local_enabled && has_local_match(&self.files, &self.index, t){"quick-file".into()}else{"quick".into()}
             }else if t.track() && !self.playable_track(t) {
                 "link".into()
             } else {
@@ -563,30 +716,76 @@ impl Player {
             let _ = self.art.send((key, big));
         }
     }
-    fn rows(&mut self, q: bool) -> ModelRc<Row> {
-        let list = if q { &self.cfg.queue } else { &self.list };
-        let result: Vec<Row> = list
-            .iter()
-            .enumerate()
-            .map(|(i, t)| self.row(t, i))
-            .collect();
-        let keys: Vec<_> = list.iter().map(Item::key).collect();
-        for k in keys {
-            self.request_art(k, false)
+    fn pump_thumbs(&mut self) {
+        if self.thumb_plan.is_empty() {
+            return;
         }
+        let in_flight = self
+            .pending
+            .iter()
+            .filter(|k| !k.starts_with("station:"))
+            .count();
+        let art = &self.art;
+        let cache = &self.cache;
+        let pending = &mut self.pending;
+        self.thumb_plan.pump(in_flight, |k| {
+            if cache.contains_key(&k) || pending.contains(&k) {
+                return false;
+            }
+            if art.send((k.clone(), false)).is_ok() {
+                pending.insert(k);
+                true
+            } else {
+                false
+            }
+        });
+    }
+    fn rows(&mut self, q: bool) -> ModelRc<Row> {
+        let len = if q { self.cfg.queue.len() } else { self.list.len() };
+        let mut result = Vec::with_capacity(len);
+        let mut index = art_plan::RowIndex::default();
+        index.begin(len);
+        let mut staged = Vec::new();
+        let mut seen = HashSet::new();
+        {
+            let list = if q { &self.cfg.queue } else { &self.list };
+            for (i, t) in list.iter().enumerate() {
+                let k = t.key();
+                result.push(self.row_with_key(t, i, &k));
+                if staged.len() < art_plan::MAX_STAGED_PER_LIST
+                    && !self.cache.contains_key(&k)
+                    && !self.pending.contains(&k)
+                    && seen.insert(k.clone())
+                {
+                    staged.push(k.clone());
+                }
+                index.push(k, i);
+            }
+        }
+        if q {
+            self.queue_art_index = index;
+        } else {
+            self.list_art_index = index;
+        }
+        self.thumb_plan.set_slot(q, staged);
+        self.pump_thumbs();
         ModelRc::new(VecModel::from(result))
     }
     fn render_queue(&mut self, w: &App) {
-        let total:u64=self.cfg.queue.iter().map(|t|u64::from(t.duration)).sum();
-        let prefix=if self.cfg.queue.iter().any(|t|t.duration==0){"≥ "}else{""};
+        let (total, incomplete) = self.cfg.queue.iter().fold((0_u64, false), |(sum, missing), t| {
+            (sum + u64::from(t.duration), missing || t.duration == 0)
+        });
+        let prefix = if incomplete { "≥ " } else { "" };
         w.set_queue_duration(if total==0 {String::new()}else if total>=3600{
             format!("{prefix}{}:{:02}:{:02}",total/3600,total/60%60,total%60)
         }else{format!("{prefix}{}:{:02}",total/60,total%60)}.into());
+        w.set_queue_drag(-1);
         w.set_queue(self.rows(true))
     }
     fn render(&mut self, w: &App) {
+        self.wave_collect(w);
         w.set_creator_count(if self.page.combined {
-            self.list.iter().rev().take_while(|t|t.kind=="artist").count() as i32
+            self.list.iter().rev().take_while(|t|matches!(t.kind.as_str(),"artist"|"catalog-artist")).count() as i32
         }else{0});
         w.set_has_tracks(self.list.iter().any(Item::track));
         w.set_playable(self.list.iter().any(|f| self.playable_track(f)));
@@ -604,15 +803,8 @@ impl Player {
             w.set_shelves(ModelRc::new(VecModel::from(shelves)));
         }else{w.set_songs(self.rows(false))}
     }
-    fn changed(&mut self, w: &App) {
-        self.queue_fluid.note_manual_queue_change();
-        self.discard_undo(w);
-        self.original = None;
-        w.set_shuffle(false);
-        self.render_queue(w);
-        self.save()
-    }
     fn update_current(&mut self, w: &App) {
+        self.wave_advance(w);
         let t = self.current();
         let k = t.key();
         let changed = self.hero != k;
@@ -701,15 +893,27 @@ impl Player {
                 continue;
             }
             if self.cache.len() >= 440 {
-                let used: HashSet<_> = self
-                    .cfg
-                    .queue
+                let mut used: HashSet<_> = self
+                    .list
                     .iter()
-                    .chain(self.list.iter())
-                    .take(300)
+                    .take(120)
+                    .chain(self.cfg.queue.iter().take(36))
+                    .chain(self.list.iter().skip(w.get_list_art_first().max(0) as usize)
+                        .take(w.get_list_art_count().clamp(0, 160) as usize))
+                    .chain(self.cfg.queue.iter().skip(w.get_queue_art_first().max(0) as usize)
+                        .take(w.get_queue_art_count().clamp(0, 80) as usize))
                     .map(Item::key)
                     .collect();
-                self.cache.retain(|k, _| used.contains(k));
+                if !self.hero.is_empty() {
+                    used.insert(self.hero.clone());
+                }
+                // Row images share the pixel buffer. Clear evicted handles
+                // from virtualized models too, or RAM grows with every page.
+                self.cache.retain(|k, _| {
+                    if used.contains(k) { return true; }
+                    dirty.insert(k.clone());
+                    false
+                });
             }
             let img = art::img(&a.thumb);
             self.cache.insert(a.key.clone(), img.clone());
@@ -728,35 +932,101 @@ impl Player {
                 w.set_song(r);
             }
         }
+        if !w.get_parked() {
+            let queue = w.get_page() == 0;
+            let (first, count, rows) = if queue {
+                (w.get_queue_art_first(), w.get_queue_art_count(), &self.cfg.queue)
+            } else {
+                (w.get_list_art_first(), w.get_list_art_count(), &self.list)
+            };
+            let (cache, pending) = (&self.cache, &self.pending);
+            self.thumb_plan.focus(queue, first.max(0) as usize, count.max(0) as usize, rows.len(), |i| {
+                let key = rows[i].key();
+                (!cache.contains_key(&key) && !pending.contains(&key)).then_some(key)
+            });
+            self.pump_thumbs();
+        }
+        if !dirty.is_empty() && w.get_wave_open(){self.wave_rows(w);}
         if dirty.is_empty() {
             return;
         }
-        for (items, model) in [
-            (&self.list, w.get_songs()),
-            (&self.cfg.queue, w.get_queue()),
-        ] {
-            for (i, t) in items.iter().enumerate() {
-                if dirty.contains(&t.key()) && i < model.row_count() {
-                    model.set_row_data(i, self.row(t, i))
-                }
+        let list_rows = self
+            .list_art_index
+            .rows_for_dirty(&dirty, self.list.len(), |i| self.list[i].key());
+        let songs = w.get_songs();
+        let songs_count = songs.row_count();
+        for i in list_rows {
+            if i < songs_count {
+                songs.set_row_data(i, self.row(&self.list[i], i));
+            }
+        }
+        let queue_rows = self
+            .queue_art_index
+            .rows_for_dirty(&dirty, self.cfg.queue.len(), |i| self.cfg.queue[i].key());
+        let queue = w.get_queue();
+        let queue_count = queue.row_count();
+        for i in queue_rows {
+            if i < queue_count {
+                queue.set_row_data(i, self.row(&self.cfg.queue[i], i));
             }
         }
     }
     fn entry_seconds(&self, w: &App) -> f32 {
         let slow = w.get_soft_motion();
-        match self.page.page {
+        let seconds=match self.page.page {
             5 => if slow { 0.48 } else { 0.38 },
             _ if self.page.kind == "mylist" => if slow { 0.48 } else { 0.38 },
             8 => if slow { 0.46 } else { 0.36 },
             0 => if slow { 0.47 } else { 0.38 },
             _ => if slow { 0.41 } else { 0.32 },
-        }
+        };
+        seconds / w.get_anim_speed().clamp(0.5,1.8)
     }
     fn animate(&mut self, w: &App) {
         self.arrival = Instant::now();
         w.set_sequence(if w.get_motion(){0.}else{1.})
     }
+    fn is_private_view(v: &View) -> bool {
+        matches!(
+            v.kind.as_str(),
+            "library" | "history" | "likes" | "songs" | "uploads" | "artists"
+        ) || (v.kind == "playlist" && matches!(v.id.as_str(), "LM" | "VLLM"))
+    }
+    fn clear_private_cache(&mut self, w: &App) {
+        self.artists.clear();
+        self.pins.clear();
+        w.set_pins(Default::default());
+        for view in self.stack.iter_mut().chain(self.forward.iter_mut()) {
+            if Self::is_private_view(view)
+                || matches!(
+                    view.kind.as_str(),
+                    "smart" | "forgotten" | "dated" | "following" | "mixes" | "taste"
+                )
+            {
+                view.snapshot = None;
+            }
+        }
+        if matches!(self.page.kind.as_str(), "smart" | "forgotten") {
+            let page = self.page.clone();
+            self.smart_rows(w, &page, &[], &[]);
+        } else if Self::is_private_view(&self.page) {
+            self.list.clear();
+            self.history_keys.clear();
+            self.history_cache.clear();
+            self.render(w);
+        }
+    }
+    fn require_reauth(&mut self, w: &App) {
+        w.set_reconnect(true);
+        self.recovery.library.reset();
+        self.library_pending = false;
+        self.clear_private_cache(w);
+        if Self::is_private_view(&self.page) {
+            w.set_message("".into());
+        }
+    }
     fn change(&mut self, w: &App, mut v: View, remember: bool, refresh: bool) {
+        self.cancel_collection(w);
         w.set_events(Default::default());w.set_event_places(Default::default());
         self.history_cache.clear();self.history_keys.clear();w.set_drag_index(-1);w.set_lens(false);w.set_summary("".into());w.set_forget(-1);
         w.set_context_kind(v.kind.as_str().into());
@@ -768,7 +1038,12 @@ impl Player {
             let (x,y,side)=*v.cover_anchor.get_or_insert((w.get_target_x(),w.get_target_y(),w.get_start_size()));
             w.set_target_x(x);w.set_target_y(y);w.set_start_size(side);
         }
-        w.set_settings_open(false);w.set_landing_in_dock(false);self.closing=None;self.shift=None;w.set_shift(0.);w.set_rewinding(false);
+        // An account refresh can finish while a settings sheet is open.
+        // Only a navigation to a different view should dismiss it then.
+        let reloading = refresh && !remember && self.page.page == v.page
+            && self.page.kind == v.kind && self.page.id == v.id;
+        if !reloading { w.set_settings_open(false); }
+        w.set_landing_in_dock(false);self.closing=None;self.shift=None;w.set_shift(0.);w.set_rewinding(false);
         if remember && (self.page.page != v.page || self.page.id!=v.id || self.page.kind!=v.kind) {
             self.forward.clear();
             if self.stack.len() > 8 {
@@ -776,7 +1051,7 @@ impl Player {
             }
             let mut prev=self.page.clone();prev.scroll=w.get_scroll_y();
             if prev.combined { prev.scope = w.get_search_scope(); }
-            if !self.list.is_empty() && matches!(prev.page,1..=5) && !matches!(prev.kind.as_str(),"artist"|"mylist"|"saved"|"recent"|"likes") && !matches!(prev.id.as_str(),"LM"|"VLLM") {if !matches!(prev.kind.as_str(),"history"|"album"|"taste"|"smart"|"forgotten"){prev.snapshot=Some(self.list.clone())}}
+            if !self.list.is_empty() && matches!(prev.page,1..=5) && !Self::is_private_view(&prev) && !matches!(prev.kind.as_str(),"artist"|"mylist"|"saved"|"recent"|"dated"|"following"|"mixes") {if !matches!(prev.kind.as_str(),"history"|"album"|"taste"|"smart"|"forgotten"){prev.snapshot=Some(self.list.clone())}}
             self.stack.push(prev)
         }
         let scroll_id=w.get_scroll_id().wrapping_add(1);
@@ -806,23 +1081,58 @@ impl Player {
         if v.kind=="advanced" {restore_filters(w,&v.id);w.set_result_kind(w.get_kind_filter());}
         self.reset_pick(w);
         self.page = v.clone();
-        self.start_matches(w, &v, refresh);
+        let scoped = v.combined && (search2::is_local(&v.id) || v.catalog.unwrap_or(4)!=4);
+        w.set_scoped_search(scoped);
+        if scoped {
+            self.start_matches(w,&View::default(),refresh);
+            w.set_combined_search(true);
+        } else {
+            self.start_matches(w,&v,refresh);
+        }
         self.load_widgets(w);
         w.set_flying(Image::default());
         w.set_playable(false);
         w.set_creator_count(0);
-        let source=match v.kind.as_str() {"sp-search"=>1,"am-search"=>2,"sc-search"=>3,_=>0};
-        w.set_catalog_page(source>0);
-        if source>0 || v.combined {w.set_catalog(source);w.set_query(v.id.as_str().into());}
+        self.union=Default::default();
+        if v.combined {w.set_catalog(v.catalog.unwrap_or(4));w.set_query(v.id.as_str().into());}
         w.set_has_tracks(false);
         self.animate(w);
         w.set_shelves(Default::default());
         self.list.clear();
+        self.list_art_index.clear();
+        self.thumb_plan.clear_list();
         w.set_songs(Default::default());
+        if v.combined{self.busy_at=Instant::now();self.start_union(w);return}
+        if Self::is_private_view(&v) {
+            if !w.get_logged_in() {
+                self.page.snapshot = None;
+                self.note(
+                    w,
+                    "Підключи Google у налаштуваннях, щоб відкрити цей список.",
+                );
+                self.render(w);
+                return;
+            }
+            if w.get_reconnect() && !refresh {
+                self.page.snapshot = None;
+                self.render(w);
+                return;
+            }
+        }
         if !refresh {if let Some(cached)=self.page.snapshot.take(){self.list=cached;self.render(w);return}}
         self.page.snapshot=None;
         if v.kind=="mylist" {if let Some((_,items))=self.cfg.playlists.get(v.id.parse::<usize>().unwrap_or(usize::MAX)){self.list=self.cfg.visible(items);self.render(w);}return}
         if v.kind=="artists"{
+            if refresh || (self.artists.is_empty() && self.library_pending) {
+                self.busy_at = Instant::now();
+                w.set_busy(true);
+                if refresh {
+                    self.library_pending = true;
+                    let rev = self.account_rev;
+                    self.send(w, json!({"op":"library","seq":2,"revision":rev,"refresh":true}));
+                }
+                return;
+            }
             self.list=self.artists.clone();
             if self.list.is_empty(){self.note(w,if w.get_logged_in(){"У бібліотеці немає виконавців"}else{"Підключи Google у налаштуваннях"})}
             self.render(w);return
@@ -842,24 +1152,16 @@ impl Player {
         if v.kind.is_empty() {
             return;
         }
-        if (matches!(v.kind.as_str(), "library" | "history" | "likes" | "songs" | "uploads") || v.kind=="playlist" && matches!(v.id.as_str(), "LM"|"VLLM"))
-            && !w.get_logged_in()
-        {
-            self.note(
-                w,
-                "Підключи Google у налаштуваннях, щоб відкрити цей список.",
-            );
-            return;
-        }
         self.busy_at = Instant::now();
         w.set_busy(true);
         if matches!(v.kind.as_str(),"album"|"history"|"smart"|"forgotten"|"calendar"|"dated"|"genre"|"chart"|"mood"|"moods"|"releases"|"mixes"|"following"|"discography"|"clips"|"guest"|"concerts"|"editions"|"taste"){
             self.lookup(w,&v.kind,&v.id);return
         }
-        self.send(
-            w,
-            json!({"op":v.kind,"id":v.id,"seq":self.req,"refresh":refresh,"language":self.cfg.language}),
-        );
+        let mut req_payload = json!({"op":v.kind,"id":v.id,"seq":self.req,"refresh":refresh,"language":self.cfg.language});
+        if Self::is_private_view(&v) {
+            req_payload["revision"] = json!(self.account_rev);
+        }
+        self.send(w, req_payload);
     }
     fn remember_forward(&mut self,w:&App){
         let mut v=self.page.clone();
@@ -892,22 +1194,28 @@ impl Player {
         )
     }
     fn open(&mut self, w: &App, i: usize, x: f32, y: f32) {
+        self.cancel_collection(w);
         let Some(t) = self.list.get(i).cloned() else {
             return;
         };
+        if matches!(t.kind.as_str(),"album"|"playlist") {
+            w.set_target_x(x); w.set_target_y(y);
+            self.collection_click(w,&t,w.get_tab(),collection::Intent::Open);
+            return;
+        }
         if matches!(t.kind.as_str(),"catalog-song"|"catalog-artist"){
             let q=if t.kind=="catalog-artist"{t.title}else{format!("{} {}",t.artist,t.title)};
             w.set_catalog(0);w.set_query(q.into());self.act(w,"find",0);return
         }
         if t.track() {
-            self.cfg.queue = self
+            let upcoming = self
                 .list
                 .iter()
                 .skip(i + 1)
                 .filter(|t| t.track())
                 .cloned()
                 .collect();
-            self.changed(w);
+            self.replace_upcoming(w, upcoming);
             self.nav(w, 0);
             self.page.origin=Some((x,y,w.get_start_size(),t.key()));
             w.set_target_x(x);
@@ -1003,10 +1311,11 @@ impl Player {
         self.pending_deck=Some((t.id.clone(),next,0.));
     }
     fn next_seam(&self,w:&App)->Option<&Item>{
+        if !w.get_repeat() && self.party.as_ref().is_some_and(together::Room::has_requests) {return None;}
         if w.get_repeat(){self.cfg.current.as_ref()}else{self.cfg.queue.first().or_else(||if w.get_repeat_all(){self.cfg.current.as_ref()}else{None})}
     }
     fn rotate_queue(&mut self,w:&App){
-        if w.get_repeat_all(){if let Some(t)=self.cfg.current.clone(){self.cfg.queue.push(t);}}
+        if w.get_repeat_all(){if let Some(t)=self.cfg.current.clone(){self.enqueue(t, false);}}
     }
     fn transition(&mut self,w:&App){
         let Some((id,deck,_))=&self.pending_deck else{return};
@@ -1020,12 +1329,13 @@ impl Player {
         if let Some(prev)=self.deck.take(){prev.retire();}
         let track=if w.get_repeat(){self.current()}else{
             self.rotate_queue(w);
-            let t=self.cfg.queue.remove(0);
-            self.shift_queue(w,0,false); self.changed(w);t
+            self.consume_queue(w, 0)
         };
         let playing=w.get_playing();
         self.select(w,track,false,true);
+        self.auto_apply_studio_preset(w);
         self.deck=Some(deck);
+        if !w.get_private_session(){self.events.start(&self.current().id);}
         self.flow_playback_started();
         self.play_at=Instant::now();
         w.set_playing(playing);
@@ -1048,11 +1358,13 @@ impl Player {
         }
         w.set_buffering(false);
         w.set_playing(false);
+        self.clock_second = None;
         w.set_time_now("0:00".into());
         w.set_progress(0.);
         self.discord.clear();
     }
     fn select(&mut self, w: &App, t: Item, play: bool, push: bool) {
+        self.cancel_collection(w);
         self.stop(w);
         self.reset_flow(w);
         self.cfg.resume=0.;
@@ -1077,7 +1389,7 @@ impl Player {
         self.recover_long(w);
         self.save();
         if !w.get_dirty_text(){self.studio.editor(w,self.current())}else{w.set_cue("".into());}
-        self.verse_id.clear();
+        self.verse_id.clear();w.set_verse_source(0);w.set_verse_gap(0.);
         w.set_lyrics("".into());w.set_lyric_credit("".into());w.set_approximate(false);
         w.set_verse_revision(w.get_verse_revision().wrapping_add(1));
         if play {
@@ -1172,8 +1484,26 @@ impl Player {
         w.set_shift(1.);
         self.shift=Some(Instant::now());
     }
+    fn skip_in_room(&mut self, w:&App) {
+        // A room decision isn't negative feedback on the host's taste.
+        let shared=self.room_take_next_playable();
+        let index=match &shared {
+            Some(t) => self.cfg.queue.iter().position(|q| q.id==t.id && q.kind==t.kind),
+            None => self.cfg.queue.iter().position(|q| self.playable_track(q)),
+        };
+        if shared.is_none() && index.is_none() {
+            self.stop(w);
+            self.note(w, if w.get_space_uk() {"Черга кімнати порожня"} else {"Room queue is empty"});
+            return;
+        }
+        self.rotate_queue(w);
+        let t=if let Some(i)=index {self.consume_queue(w,i)}
+            else if let Some(t)=shared {self.commit_queue(w);t}
+            else {return;};
+        self.select(w,t,true,true);
+    }
     fn next(&mut self, w: &App, auto: bool) {
-        if auto {self.completed(w);}
+        if auto {self.completed(w);} else if !w.get_private_session() { self.studio.meter_end(true);self.events.skip();self.wave_feedback(w,-1); }
         if auto && w.get_sleep_end() {
             self.stop(w);
             self.note(w,"Таймер сну завершився");
@@ -1182,6 +1512,18 @@ impl Player {
         if auto && w.get_repeat() {
             self.stop(w);
             self.play(w);
+            return;
+        }
+        // Honour the host's ranked list before personal recommendations. If a
+        // request came from Up Next, consume one matching occurrence, not two.
+        if let Some(t) = self.room_take_next_playable() {
+            let index=self.cfg.queue.iter().position(|q|q.id==t.id && q.kind==t.kind);
+            self.rotate_queue(w);
+            let next=if let Some(i)=index {self.consume_queue(w,i)} else {
+                self.commit_queue(w);
+                t
+            };
+            self.select(w, next, true, true);
             return;
         }
         self.rotate_queue(w);
@@ -1193,8 +1535,7 @@ impl Player {
             Some(0)
         };
         if let Some(i) = i {
-            let t = self.cfg.queue.remove(i);self.shift_queue(w,i,false);
-            self.changed(w);
+            let t = self.consume_queue(w, i);
             let play = self.playable_track(&t);
             let ready = auto && play && (self.path(&t).is_some() || self.cached_stream(&t).is_some());
             if auto && play {
@@ -1293,13 +1634,19 @@ impl Player {
             .filter(|_| w.get_rpc_art());
         let link = meta.as_ref().and_then(|m| {
             if is_sc {
-                let idx_path = bridge::base().join("AudioCache").join("sc_index.json");
-                let raw = fs::read_to_string(idx_path).ok()?;
-                let map: Value = serde_json::from_str(&raw).ok()?;
-                map[&m.id]
-                    .as_str()
-                    .filter(|u| u.starts_with("https://soundcloud.com/"))
-                    .map(|u| u.to_string())
+                [
+                    bridge::base().join("sc_index.json"),
+                    bridge::base().join("AudioCache").join("sc_index.json"),
+                ]
+                .into_iter()
+                .find_map(|idx_path| {
+                    let raw = fs::read_to_string(idx_path).ok()?;
+                    let map: Value = serde_json::from_str(&raw).ok()?;
+                    map[&m.id]
+                        .as_str()
+                        .filter(|u| u.starts_with("https://soundcloud.com/"))
+                        .map(|u| u.to_string())
+                })
             } else {
                 Some(format!("https://music.youtube.com/watch?v={}", m.id))
             }
@@ -1313,9 +1660,14 @@ impl Player {
         } else {
             language::text(w, "Listen on YouTube Music")
         };
-        self.discord.post(json!({"enabled":true,"pauseLabel":language::text(w,"Pause"),"trackLabel":track_label,"artistLabel":language::text(w,"Artist"),"title":discord::line(&w.get_rpc_line1(),&t.title,&t.artist,&t.album,&t.title),"artist":discord::line(&w.get_rpc_line2(),&t.title,&t.artist,&t.album,&t.artist),"album":t.album,"coverUrl":cover,"trackUrl":link.filter(|_|w.get_rpc_links()),"artistUrl":artist.filter(|_|w.get_rpc_links()),"durationSec":w.get_rpc_time().then_some(self.duration),"currentSec":pos.or_else(||self.deck.as_ref().map(|d|d.pos())),"local":meta.is_none(),"paused":!w.get_playing(),"applicationId":w.get_rpc_id().to_string()}))
+        let mut caption=if w.get_rpc_line2().as_str()=="{lyrics}" {t.artist.clone()}else{discord::line(&w.get_rpc_line2(),&t.title,&t.artist,&t.album,&t.artist)};
+        if self.vc_present && w.get_vc_enabled() && w.get_rpc_time() && w.get_playing() && self.cfg.rate==1 && caption==t.artist && caption.len()<=120 && w.get_rpc_line1().as_str()=="{title}" {
+            caption.push_str(" · ♫");
+        }
+        self.discord.post(json!({"enabled":true,"pauseLabel":language::text(w,"Pause"),"trackLabel":track_label,"artistLabel":language::text(w,"Artist"),"title":discord::line(&w.get_rpc_line1(),&t.title,&t.artist,&t.album,&t.title),"artist":caption,"album":t.album,"coverUrl":cover,"trackUrl":link.filter(|_|w.get_rpc_links()),"artistUrl":artist.filter(|_|w.get_rpc_links()),"durationSec":w.get_rpc_time().then_some(self.duration),"currentSec":pos.or_else(||self.deck.as_ref().map(|d|d.pos())),"local":meta.is_none(),"paused":!w.get_playing(),"applicationId":w.get_rpc_id().to_string()}))
     }
     fn seek(&mut self, w: &App, v: f32) {
+        self.clock_second = None;
         if self.duration<=0. || self.cfg.current.is_none() {return}
         let v=v.clamp(0.,1.);
         if self.deck.is_none() || w.get_buffering(){
@@ -1342,6 +1694,7 @@ impl Player {
         }
         w.set_volume(v);
         self.broadcast.volume(v);
+        self.video.set_volume(v);
         if let Some(d) = &self.deck {
             if let Some(tail) = &self.tail {
                 let (a, b) = fade_gains(d.pos()*4./self.studio.length, v);
@@ -1355,31 +1708,47 @@ impl Player {
     }
     fn lyrics(&mut self,w:&App){self.load_lyrics(w,false)}
     fn act(&mut self, w: &App, k: &str, i: usize) {
+        if matches!(k,"mp3-stop"|"mp3-folder"){self.mp3_control(k);return}
+        if let Some(command)=k.strip_prefix("menu-") {self.run_menu(w,command);return}
+        if let Some(source)=k.strip_prefix("actions-") {self.show_actions(w,source,i);return}
+        if k=="stability-snapshot" && !profiles::guest(){self.cfg.write(w);}
+        if let Some(op)=k.strip_prefix("stability-"){self.stability_action(w,op,i);return}
+        if let Some(op)=k.strip_prefix("nerds-"){self.nerds_action(w,op,i);return}
+        if let Some(op)=k.strip_prefix("cust-"){self.customization_action(w,op,i);return}
+        if let Some(op)=k.strip_prefix("recap-"){self.recap_action(w,op,i);return}
+        if let Some(op)=k.strip_prefix("uimp-"){self.library_import_action(w,op,i);return}
+        if let Some(op)=k.strip_prefix("wave-"){self.wave_action(w,op,i);return}
         if let Some(action)=k.strip_prefix("widget-"){self.widget_action(w,action,i as i32);return}
         if k.starts_with("layout-"){self.edit_layout(w,k,i);return}
         if let Some(action)=k.strip_prefix("lens-"){self.lens_action(w,action,i);return}
-        if services::action(self,w,k,i) || desktop::action(self,w,k,i){return}
+        if services::action(self,w,k,i) || desktop::action(self,w,k,i){
+            if k=="color" {self.customization_action(w,"sync",0);}
+            return
+        }
         if matches!(k,"smtc"|"segments"|"replay-gain"){self.toggle_media(w,k);return}
         if k=="creators" {
-            let rows=self.list.iter().filter(|v|v.kind=="artist").cloned().collect::<Vec<_>>();
+            let rows=self.list.iter().filter(|v|matches!(v.kind.as_str(),"artist"|"catalog-artist")).cloned().collect::<Vec<_>>();
             if !rows.is_empty(){
                 self.change(w,View{page:4,kind:"creators".into(),id:self.page.id.clone(),tab:w.get_tab(),
                     name:format!("{} · {}",language::text(w,"Artists"),self.page.id),snapshot:Some(rows),..Default::default()},true,false);
             }
             return
         }
-        if k=="find" && w.get_catalog()!=0 {
-            let q=w.get_query().trim().to_owned();
-            if q.is_empty(){w.set_search_pulse(w.get_search_pulse().wrapping_add(1));return}
-            let (kind,name)=match w.get_catalog(){1=>("sp-search","Spotify"),2=>("am-search","Apple Music"),_=>("sc-search","SoundCloud")};
-            self.change(w,View{page:4,kind:kind.into(),name:format!("{name} · {q}"),id:q,tab:w.get_tab(),..Default::default()},true,false);
+        if k=="union-mode"||k=="union-split"{
+            if self.page.combined {self.update_union(w,k,i);}
             return
         }
         if self.flow_action(w,k,i){return}
+        if k=="verse-prefs"{self.save();return}
+        if k=="verse-source" {
+            if !w.get_dirty_text(){w.set_verse_source(i.min(3) as i32);self.load_lyrics(w,false);}
+            return
+        }
         if k=="lyric-offset" {
             let id=self.current().id;
             let ms=self.cfg.lyric_ms.get(&id).copied().unwrap_or_default();
-            let value=match i {0=>ms-100,1=>ms+100,_=>0}.clamp(-15000,15000);
+            let delta=match w.get_verse_precision(){1=>10,2=>1,_=>100};
+            let value=match i {0=>ms-delta,1=>ms+delta,_=>0}.clamp(-15000,15000);
             if value==0 {self.cfg.lyric_ms.remove(&id);} else {self.cfg.lyric_ms.insert(id,value);}
             self.save();
             return
@@ -1437,7 +1806,7 @@ impl Player {
                         self.hero.clear();self.duration=0.;
                         w.set_song(Row{title:"NkShawa".into(),by:"YouTube Music".into(),..Default::default()});
                         w.set_origin("YouTube Music".into());w.set_carved(Image::default());
-                        w.set_history_art(Image::default());w.set_ambient(Image::default());w.set_old_bg(Image::default());
+                        w.set_history_art(Image::default());w.set_ambient(Image::default());w.set_sheet_map(Image::default());w.set_bar_map(Image::default());w.set_rail_map(Image::default());w.set_old_bg(Image::default());
                         w.set_dock_seconds(0.);w.set_time_end("–:––".into());self.render_ratings(w);
                     }
                 }
@@ -1455,7 +1824,7 @@ impl Player {
                 }
             }
             "clear-queue" | "unique-queue" | "undo-queue" | "save-queue"=> self.queue_tool(w,k),
-            "private-session"=>{self.private_mode(w);self.reset_flow(w);self.verse_id.clear();},
+            "private-session"=>{if profiles::guest(){return;}self.private_mode(w);self.reset_flow(w);self.verse_id.clear();},
             "sleep-end" if self.deck.is_some() || w.get_buffering()=>{
                 self.sleep_at=None;
                 w.set_minutes(0);
@@ -1468,18 +1837,19 @@ impl Player {
                 if self.deck.as_ref().is_some_and(|d| d.pos() > 4.) || self.past.is_empty() {
                     self.seek(w, 0.)
                 } else if let Some(t) = self.past.pop() {
-                    if w.get_repeat_all() && self.cfg.queue.last().is_some_and(|q|q.id==t.id){self.cfg.queue.pop();}
-                    self.cfg.queue.insert(0, self.current());
+                    if w.get_repeat_all() && self.cfg.queue.last().is_some_and(|q|q.id==t.id && q.kind==t.kind){
+                        self.cfg.take_upcoming(self.cfg.queue.len()-1);
+                    }
+                    self.enqueue(self.current(), true);
                     self.shift_queue(w,0,true);
-                    self.changed(w);
+                    self.commit_queue(w);
                     let play = self.playable_track(&t);
                     self.select(w, t, play, false)
                 }
             }
             "pick" if i < self.cfg.queue.len() => {
                 self.rotate_queue(w);
-                let t = self.cfg.queue.remove(i);self.shift_queue(w,i,false);
-                self.changed(w);
+                let t = self.consume_queue(w, i);
                 let play = self.playable_track(&t);
                 self.select(w, t, play, true);
                 if !play {
@@ -1488,15 +1858,10 @@ impl Player {
             }
             "artists"=>self.change(w,View{page:4,tab:3,kind:"artists".into(),name:"Виконавці з бібліотеки".into(),..Default::default()},true,false),
             "recent"=>self.change(w,View{page:4,tab:3,name:"Історія NkShawa".into(),kind:"recent".into(),..Default::default()},true,false),
-            "actions"=>if let Some(t)=self.list.get(i){w.set_favorite(self.cfg.saved.iter().any(|x|x.id==t.id));w.set_picking(i as i32);self.render_ratings(w);},
-            "nextup"=>if let Some(t)=self.list.get(i).cloned(){self.cfg.queue.insert(0,t);self.changed(w);self.note(w,"Пісня наступна в черзі")},
-            "star"=>if let Some(t)=self.list.get(i).cloned(){
-                let found=self.cfg.saved.iter().position(|x|x.id==t.id);
-                if let Some(pos)=found{self.cfg.saved.remove(pos);self.note(w,"Прибрано з обраного")}else{self.cfg.saved.insert(0,t.clone());self.note(w,"Додано в обране")}
-                self.render_ratings(w);
-                if self.page.kind=="saved"{self.list=self.cfg.visible(&self.cfg.saved);self.render(w)}self.save()
-            },
-            "mylist"=>if let Some((name,items))=self.cfg.playlists.get(i){let seed=items.iter().find(|t|self.cfg.local_enabled || t.kind!="file").and_then(|t|self.cache.get(&t.key())).cloned().unwrap_or_default();self.change(w,View{page:5,seed,tab:3,name:name.clone(),kind:"mylist".into(),id:i.to_string(),..Default::default()},true,false)},
+            "actions"=>self.show_actions(w,"row",i),
+            "nextup"=>if let Some(t)=self.list.get(i).cloned(){self.enqueue(t, true);self.commit_queue(w);self.note(w,"Пісня наступна в черзі")},
+            "star"=>if let Some(t)=self.list.get(i).cloned(){self.toggle_favorite(w,t)},
+            "mylist"=>self.open_personal(w,i,true),
             "create"=>{
                 let name:String=w.get_new_title().trim().chars().take(36).collect();
                 if name.is_empty(){return}
@@ -1505,7 +1870,7 @@ impl Player {
                 self.cfg.playlists.push((name,vec![]));self.update_lists(w);w.set_making(false);self.save();
                 if w.get_picking()>=0 {self.act(w,"append",j);w.set_picking(-1)}else{self.act(w,"mylist",j)}
             },
-            "append"=>if let Some(t)=self.list.get(w.get_picking()as usize).cloned(){
+            "append"=>if let Some(t)=self.picked_track(w).cloned(){
                 if let Some((_,items))=self.cfg.playlists.get_mut(i){
                     if items.iter().any(|x|x.id==t.id){self.note(w,"Уже є в плейлисті")}else{items.push(t);self.save();self.note(w,"Додано до плейлиста")}
                 }
@@ -1514,52 +1879,31 @@ impl Player {
             "add" => {
                 if let Some(t) = self.list.get(i).cloned() {
                     if t.track() {
-                        self.cfg.queue.push(t);
-                        self.changed(w);
+                        self.enqueue(t, false);
+                        self.commit_queue(w);
                         self.note(w, "Додано в чергу")
                     } else {
                         self.open(w, i, 0., 0.)
                     }
                 }
             }
-            "up" | "down" | "remove" if i < self.cfg.queue.len() => {
-                match k {
-                    "up" if i > 0 => self.cfg.queue.swap(i - 1, i),
-                    "down" if i + 1 < self.cfg.queue.len() => self.cfg.queue.swap(i, i + 1),
-                    "remove" => {
-                        self.cfg.queue.remove(i);
-                    }
-                    _ => {}
-                }
-                self.changed(w)
-            }
-            "shuffle" => {
-                self.queue_fluid.note_manual_queue_change();
-                self.discard_undo(w);
-                if let Some(q) = self.original.take() {
-                    self.cfg.queue = q;
-                    w.set_shuffle(false)
-                } else {
-                    self.original = Some(self.cfg.queue.clone());
-                    self.cfg.queue.shuffle(&mut rand::rng());
-                    w.set_shuffle(true)
-                }
-                self.animate(w);
-                self.render_queue(w);
-                self.save()
-            }
+            "up" if i>0 => self.move_upcoming(w, i, i-1),
+            "down" if i<self.cfg.queue.len() => self.move_upcoming(w, i, i+1),
+            "remove" => self.remove_upcoming(w, i),
+            "shuffle" => self.shuffle_upcoming(w),
             "mix" => self.mix(w, false),
             "rate-item" => {
                 if let Some(t)=self.list.get(i).cloned(){self.rate_track(w,t)}
             }
-            "like" if self.current().kind=="song" => self.rate_track(w,self.current()),
+            "like" if w.get_cloud_track() => self.rate_track(w,self.current()),
             "like" => {
-                if let Some(t) = self.cfg.current.clone().filter(|t|t.kind=="file") {
+                if let Some(t) = self.cfg.current.clone().filter(Item::track) {
                     if let Some(i) = self.cfg.saved.iter().position(|x| x.id == t.id) {
                         self.cfg.saved.remove(i);
                         w.set_liked(false)
                     } else {
                         self.cfg.saved.insert(0, t);
+                        if !w.get_private_session(){self.events.like();}
                         w.set_liked(true)
                     }
                     self.save()
@@ -1575,15 +1919,14 @@ impl Player {
                         .collect();
                     q.remove(0);
                     let t = self.list[i].clone();
-                    self.cfg.queue = q;
-                    self.changed(w);
+                    self.replace_upcoming(w, q);
                     self.nav(w, 0);
                     self.select(w, t, true, true)
                 } else {
                     let tracks: Vec<_> = self.list.iter().filter(|t| t.track()).cloned().collect();
                     let n = tracks.len();
-                    self.cfg.queue.extend(tracks);
-                    self.changed(w);
+                    self.cfg.extend_upcoming(tracks);
+                    self.commit_queue(w);
                     self.note(w, &format!("Додано в чергу · {n}"))
                 }
             }
@@ -1618,7 +1961,7 @@ impl Player {
 
             },
             "pin" => if let Some(t)=self.pins.get(i).cloned(){
-                let seed=self.cache.get(&t.key()).cloned().unwrap_or_default();self.change(w,View{page:5,seed,tab:3,name:t.title,id:t.id,kind:"playlist".into(),..Default::default()},true,false);
+                self.collection_click(w,&t,3,collection::Intent::Open);
             },
             // Clicking the dock twice restores the view the listener came from.
             "expand" if w.get_page()==0 && i==1=>{
@@ -1636,6 +1979,12 @@ impl Player {
             "nav" if i==1 && self.page.page==0 && self.stack.last().is_some_and(|v|v.page==1 && v.kind=="home")=>{
                 self.act(w,"back",0);
             }
+            "nav" if matches!((i,self.page.kind.as_str()), (1,"home") | (2,"explore") | (3,"library"))
+                && self.page.page == i as i32 && w.get_page()==i as i32 && !w.get_settings_open() => {
+                w.set_restore_y(0.);
+                w.set_scroll_y(0.);
+                w.set_scroll_id(w.get_scroll_id().wrapping_add(1));
+            }
             "nav" => {
                 if self.page.page==0 && i>0{
                     if self.stack.len()>=9{self.stack.remove(0);}
@@ -1652,6 +2001,9 @@ impl Player {
                 }
             }
             "back" if w.get_settings_open()=>w.set_settings_open(false),
+            "back" if self.stack.is_empty() => {
+                if w.get_page()!=1 { self.change(w, View {page:1, tab:1, name:"Головна".into(), kind:"home".into(), ..Default::default()}, false, false); }
+            }
             "back" if w.get_motion() && w.get_page()==0 && !self.stack.is_empty() && !w.get_mini()=>{
                 if self.closing.is_none() {
                     if let Some((x,y,size,_))=self.page.origin.as_ref().filter(|(_,_,_,id)|id==&self.hero){
@@ -1669,6 +2021,7 @@ impl Player {
                 if self.closing.is_none(){w.invoke_stop_fold();w.set_leaving(true);self.closing=Some((Instant::now(),w.get_sequence()));w.set_sequence(w.get_sequence().min(0.9999));}
             }
             "back" => {
+                if self.collections.loading() { self.cancel_collection(w);return; }
                 self.remember_forward(w);
                 let v = self.stack.pop().unwrap_or_default();
                 if v.combined {w.set_query(v.id.as_str().into());}
@@ -1720,7 +2073,7 @@ impl Player {
                 } else if !profile.channel.is_empty() {
                     w.set_follow_busy(true);
                     self.send(w,json!({"op":"follow_artist","id":profile.channel.as_str(),
-                        "follow":!profile.following,"seq":self.req}));
+                        "follow":!profile.following,"seq":self.req,"revision":self.account_rev}));
                 }
             }
             "artist" | "song-artist" | "search" | "find" => {
@@ -1738,6 +2091,7 @@ impl Player {
                     }
                 } else {
                     let q = w.get_query().trim().to_string();
+                    if q.is_empty(){w.set_search_pulse(w.get_search_pulse().wrapping_add(1));return}
                     if let Some(id)=lens::playlist(&q){
                         self.change(w,View{page:5,tab:w.get_tab(),id,name:"YouTube Music".into(),kind:"playlist".into(),..Default::default()},true,false);
                         return
@@ -1755,7 +2109,8 @@ impl Player {
                             page: 4,
                             tab: w.get_tab(),
                             kind: mode.into(),
-                            combined: k == "find",
+                            combined: matches!(k,"find"|"search"),
+                            catalog: Some(w.get_catalog()),
                             id,
                             name,
                             ..Default::default()
@@ -1823,6 +2178,11 @@ impl Player {
                 let _ = fs::create_dir_all(&dir);
                 let list = video_player::scan_local_videos(&dir);
                 if let Some(info) = list.get(i) {
+                    if w.get_playing() {
+                        self.play(w);
+                    }
+                    self.video.set_volume(w.get_volume());
+                    let _ = self.video.set_rate(flow::speed(self.cfg.rate));
                     desktop::stop_movie();
                     match self.video.open(&info.path) {
                         Ok(snap) => {w.set_video_active(true);w.set_video_title(snap.title.into());self.act(w,"settings",0);},
@@ -1913,6 +2273,45 @@ impl Player {
                     let _=post.send(json!({"op":"preview-pair","data":result}));
                 });
             }
+            "sync-push" => {
+                if w.get_pair_busy() {
+                    return;
+                }
+                let pair = w.get_pair_input().to_string();
+                if pair.trim().is_empty() {
+                    self.note(w, "Введи IP:порт і код другого пристрою");
+                    return;
+                }
+                w.set_pair_input("".into());
+                w.set_pair_busy(true);
+                let mut payload = self.build_backup_payload(w);
+                payload.queries.clear();
+                payload.rules.clear();
+                payload.flags = json!({});
+                payload.bookmarks.retain(|key, _| !key.contains(['/', '\\', ':']));
+                payload.lyric_ms.retain(|key, _| !key.contains(['/', '\\', ':']));
+                for list in payload
+                    .playlists
+                    .iter_mut()
+                    .map(|(_, v)| v)
+                    .chain(std::iter::once(&mut payload.saved))
+                {
+                    list.retain(|t| t.kind == "song");
+                    for t in list {
+                        t.url.clear();
+                        t.art.clear();
+                    }
+                }
+                let post = self.post.clone();
+                std::thread::spawn(move || {
+                    let res = sync::push(&pair, payload);
+                    let _ = post.send(json!({
+                        "op": "push-pair",
+                        "ok": res.is_ok(),
+                        "msg": res.err().unwrap_or_default()
+                    }));
+                });
+            }
             "sync-start" => {
                 let mut payload = self.build_backup_payload(w);
                 payload.queries.clear(); payload.rules.clear();payload.flags=json!({});
@@ -1935,6 +2334,7 @@ impl Player {
                 if let Some(prop) = self.sync.pending_proposal() {
                     match self.sync.approve_proposal(&prop.proposal_id) {
                         Ok(incoming) => {
+                            w.set_incoming_sync("".into());
                             let local = self.build_backup_payload(w);
                             let merged = backup::merge_payloads(&local, &incoming);
                             self.apply_backup_payload(w, merged);
@@ -1948,7 +2348,73 @@ impl Player {
             }
             "sync-reject" => {
                 let _ = self.sync.reject_proposal();
+                w.set_incoming_sync("".into());
                 self.note(w, "Sync proposal rejected");
+            }
+            "quality" => {
+                let slot = (i as i32).clamp(0, 2);
+                self.cfg.quality = slot;
+                w.set_quality_slot(slot);
+                self.send(w, json!({"op":"audio_quality","quality":quality_code(slot)}));
+                self.save();
+                self.note(
+                    w,
+                    if self.cfg.language == "uk" {
+                        match slot {
+                            0 => "Якість потоку: Економ (64 кбіт/с)",
+                            1 => "Якість потоку: Середня (128 кбіт/с)",
+                            _ => "Якість потоку: Висока (256 кбіт/с)",
+                        }
+                    } else {
+                        match slot {
+                            0 => "Stream quality: Low (64 kbps)",
+                            1 => "Stream quality: Medium (128 kbps)",
+                            _ => "Stream quality: High (256 kbps)",
+                        }
+                    },
+                );
+            }
+            "pin-offline" | "pin-current" => {
+                let tracks: Vec<Value> = if k == "pin-current" {
+                    self.cfg
+                        .current
+                        .iter()
+                        .filter(|t| t.kind == "song" && !t.id.is_empty())
+                        .map(|t| json!({"id":t.id,"title":t.title,"artist":t.artist,"album":t.album,"art":t.art,"url":t.url}))
+                        .collect()
+                } else {
+                    self.cfg
+                        .current
+                        .iter()
+                        .chain(self.cfg.queue.iter())
+                        .filter(|t| t.kind == "song" && !t.id.is_empty())
+                        .take(100)
+                        .map(|t| json!({"id":t.id,"title":t.title,"artist":t.artist,"album":t.album,"art":t.art,"url":t.url}))
+                        .collect()
+                };
+                if tracks.is_empty() {
+                    self.note(
+                        w,
+                        if self.cfg.language == "uk" {
+                            "Немає онлайн-треків у черзі для офлайн-збереження"
+                        } else {
+                            "No online tracks in queue to save offline"
+                        },
+                    );
+                } else {
+                    self.note(
+                        w,
+                        if self.cfg.language == "uk" {
+                            "Збереження треків офлайн…"
+                        } else {
+                            "Saving tracks for offline playback…"
+                        },
+                    );
+                    self.send(w, json!({"op":"pin_offline","items":tracks}));
+                }
+            }
+            "hot-reload" => {
+                self.hot_reload_workers(w, true);
             }
             _ if k.starts_with("remote-seek:") => {
                 if let Ok(frac) = k["remote-seek:".len()..].parse::<f32>() {
@@ -1981,12 +2447,16 @@ impl Player {
             }
             _ => {
                 match k {
-                    "theme" => {w.set_oled(false);w.set_light(!w.get_light())},
-                    "oled"=>{w.set_light(false);w.set_oled(!w.get_oled())},
-                    "peach"=>w.set_peach(!w.get_peach()),
+                    "theme" => {w.set_oled(false);w.set_light(!w.get_light());self.customization_action(w,"sync",0);},
+                    "oled"=>{w.set_light(false);w.set_oled(!w.get_oled());self.customization_action(w,"sync",0);},
+                    "peach"=>{w.set_peach(!w.get_peach());self.customization_action(w,"sync",0);},
                     "meters"=>w.set_meters(!w.get_meters()),
                     "large-type"=>w.set_large_type(!w.get_large_type()),
-                    "mono"=>{w.set_mono(!w.get_mono());self.request_art(self.current().key(),true)},
+                    "mono" => {
+                        w.set_mono(!w.get_mono());
+                        self.mono_art.store(w.get_mono(), std::sync::atomic::Ordering::Relaxed);
+                        self.request_art(self.current().key(), true);
+                    }
                     "notify"=>w.set_notify(!w.get_notify()),
                     "breaks"=>{self.listened=Duration::ZERO;w.set_breaks(!w.get_breaks())},
                     "square"=>w.set_square(!w.get_square()),
@@ -2004,15 +2474,16 @@ impl Player {
                     "auto-updates"=>{
                         w.set_auto_updates(!w.get_auto_updates());
                         if w.get_auto_updates(){self.check_updates(w);}
-                        else if w.get_release_state()==3 {w.set_release_prompt(false);}
+                        else if matches!(w.get_release_state(),3|11) {w.set_release_prompt(false);}
                     }
                     "check-updates"=>{
                         w.set_release_prompt(true);
-                        if !matches!(w.get_release_state(),3|6){self.check_updates(w);}
+                        if !matches!(w.get_release_state(),3|6|11){self.check_updates(w);}
                     }
-                    "download-update"=>self.update_job(w,"download"),
+                    "download-update"=>self.update_job(w, if w.get_release_state()==11 {"live-download"} else {"download"}),
                     "apply-update"=>self.update_job(w,"apply"),
                     "frost"=>w.set_frost(!w.get_frost()),
+                    "eco"=>w.set_eco(!w.get_eco()),
                     "soft-motion"=>w.set_soft_motion(!w.get_soft_motion()),
                     "output"=>self.switch_output(w),
                     "fade" => {
@@ -2020,6 +2491,7 @@ impl Player {
                         self.finish_fade(w)
                     }
                     "automix" => w.set_auto_mix(!w.get_auto_mix()),
+                    "vc-lyrics"=>w.set_vc_enabled(!w.get_vc_enabled()),
                     "rpc" => w.set_rpc(!w.get_rpc()),
                     "privacy" => w.set_rpc_private(!w.get_rpc_private()),
                     "rpcart" => w.set_rpc_art(!w.get_rpc_art()),
@@ -2103,7 +2575,71 @@ impl Player {
         self.render_queue(w)
     }
 
+    fn hot_reload_workers(&mut self, w: &App, notify: bool) {
+        let generation = self.net_gen.wrapping_add(1);
+        match bridge::Bridge::start(self.post.clone(), generation) {
+            Ok(next) => {
+                self.net_gen = generation;
+                self.recovery.started = Some(Instant::now());
+                self.recovery.library.reset();
+                w.set_account_ready(false);
+                self.net = Some(next);
+                self.send(w, json!({"op":"audio_quality","quality":quality_code(self.cfg.quality)}));
+                if self.cfg.local_enabled {
+                    self.send(w, json!({"op":"file","seq":1}));
+                }
+                if notify {
+                    self.note(
+                        w,
+                        if self.cfg.language == "uk" {
+                            "Модулі оновлено наживо без зупинки музики"
+                        } else {
+                            "Modules hot-reloaded live without stopping music"
+                        },
+                    );
+                }
+            }
+            Err(_) => {
+                self.note(
+                    w,
+                    if self.cfg.language == "uk" {
+                        "Не вдалося перезапустити фоновий модуль"
+                    } else {
+                        "Could not reload background worker"
+                    },
+                );
+            }
+        }
+    }
+
     fn message(&mut self, w: &App, mut v: Value) {
+        if v.get("_worker").and_then(Value::as_u64).is_some_and(|g| g != self.net_gen || self.net.is_none()) {
+            return;
+        }
+        if v["op"] == "push-pair" {
+            w.set_pair_busy(false);
+            if v["ok"] == true {
+                self.note(
+                    w,
+                    if self.cfg.language == "uk" {
+                        "Запит надіслано. Підтвердь злиття на іншому пристрої."
+                    } else {
+                        "Proposal sent. Approve merge on the other device."
+                    },
+                );
+            } else {
+                let err = strval(&v, "msg");
+                self.note(
+                    w,
+                    if err.is_empty() {
+                        "Не вдалося надіслати бібліотеку."
+                    } else {
+                        err
+                    },
+                );
+            }
+            return;
+        }
         if v["op"]=="preview-pair"{
             w.set_pair_busy(false);
             if let Ok(env)=serde_json::from_value::<backup::BackupEnvelope>(v["data"].take()){
@@ -2120,7 +2656,24 @@ impl Player {
             w.set_release_number(strval(&v,"number").into());
             w.set_release_digest(strval(&v,"digest").into());
             w.set_release_state(status);
-            if (status==3 && w.get_auto_updates()) || status==6 { w.set_release_prompt(true); }
+            if matches!(status, 3 | 11) && w.get_auto_updates() {w.set_release_prompt(true);}
+            if status == 10 {
+                self.hot_reload_workers(w, false);
+                w.set_release_prompt(false);
+                self.note(
+                    w,
+                    if self.cfg.language == "uk" {
+                        "NkShawa оновлено наживо без перезапуску!"
+                    } else {
+                        "NkShawa updated live without restarting!"
+                    },
+                );
+                return;
+            }
+            // Closing the prompt during download defers the restart.
+            if status==6 && w.get_release_prompt() && !w.get_dirty_text() {
+                self.update_job(w,"apply");
+            }
             return
         }
         if self.flow_event(w,&v){return}
@@ -2138,7 +2691,17 @@ impl Player {
             if self.studio.finish_translation(w,&v,&self.current()) {self.note(w,&language::text(w,"Local translation unavailable"));}
             return
         }
-        if k=="discover-result" {if seq==self.req{self.looked_up(w,&mut v)}return}
+        if self.collection_reply(w,&k,seq,&mut v) {return;}
+        if k=="discover-result" {
+            if seq==self.req {
+                let signin = v["data"]["signin"] == true;
+                self.looked_up(w,&mut v);
+                if signin {
+                    self.require_reauth(w);
+                }
+            }
+            return;
+        }
         if k=="cloud-result" {self.cloud_result(w,&v);return;}
         if k=="scrobble" {
             self.listening_message(w,&v);
@@ -2156,13 +2719,20 @@ impl Player {
             self.broadcast_response(w,&k,seq,err,&v);return;
         }
         if k=="follow_artist" {
+            if v.get("revision").and_then(Value::as_u64).is_some_and(|r| r != self.account_rev) {
+                return;
+            }
             if seq==self.req && w.get_artist_view() {
                 w.set_follow_busy(false);
                 let mut profile=w.get_profile();
                 if !err && strval(&v,"id")==profile.channel.as_str() {
                     profile.following=v["following"]==true;
                     w.set_profile(profile);
-                    self.send(w,json!({"op":"library","seq":2,"refresh":true}));
+                    self.library_pending = true;
+                    self.send(w,json!({"op":"library","seq":2,"revision":self.account_rev,"refresh":true}));
+                } else if err && v["reauth"] == true {
+                    self.require_reauth(w);
+                    self.note(w,strval(&v,"msg"));
                 } else { self.note(w,strval(&v,"msg")); }
             }
             return;
@@ -2184,7 +2754,13 @@ impl Player {
                 if !art.is_empty(){self.request_art(format!("banner:{art}"),true);}
             }
         }
-        let mut rows: Vec<Item> = serde_json::from_value(v["rows"].take()).unwrap_or_default();
+        let raw_rows = v["rows"].take();
+        let mut rows: Vec<Item> = if matches!(k.as_str(), "library" | "history" | "likes" | "songs" | "uploads") {
+            // One invalid duration or missing field must not erase the other albums.
+            raw_rows.as_array().into_iter().flatten().filter_map(|row| Item::deserialize(row).ok()).collect()
+        } else {
+            serde_json::from_value(raw_rows).unwrap_or_default()
+        };
         if k=="artist" {rows.retain(|t| t.kind!="profile");}
         let msg = strval(&v, "msg");
         if !self.cfg.local_enabled {
@@ -2192,8 +2768,17 @@ impl Player {
             rows.retain(|t|t.kind!="file");
         }
         if matches!(k.as_str(),"rating"|"ratings") {
+            let was_reconnect = w.get_reconnect();
             self.rating_response(w,&v,err);
+            if w.get_reconnect() {
+                self.clear_private_cache(w);
+            } else if was_reconnect && !err && (Self::is_private_view(&self.page) || matches!(self.page.kind.as_str(), "smart" | "forgotten")) && self.list.is_empty() {
+                self.change(w, self.page.clone(), false, true);
+            }
             return;
+        }
+        if self.page.combined && seq==self.req && matches!(k.as_str(),"search"|"sp-search"|"am-search"|"sc-search"){
+            self.union_reply(w,&k,rows,err);return
         }
         if self.dj_response(w,&k,seq,&rows){return}
         match k.as_str() {
@@ -2201,24 +2786,45 @@ impl Player {
                 self.cloud_seq=self.cloud_seq.wrapping_add(1);
                 w.set_cloud_busy(false);
                 w.set_account_ready(true);
+                let rev = v["revision"].as_u64().unwrap_or(0);
+                self.account_rev = rev;
+                self.recovery.library.reset();
+                self.library_pending = false;
                 w.set_logged_in(v["auth"] == true);
                 w.set_reconnect(v["reauth"]==true);
-                self.reset_ratings(w,v["revision"].as_u64().unwrap_or(0));
+                self.reset_ratings(w, rev);
                 w.set_account_name(strval(&v, "account").into());
                 w.set_initial(strval(&v,"account").trim().chars().next().map(|c|c.to_uppercase().to_string()).unwrap_or_default().into());
-                if k=="account" {self.forward.clear();self.stack.clear();w.set_can_return(false);w.set_back(false);}
+                if k=="account" {
+                    self.req = self.req.wrapping_add(1);
+                    self.forward.clear();self.stack.clear();w.set_can_return(false);w.set_back(false);
+                }
                 self.artists.clear();self.pins.clear();w.set_pins(Default::default());
-                if w.get_logged_in(){self.send(w,json!({"op":"library","seq":2}));}
+                if w.get_logged_in() && !w.get_reconnect() {
+                    self.library_pending = true;
+                    self.send(w,json!({"op":"library","seq":2,"revision":self.account_rev,"refresh":k=="account"}));
+                } else if w.get_reconnect() {
+                    self.clear_private_cache(w);
+                }
                 if k == "account" {
                     self.studio.reset_mix(w);
-                    if w.get_logged_in() && w.get_likes_view() {
+                    w.set_login_pane(false);
+                    w.set_account_pane(false);
+                    w.set_login_status("".into());
+                    if w.get_logged_in()
+                        && (w.get_likes_view()
+                            || Self::is_private_view(&self.page)
+                            || matches!(
+                                self.page.kind.as_str(),
+                                "smart" | "forgotten" | "dated" | "following" | "mixes" | "taste" | "playlist" | "artist" | "home"
+                            ))
+                    {
                         self.change(w, self.page.clone(), false, true);
                     } else {
+                        self.clear_private_cache(w);
                         self.nav(w,1);
                     }
-                    w.set_login_pane(false);
                     self.note(w, msg);
-                    w.set_login_status("".into())
                 }
             }
             "stream" => {
@@ -2245,13 +2851,45 @@ impl Player {
                 }
             }
             "login" => w.set_login_status(msg.into()),
+            "export_fetch" => {
+                self.export.on_fetch_reply(&v);
+            }
+            "offline_status" => {
+                let status_msg = strval(&v, "msg");
+                if !status_msg.is_empty() {
+                    w.set_tool_status(status_msg.into());
+                }
+                let done = v["done"].as_i64().unwrap_or(0);
+                let total = v["total"].as_i64().unwrap_or(0);
+                if total > 0 && done >= total {
+                    if !self.cfg.local_enabled {
+                        self.cfg.local_enabled = true;
+                        w.set_local_enabled(true);
+                        self.save();
+                    }
+                    self.send(w, json!({"op":"file","seq":1}));
+                    if !status_msg.is_empty() {
+                        self.note(w, status_msg);
+                    }
+                }
+            }
             "logout" if err => self.note(w,"Не вдалося від’єднати Google."),
             "exit" => {
+                if v["gen"].as_u64() != Some(self.net_gen) {
+                    return;
+                }
                 self.net = None;
+                w.set_account_ready(false);
+                self.library_pending = false;
+                self.recovery.library.reset();
+                self.recovery.started = None;
+                self.recovery.worker.failed(Instant::now());
                 self.ratings=ratings::Ratings::default();
                 self.render_ratings(w);
                 w.set_busy(false);
-                self.note(w, "Модуль YouTube Music зупинився. Перезапусти NkShawa.")
+                self.note(w, if self.cfg.language=="uk" {
+                    "Модуль YouTube Music зупинився. Повторити можна в налаштуваннях."
+                } else { "YouTube Music stopped. You can retry in settings." })
             }
             "choose" => {
                 self.dialog = false;
@@ -2300,7 +2938,7 @@ impl Player {
                             .collect();
                         rows.retain(|t| t.kind == "song" && seen.insert(t.id.clone()));
                         if rows.iter().any(|t| self.playable_track(t)) {
-                            self.cfg.queue.extend(rows);
+                            self.cfg.extend_upcoming(rows);
                             self.render_queue(w);
                             self.save();
                         } else {
@@ -2330,8 +2968,8 @@ impl Player {
                     if self.advance {
                         let _ = self.queue_fluid.finish_queue_empty_wait(Instant::now());
                     }
-                    self.cfg.queue.extend(rows);
-                    self.changed(w);
+                    self.cfg.extend_upcoming(rows);
+                    self.commit_queue(w);
                     self.note(w, &format!("Додано в чергу · {n}"));
                     if self.advance {
                         self.next(w, true)
@@ -2377,9 +3015,31 @@ impl Player {
                 }
             }
             "library" if seq==2=>{
-                if w.get_logged_in() && !err{
+                if v.get("revision").and_then(Value::as_u64).is_some_and(|r| r != self.account_rev) {
+                    return;
+                }
+                self.library_pending = false;
+                if err && v["reauth"] != true && w.get_logged_in() && !w.get_reconnect() {
+                    self.recovery.library.failed(Instant::now());
+                } else {
+                    self.recovery.library.reset();
+                }
+                if err {
+                    if v["reauth"] == true {
+                        self.require_reauth(w);
+                    } else if self.page.kind == "artists" {
+                        w.set_busy(false);
+                        self.note(w, msg);
+                    }
+                } else if w.get_logged_in() {
                     self.artists=rows.iter().filter(|t|t.kind=="artist").cloned().collect();
-                    if self.page.kind=="artists"{self.list=self.artists.clone();self.render(w);w.set_message("".into());}
+                    if self.page.kind=="artists"{
+                        w.set_busy(false);
+                        self.list=self.artists.clone();
+                        if self.list.is_empty(){self.note(w,"У бібліотеці немає виконавців");}
+                        else{w.set_message("".into());}
+                        self.render(w);
+                    }
                     self.pins=rows.into_iter().filter(|t|t.kind=="playlist" && t.id!="LM").collect();
                     for key in self.pins.iter().take(20).map(Item::key).collect::<Vec<_>>(){self.request_art(key,false)}
                     w.set_pins(ModelRc::new(VecModel::from(self.pins.iter().map(|t|slint::SharedString::from(t.title.as_str())).collect::<Vec<_>>())));
@@ -2398,9 +3058,15 @@ impl Player {
                 }
             }
             _ if seq == self.req => {
+                if v.get("revision").and_then(Value::as_u64).is_some_and(|r| r != self.account_rev) {
+                    return;
+                }
                 w.set_busy(false);
                 if err {
-                    if w.get_catalog_page(){self.note(w,&language::text(w,msg));return}
+                    if v["reauth"] == true && (Self::is_private_view(&self.page) || matches!(k.as_str(), "library" | "history" | "likes" | "songs" | "uploads")) {
+                        self.require_reauth(w);
+                        return;
+                    }
                     if k=="explore"{self.change(w,View{page:2,tab:2,kind:"search".into(),name:"Нові релізи".into(),id:"новинки музики".into(),..Default::default()},false,false);return}
                     self.note(w, msg);
                     return;
@@ -2429,8 +3095,8 @@ impl Player {
                         let hold = Duration::from_secs_f32(0.318 * self.entry_seconds(w));
                         self.arrival = Instant::now() - elapsed.min(hold);
                     }
-                } else {
-                    self.animate(w)
+                } else if Self::is_private_view(&self.page) || matches!(k.as_str(), "library" | "history" | "likes" | "songs" | "uploads") {
+                    w.set_reconnect(false);
                 }
             }
             _ => {}
@@ -2502,9 +3168,65 @@ impl Player {
         self.save();
     }
     fn tick(&mut self, w: &App) {
+        let visible = !w.get_parked();
+        let transport_visible = visible || w.get_island_visible();
+        if w.get_frame_pressure()!=self.nerds.reduce_effects {
+            w.set_frame_pressure(self.nerds.reduce_effects);
+        }
+        self.recover_background(w);
+        self.poll_union(w);
+        let nerds_t0 = self.nerds_tick_begin();
+        self.sync_room(w);
+        if self.vc_at.elapsed().as_millis()>=150 {
+            self.vc_at=Instant::now();
+            let enabled=w.get_vc_enabled() && !profiles::guest() && !w.get_private_session();
+            if enabled && !self.vc.running(){
+                for t in self.cfg.saved.iter().chain(&self.cfg.queue).chain(&self.cfg.recent){vencord::remember(t)}
+            }
+            if enabled {if let Some(t)=&self.cfg.current{vencord::remember(t)}}
+            let cue=w.get_cue();
+            let info=self.cfg.current.as_ref().filter(|t|enabled && !w.get_dirty_text() && self.deck.is_some() && w.get_playing() && !w.get_buffering() && w.get_live_station().id.is_empty() && self.verse_id==t.id && !cue.trim().is_empty()).map(|t|(t.title.as_str(),t.artist.as_str(),cue.as_str()));
+            if self.vc.update(enabled,info).is_err(){
+                w.set_vc_enabled(false);
+                self.note(w,"Vencord · 127.0.0.1:17846 unavailable");
+            }
+        }
+        let ready=self.vc.running() && vencord::heartbeat() && w.get_vc_enabled() && !w.get_private_session();
+        if ready!=self.vc_present {self.vc_present=ready;self.rpc(w,None);}
+        if w.get_private_session() { self.events.reset(); }
+        if !w.get_space_open() { self.profile_refresh = None; }
+        if w.get_space_open() {
+            if self.profile_refresh.is_none_or(|t| t.elapsed() >= Duration::from_secs(4))
+                || (w.get_private_session()
+                    && (!w.get_live_taste_json().is_empty()
+                        || !w.get_profile_achievements_private()))
+            {
+                self.sync_profile_context(w);
+                self.profile_refresh = Some(Instant::now());
+            }
+            let e=&self.events;
+            let summary = if w.get_private_session(){String::new()}else if w.get_space_uk(){
+                format!("Стартів {}  ·  До кінця {}  ·  Пропусків {}  ·  ♥ {}",e.starts(),e.finishes(),e.skips(),e.likes())
+            }else{
+                format!("Starts {}  ·  Finished {}  ·  Skips {}  ·  ♥ {}",e.starts(),e.finishes(),e.skips(),e.likes())
+            };
+            if w.get_space_stats().as_str()!=summary {w.set_space_stats(summary.into());}
+        }
         if !w.get_pair_code().is_empty() && !self.sync.is_active(){w.set_pair_code("".into());}
+        if let Some(prop) = self.sync.pending_proposal() {
+            let summary = format!(
+                "{} · {} playlists · {} saved",
+                prop.peer_device, prop.preview.playlists, prop.preview.saved_tracks
+            );
+            if w.get_incoming_sync().as_str() != summary {
+                w.set_incoming_sync(summary.into());
+            }
+        } else if !w.get_incoming_sync().is_empty() {
+            w.set_incoming_sync("".into());
+        }
         if self.video.is_active() {
-            if let Some(frame) = self.video.take_frame() {
+            // Drain the decoder's latest frame even when the window is hidden.
+            if let Some(frame) = self.video.take_frame().filter(|_| visible) {
                 w.set_frame(Image::from_rgba8(
                     slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
                         &frame.rgba,
@@ -2513,8 +3235,10 @@ impl Player {
                     ),
                 ));
             }
-        } else {
+        } else if visible {
             desktop::movie(w);
+        } else {
+            desktop::stop_movie();
         }
         self.remember_long(w,false);
         if (w.get_page()==0 || self.deck.is_some() || w.get_buffering()) && w.get_live_station().id.is_empty() && !w.get_dirty_text() && self.cfg.current.as_ref().is_some_and(|t|t.track() && t.id!=self.verse_id) {
@@ -2534,6 +3258,16 @@ impl Player {
         }
         for _ in 0..8 {
             match self.inputs.try_recv() {
+                // lock-hud persists via the same RefCell as this tick. Dispatch
+                // on the next event-loop turn once the mutable borrow has ended.
+                Ok(k) if w.get_welcome()<0 && matches!(k.as_str(), "hud-toggle" | "hud-lock") => {
+                    let weak = w.as_weak();
+                    slint::Timer::single_shot(Duration::ZERO, move || {
+                        if let Some(window) = weak.upgrade() {
+                            if k=="hud-lock" {window.invoke_lock_hud();} else {window.invoke_show_hud();}
+                        }
+                    });
+                }
                 Ok(k) if w.get_welcome()<0 => self.act(w, &k, 0),
                 Ok(_) => continue,
                 _ => break,
@@ -2546,6 +3280,8 @@ impl Player {
                 Report::Ready(n,len) if n==self.epoch+1=>{if let Some((_,_,length))=&mut self.pending_deck{*length=len;}}
                 Report::Error(n,_) if n==self.epoch+1=>{self.pending_deck=None;}
                 Report::Ready(n, d) if n == self.epoch => {
+                    self.nerds_track_ready();
+                    if !w.get_private_session(){self.events.start(&self.current().id);}
                     let _ = self.queue_fluid.finish_prefetch_stall(Instant::now());
                     w.set_buffering(false);
                     w.set_playing(true);
@@ -2561,6 +3297,7 @@ impl Player {
                     self.rpc(w, None)
                 }
                 Report::Error(n, e) if n == self.epoch => {
+                    self.nerds_record_error(&e);
                     self.stop(w);
                     self.note(w, &e)
                 }
@@ -2577,7 +3314,7 @@ impl Player {
         self.crossfade(w);
         self.refresh_pics(w);
         if let Some((start,phase))=self.closing{
-            let value=phase-start.elapsed().as_secs_f32()/if w.get_page()==5{if phase<0.75{0.26}else{0.33}}else if w.get_page()==0{0.35}else{0.28};
+            let value=phase-start.elapsed().as_secs_f32()*w.get_anim_speed().clamp(0.5,1.8)/if w.get_page()==5{if phase<0.75{0.26}else{0.33}}else if w.get_page()==0{0.35}else{0.28};
             // Let the restored list appear under the shared element before it lands.
             let album=w.get_page()==5;
             let release=if album{0.318}else if w.get_page()==0{0.209}else{0.};
@@ -2610,10 +3347,10 @@ impl Player {
             w.set_shift(0.);self.shift=None;w.set_rewinding(false);
         }
         if w.get_morph() < 1. {
-            let p = if !w.get_motion(){1.}else if w.get_carved().size().width==0 && w.get_history_art().size().width>0 && self.morph.elapsed().as_secs_f32()<1.5{0.}else{(self.morph.elapsed().as_secs_f32()/if w.get_soft_motion(){0.524}else{0.395}).min(1.)};
+            let p = if !w.get_motion(){1.}else if w.get_carved().size().width==0 && w.get_history_art().size().width>0 && self.morph.elapsed().as_secs_f32()<1.5{0.}else{(self.morph.elapsed().as_secs_f32()*w.get_anim_speed().clamp(0.5,1.8)/if w.get_soft_motion(){0.524}else{0.395}).min(1.)};
             w.set_morph(1. - (1. - p).powi(3))
         }
-        if w.get_meters() && w.get_playing() {
+        if ((visible && w.get_meters()) || w.get_island_visible()) && w.get_playing() {
             let sample=self.deck.as_ref().map_or(0.,|d|d.level.load(std::sync::atomic::Ordering::Relaxed) as f32 / 1000.);
             if (sample-w.get_level()).abs()>0.015 {w.set_level(sample);}
         }else if w.get_level()!=0. {w.set_level(0.);}
@@ -2635,10 +3372,17 @@ impl Player {
         self.maybe_proactive_mix(w);
 
         self.ui_at = Instant::now();
-        if w.get_playing() {
+        if !transport_visible {
+            self.hidden_position = true;
+        } else if w.get_playing() || (self.hidden_position && !w.get_buffering()) {
+            self.hidden_position = false;
             if let Some(d) = &self.deck {
                 let t = d.pos();
-                w.set_time_now(clock(t as u32).into());
+                let second = t as u32;
+                if self.clock_second != Some(second) {
+                    self.clock_second = Some(second);
+                    w.set_time_now(clock(second).into());
+                }
                 if self.duration > 0. {
                     w.set_progress((t / self.duration).clamp(0., 1.))
                 }
@@ -2649,7 +3393,9 @@ impl Player {
             self.note(w, "Аудіопотік не відповідає. Перевір мережу або спробуй ще раз.")
         }
         if w.get_busy() && self.busy_at.elapsed().as_secs() > 28 {
+            self.cancel_collection(w);
             self.req += 1;
+            self.library_pending = false;
             w.set_busy(false);
             self.note(w, "Сервер не відповів. Онови сторінку.")
         }
@@ -2659,26 +3405,17 @@ impl Player {
         if self.remote.is_active() {
             let song = w.get_song();
             let pos = self.deck.as_ref().map_or(0.0, |d| d.pos());
-            let queue = self
-                .cfg
-                .queue
-                .iter()
-                .take(12)
-                .map(|t| remote::RemoteQueueItem {
-                    title: t.title.clone(),
-                    artist: t.artist.clone(),
-                })
-                .collect();
-            self.remote.update_snapshot(remote::RemoteSnapshot {
-                title: song.title.to_string(),
-                artist: song.by.to_string(),
-                album: song.extra.to_string(),
-                playing: w.get_playing(),
-                position: pos,
-                duration: self.duration,
-                volume: w.get_volume(),
-                repeat: w.get_repeat(),
-                queue,
+            let (playing, volume, repeat) = (w.get_playing(), w.get_volume(), w.get_repeat());
+            self.remote.update_snapshot(|snapshot| {
+                snapshot.refresh_metadata(
+                    song.title.as_str(), song.by.as_str(), song.extra.as_str(),
+                    self.cfg.queue.iter().map(|t| (t.title.as_str(), t.artist.as_str())),
+                );
+                snapshot.playing = playing;
+                snapshot.position = pos;
+                snapshot.duration = self.duration;
+                snapshot.volume = volume;
+                snapshot.repeat = repeat;
             });
         }
         if !w.get_message().is_empty() && self.notice.elapsed().as_secs() > 5 {
@@ -2707,28 +3444,60 @@ impl Player {
                 .into(),
             )
         }
+        self.nerds_tick_end(w, nerds_t0);
     }
 }
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     platform::init()?;
+    #[cfg(debug_assertions)]
+    let preview_dir=if std::env::var_os("NS_PREVIEW_SPACES").is_some(){
+        let path=std::env::temp_dir().join(format!("ns-preview-{}",profile_card::generate_profile_id()));
+        fs::create_dir(&path)?;
+        std::env::set_var("LOCALAPPDATA",&path);
+        std::env::set_var("NKSHAWA_PROFILE_ID","main");
+        println!("{}",path.display());
+        Some(path)
+    }else{None};
+    let _guest_guard=profiles::init()?;
+    
     #[cfg(feature="lab")]
     if let Some(dir)=std::env::var_os("NS_SETTINGS_SNAP"){
         return preferences::snapshots(std::path::Path::new(&dir));
     }
-    if !desktop::first(){return Ok(())}
+    #[cfg(debug_assertions)]
+    let isolated=preview_dir.is_some();
+    #[cfg(not(debug_assertions))]
+    let isolated=false;
+    if !isolated && !desktop::first(){return Ok(())}
     use slint::winit_030::WinitWindowAccessor;
+    let _crash_guard=if !isolated && !cfg!(feature="lab") && !profiles::guest(){
+        let dir=bridge::base();
+        stability::apply_pending(&dir)?;
+        stability::CrashGuard::begin(&dir).ok()
+    }else{None};
     let w = App::new()?;
-    preferences::bind_preview(&w);
-    // Opt-in frame intervals, without titles, contents, or input coordinates.
-    #[cfg(not(feature="lab"))]
-    if std::env::var_os("NS_FRAME_TIMES").is_some() {
-        let origin = Instant::now();
-        let _ = w.window().set_rendering_notifier(move |stage, _| {
-            if matches!(stage, slint::RenderingState::AfterRendering) {
-                eprintln!("frame_us {}", origin.elapsed().as_micros());
-            }
-        });
+    w.set_unclean_session(_crash_guard.as_ref().is_some_and(|g|g.had_unclean_exit()));
+    quick::bind(&w);
+    if !cfg!(feature="lab"){spaces::bind(&w,spaces::prepare()?);}
+    #[cfg(debug_assertions)]
+    if let Some(dir)=preview_dir{
+        if std::env::var_os("NS_FIXTURE_VC").is_some(){
+            let mut vc=vencord::Bridge::default();
+            let item=Item{title:"Fixture".into(),artist:"Aurora".into(),id:"bridge-test".into(),duration:60,..Default::default()};
+            vencord::remember(&item);
+            let path=flow::cache_file(&item.id);fs::create_dir_all(path.parent().unwrap())?;
+            fs::write(path,json!({"id":item.id,"text":"[00:00.00]Local 1\n[00:02.00]Local 2"}).to_string())?;
+            for _ in 0..55{vc.update(true,Some(("Fixture","Aurora","Local 1")))?;std::thread::sleep(std::time::Duration::from_millis(100));}
+            return Ok(())
+        }
+        if std::env::var_os("NS_ISLAND_DEMO").is_some(){
+            if let Some(src)=std::env::var_os("NS_GLASS_PROBE"){return glass_probe::run(&w,src.into());}
+            return island::demo(&w,dir)
+        }
+        return spaces::preview(&w,dir)
     }
+    preferences::bind_preview(&w);
+    let _display=display::attach(&w);
     let _glass = droplet::attach(&w);
     w.set_linux_desktop(cfg!(target_os="linux"));
     w.set_windows_integration(cfg!(any(windows, target_os = "linux")));
@@ -2736,6 +3505,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         use slint::winit_030::{WinitWindowAccessor,EventResult,winit::event::{WindowEvent,MouseButton,ElementState}};
         let weak=w.as_weak();
         w.window().on_winit_window_event(move |_,event|{
+            if matches!(event, WindowEvent::Focused(true) | WindowEvent::MouseInput{..}
+                | WindowEvent::KeyboardInput{..} | WindowEvent::MouseWheel{..}
+                | WindowEvent::Touch(_)) {
+                if let Some(app) = weak.upgrade() {
+                    if app.get_parked() { app.set_parked(false); }
+                    app.invoke_wake_player();
+                }
+            }
             if let WindowEvent::MouseInput{state,button:button @ (MouseButton::Back|MouseButton::Forward),..}=event {
                 if *state==ElementState::Pressed {
                     let next=*button==MouseButton::Forward;
@@ -2752,6 +3529,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let weak=w.as_weak();
     w.on_full_lyrics(move |on|{if let Some(w)=weak.upgrade(){w.window().set_fullscreen(on);}});
     let state = Rc::new(RefCell::new(Player::new(&w)));
+    #[cfg(not(feature="lab"))]
+    {
+        let trace=std::env::var_os("NS_FRAME_TIMES").is_some();
+        let origin=Instant::now();
+        let mut start=origin;
+        let frames=Rc::downgrade(&state);
+        let mut lens=glass_gl::hook(&w);
+        let _=w.window().set_rendering_notifier(move |stage,api|{
+            if matches!(stage,slint::RenderingState::BeforeRendering){start=Instant::now();}
+            lens(&stage,api);
+            if matches!(stage,slint::RenderingState::AfterRendering){
+                if trace{eprintln!("frame_us {}",origin.elapsed().as_micros());}
+                if let Some(player)=frames.upgrade(){
+                    if let Ok(mut player)=player.try_borrow_mut(){player.nerds.record_tick(start);}
+                }
+            }
+        });
+    }
+    if profiles::guest(){w.set_to_tray(false);w.set_rpc(false);if !w.get_private_session(){state.borrow_mut().private_mode(&w);}}
     let captions=Rc::new(CaptionWindow::new()?);
     language::install(&w,&captions,&state.borrow().cfg);
     let _tray=desktop::start(&w);
@@ -2777,18 +3573,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if hud.window().is_visible() && hud.window().with_winit_window(|v|v.set_cursor_hittest(!pass).is_err()).unwrap_or(true){return}
         w.set_through(pass);st.borrow_mut().save();
     }});
+    let _island=island::attach(&w)?;
+    let island_window=_island.view.as_weak();
     let close=captions.clone();
     let app=w.as_weak();
     w.window().on_close_requested(move||{
         let _=close.hide();
+        if let Some(v)=island_window.upgrade(){let _=v.hide();}
         if let Some(w)=app.upgrade(){
-            if w.get_to_tray() && desktop::READY.load(std::sync::atomic::Ordering::Acquire) && w.window().with_winit_window(|v|v.set_visible(false)).is_some(){return slint::CloseRequestResponse::KeepWindowShown}
+            if !profiles::guest() && w.get_to_tray() && desktop::READY.load(std::sync::atomic::Ordering::Acquire) && w.window().with_winit_window(|v|v.set_visible(false)).is_some(){
+                w.set_parked(true);
+                return slint::CloseRequestResponse::KeepWindowShown
+            }
         }
         slint::CloseRequestResponse::HideWindow
     });
     let mut_last=std::cell::RefCell::new((slint::SharedString::default(),slint::SharedString::default()));
     macro_rules! bind{($on:ident,|$p:ident,$a:ident,$($v:ident),*| $body:expr)=>{{
- let weak=w.as_weak();let c=state.clone();w.$on(move|$($v),*|{if let Some(ref $a)=weak.upgrade(){let mut cell=c.borrow_mut();let $p=&mut *cell;$body}})
+ let weak=w.as_weak();let c=state.clone();w.$on(move|$($v),*|{if let Some(ref $a)=weak.upgrade(){$a.invoke_wake_player();let mut cell=c.borrow_mut();let $p=&mut *cell;$body}})
  }}}
     // Slint may create rows while Player is borrowed. Queue requests for the next tick.
     let station_events = state.borrow().post.clone();
@@ -2801,6 +3603,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     bind!(on_studio, |p,a,k,i,v|p.studio_cmd(a,k.as_str(),i as usize,v));
 
     bind!(on_widget_drop,|p,a,id,x,y,width,height|p.widgets.drop_tile(a,id,x,y,width,height));
+    bind!(on_room_action, |p, a, k| p.control_room(a,k.as_str()));
+    bind!(on_move_upcoming, |p, a, from, to| p.move_upcoming(a, from as usize, to as usize));
+    bind!(on_room_entry_action, |p, a, k, id| p.control_room_entry(a, k.as_str(), id));
+    bind!(on_room_peer_action, |p, a, k, peer_id| p.control_room_peer(a, k.as_str(), peer_id.as_str()));
+    bind!(on_open_pinned_album, |p, a, title, artist| p.open_pinned_album(a, title.as_str(), artist.as_str()));
+    bind!(on_friend_mix_action, |p, a, k, i| p.friend_mix_action(a, k.as_str(), i as usize));
     bind!(on_act, |p, a, k, i| p.act(a, k.as_str(), i as usize));
     bind!(on_open, |p, a, i, x, y| p.open(a, i as usize, x, y));
     bind!(on_gain, |p, a, g| p.gain(a, g));
@@ -2825,6 +3633,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         p.send(a, json!({"op":"login_cancel"}))
     });
     let timer = Rc::new(slint::Timer::default());
+    let wake = Rc::downgrade(&timer);
+    w.on_wake_player(move || {
+        if let Some(timer) = wake.upgrade() {
+            if timer.interval() > Duration::from_millis(32) {
+                timer.set_interval(Duration::from_millis(8));
+            }
+        }
+    });
     let tick = Rc::downgrade(&timer);
     let weak = w.as_weak();
     let c = state.clone();
@@ -2841,17 +3657,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     if title!=last.1{captions.set_song(title.clone());last.1=title;}
                 }
                 if let Some(timer) = tick.upgrade() {
-                    let interval = Duration::from_millis(
-                        if c.borrow().tail.is_some()
-                            || (a.get_motion() && (a.get_shift()>0. || a.get_morph() < 1. || a.get_sequence() < 1.))
-                        {
-                            9
-                        } else if a.get_busy() || a.get_buffering() {
-                            32
-                        } else {
-                            25
-                        },
-                    );
+                    let interval = c.borrow().loop_interval(&a);
                     if interval != timer.interval() {
                         timer.set_interval(interval)
                     }
@@ -2861,6 +3667,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     #[cfg(feature = "lab")]
     let _test = if std::env::var_os("NS_FILTERS_CHECK").is_some(){filters_check(&w)}else if std::env::var_os("NS_LISTEN_CHECK").is_some(){listening::check(&w,state.clone())}else if std::env::var_os("NS_LOGO_CHECK").is_some(){station_logo::check(&w)}else if std::env::var_os("NS_SEARCH_CHECK").is_some(){search_check(&w)}else if std::env::var_os("NS_WELCOME_CHECK").is_some(){welcome_check(&w)}else if std::env::var_os("NS_ONLINE_CHECK").is_some(){online_check(&w,state.clone())}else if std::env::var_os("NS_PROFILE").is_some(){profile(&w,state.clone())}else{lab(&w,state.clone())};
+    #[cfg(debug_assertions)]
+    let _account_check = account_probe::active().then(|| account_probe::run(&w, state.clone()));
     let update_timer=slint::Timer::default();
     let weak_ui=w.as_weak();
     let update_state=state.clone();
@@ -2871,6 +3679,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     });
+    w.show()?;
+    display::sync(&w,true);
+    updates::confirm_startup(&w);
     w.run()?;
     let mut p = state.borrow_mut();
     if std::env::var_os("NS_QUEUE_DIAGNOSTICS").is_some() {
@@ -3469,4 +4280,70 @@ fn filters_check(w:&App)->slint::Timer {
         step+=1;
     });
     timer
+}
+
+#[test]
+fn first_run_quality_matches_legacy_and_respects_explicit_choice() {
+    let legacy: Pref = serde_json::from_str("{}").unwrap();
+    let fresh = Pref::fresh();
+    assert_eq!(quality_code(fresh.quality), "high");
+    assert_eq!((fresh.rate, fresh.quality), (legacy.rate, legacy.quality));
+    for slot in 0..=2 {
+        let saved: Pref = serde_json::from_value(json!({"quality": slot})).unwrap();
+        assert_eq!(saved.quality, slot);
+    }
+}
+
+#[test]
+fn catalog_local_match_matches_linear_scan() {
+    let make = |title: &str, artist: &str, duration: u32| Item {
+        title: title.into(),
+        artist: artist.into(),
+        duration,
+        kind: "file".into(),
+        ..Default::default()
+    };
+    let files = vec![
+        make("Midnight City!", "M83", 244),
+        make("Midnight City", "Other Artist", 244),
+        make("Обійми", "Океан Ельзи", 225),
+        make("Long Artist Track", "Daft Punk feat. Pharrell", 0),
+        make("Short Prefix", "AB CD", 180),
+        make("!!!", "Valid Artist", 200),
+        make("No Artist", "", 180),
+    ];
+    let mut index: HashMap<String, Vec<usize>> = HashMap::new();
+    for (i, f) in files.iter().enumerate() {
+        index.entry(norm(&f.title)).or_default().push(i);
+    }
+
+    let probes = vec![
+        make("midnight city", "m83", 249),
+        make("midnight city", "m83", 250),
+        make("Midnight City", "Other Artist", 0),
+        make("ОБІЙМИ", "океан ельзи", 221),
+        make("Long Artist Track", "Daft Punk", 210),
+        make("Short Prefix", "AB CD Extra", 180),
+        make("???", "Valid Artist", 200),
+        make("No Artist", "", 180),
+        make("Missing Track", "M83", 244),
+    ];
+
+    for probe in &probes {
+        let expected = files.iter().any(|f| same(f, probe));
+        assert_eq!(
+            has_local_match(&files, &index, probe),
+            expected,
+            "mismatch for {probe:?}"
+        );
+    }
+    assert!(has_local_match(&files, &index, &probes[0]));
+    assert!(!has_local_match(&files, &index, &probes[1]));
+    assert!(has_local_match(&files, &index, &probes[2]));
+    assert!(has_local_match(&files, &index, &probes[3]));
+    assert!(has_local_match(&files, &index, &probes[4]));
+    assert!(!has_local_match(&files, &index, &probes[5]));
+    assert!(has_local_match(&files, &index, &probes[6]));
+    assert!(!has_local_match(&files, &index, &probes[7]));
+    assert!(!has_local_match(&files, &index, &probes[8]));
 }

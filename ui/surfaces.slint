@@ -1,0 +1,65 @@
+import { Skin, Optic, Glint, Glide } from "materials.slint";
+
+export struct QuickHit {caption:string,detail:string,command:string,idx:int}
+export struct Launch { cx:length, cy:length, span:length }
+
+// Keep layout at its final size. Only the outer surface moves, so text never reflows in flight.
+// A reversible unit interval. Retarget from the sampled position AND velocity.
+// Only the moving segment subscribes to animation-tick().
+export component MotionPhase inherits Rectangle {
+    width:0px;height:0px;
+    in property <bool> opened;
+    in property <duration> enter:Skin.flow;
+    in property <duration> exit-time:Skin.flow*0.72;
+    clock:=Glide{goal:root.opened ? 1 : 0;forward:root.enter;back:root.exit-time;}
+    out property <float> phase:clamp(clock.value,0,1);
+}
+export component FluidPanel inherits Rectangle {
+    in property <Launch> source-point;
+    in property <length> view-w;
+    in property <length> view-h;
+    in property <float> expansion;
+    in property <bool> contextual;
+    in property <float> context-weight:contextual ? 1 : 0;
+    in property <length> corner:34px;
+    private property <float> p:clamp(expansion,0,1);
+    private property <float> arc:4*p*(1 - p);
+    private property <length> dx:source-point.span>0px ? source-point.cx - view-w/2 : 0px;
+    private property <length> dy:source-point.span>0px ? source-point.cy - view-h/2 : -44px;
+    private property <float> seed:source-point.span>0px ? clamp(source-point.span/max(1px,self.width),0.055,0.29) : 0.72;
+    private property <float> size-factor:seed + (1 - seed)*p;
+    private property <float> axis:abs(dx)/max(1px,abs(dx) + abs(dy));
+    private property <float> pull:arc*(0.145 - 0.098*p)*(2*axis - 1)*(Skin.optical ? 1.28 : 1);
+    private property <float> land:sin(360deg*p)*arc*(Skin.optical && !Skin.lite ? 0.034 : Skin.optical ? 0.014 : 0.032);
+    private property <length> settle-x:context-weight>0 && source-point.span>0px ? clamp(source-point.cx + (dx>0px ? -self.width - 12px : 12px),12px,view-w - self.width - 12px) : (view-w - self.width)/2;
+    private property <length> settle-y:context-weight>0 && source-point.span>0px ? clamp(source-point.cy - self.height/2,12px,view-h - self.height - 12px) : (view-h - self.height)/2;
+    x:(view-w - self.width)/2 + dx*(1 - p) - dy*0.048*arc + (settle-x - (view-w - self.width)/2)*p*context-weight;
+    y:(view-h - self.height)/2 + dy*(1 - p) + clamp(dx*0.045,-26px,26px)*arc + (settle-y - (view-h - self.height)/2)*p*context-weight;
+    opacity:Skin.ease(Skin.part(p,0,0.32));
+    private property <float> fit:min(1,(view-h - 8px)/max(self.height,1px),(view-w - 8px)/max(self.width,1px));
+    transform-scale-x:fit*size-factor*(1 + pull - land);
+    transform-scale-y:fit*size-factor*(1 - pull + land);
+    border-radius:corner + (min(self.width,self.height)*0.47 - corner)*(1 - p)*(1 - p);
+    if Skin.glass && !Skin.lite:Rectangle{
+        border-radius:root.border-radius;
+        border-width:1px;border-color:@linear-gradient(135deg,#fff6eab0,transparent 41%,transparent 71%,#c4baff61);
+        background:@linear-gradient(152deg,Skin.accent.with-alpha(0.08 + 0.10*root.arc),transparent 42%,#b39eff09);
+    }
+    // краплі тягнуться до місця, звідки відкрили панель, і зникають у спокої
+    if Skin.glass && !Skin.lite && Skin.motion && root.source-point.span>0px && root.p>0.02 && root.p<0.98:Rectangle{
+        for k in 3:Rectangle{
+            private property <float> far:(k + 1)/4;
+            width:min(root.width,root.height)*(0.3 - 0.07*k)*root.arc;height:self.width;border-radius:self.width/2;
+            x:root.width/2 + (root.source-point.cx - root.x - root.width/2)*far/max(root.size-factor,0.1) - self.width/2;
+            y:root.height/2 + (root.source-point.cy - root.y - root.height/2)*far/max(root.size-factor,0.1) - self.width/2 + root.height*0.11*far*root.arc*(root.dy>0px ? 1 : -1);
+            background:@linear-gradient(160deg,#ffffff5c,Skin.accent.with-alpha(0.24));
+            border-width:1px;border-color:#ffffff70;
+        }
+    }
+    if Skin.refract && root.p>0.55:Rectangle{clip:true;border-radius:parent.border-radius;Optic{strength:Skin.ease(Skin.part(root.p,0.55,0.45));}}
+    if Skin.glass && root.p>0 && root.p<1:Glint{
+        radius:root.border-radius;light:root.dx>0px ? 0.88 - root.p*0.76 : 0.12 + root.p*0.76;opacity:root.arc;
+    }
+}
+
+export component Click inherits TouchArea { mouse-cursor:pointer; }

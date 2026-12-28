@@ -1,0 +1,36 @@
+import { Skin, Label, Hint, Glint } from "materials.slint";
+import { Btn } from "controls.slint";
+import { Click } from "surfaces.slint";
+
+// A local invitation expands within the Together tab, leaving the profile in place.
+export component RoomInvite inherits Rectangle {
+    in property <image> qr;
+    in property <bool> uk;
+    in property <float> phase;
+    callback done();
+    callback copy-code();
+    border-radius:28px;
+    clip:true;
+    transform-origin:{ x:self.width*0.75, y:self.height*0.08 };
+    transform-scale:0.89 + self.phase*0.11;
+    opacity:clamp(self.phase*1.4,0,1);
+    background:Skin.light ? @linear-gradient(135deg,#fafbff,#ece7fc 60%,#fceee9) :
+        @linear-gradient(135deg,#2c3652,#181b30 54%,#29203f);
+    if Skin.glass:Glint{radius:parent.border-radius;light:0.78;}
+    Click{}
+    Label{x:23px;y:12px;height:39px;width:405px;font-size:19px;font-weight:710;
+        text:root.uk ? "Запрошення в кімнату" : "Invite to room";}
+    Btn{x:parent.width - 55px;y:11px;width:40px;height:40px;plain:true;caption:"×";hint:root.uk ? "Закрити" : "Close";hit=>{root.done();}}
+    Rectangle {
+        x:(parent.width - self.width)/2;y:57px;width:280px;height:280px;
+        border-radius:23px;background:#fff;
+        Image{source:root.qr;width:root.qr.width*1px;height:root.qr.height*1px;image-rendering:pixelated;}
+    }
+    Hint{x:20px;y:343px;width:parent.width - 40px;height:41px;font-size:13px;horizontal-alignment:center;wrap:word-wrap;
+        text:root.uk ? "В одній локальній мережі відскануй QR і встав код у «Разом».\nПоказуй його лише тим, кого запрошуєш." :
+            "On the same LAN, scan and paste the code in Together.\nShow this code only to people you want to invite.";}
+    Btn{x:20px;y:391px;height:40px;width:(parent.width - 48px)/2;
+        caption:root.uk ? "Копіювати код" : "Copy invite";hit=>{root.copy-code();}}
+    Btn{x:parent.width/2 + 4px;y:391px;height:40px;width:(parent.width - 48px)/2;active:true;
+        caption:root.uk ? "Готово" : "Done";hit=>{root.done();}}
+}

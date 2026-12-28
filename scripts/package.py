@@ -62,10 +62,14 @@ def main():
     cli.add_argument("--exe", required=True, type=Path, help="Release build without the lab feature")
     cli.add_argument("--runtime", required=True, type=Path, help="Clean embedded Python 3.15 x64 directory")
     cli.add_argument("--out", type=Path, default=ROOT / "dist")
+    cli.add_argument("--preview", action="store_true",
+                     help="Package a private test build with an isolated profile launcher")
+    cli.add_argument("--ffmpeg-dir", type=Path, help="Bundle an existing ffmpeg.exe with its FFmpeg-license.txt")
     args = cli.parse_args()
     version = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8-sig"))["package"]["version"]
     args.out.mkdir(parents=True, exist_ok=True)
-    archive = args.out / f"NkShawa-Ripple-{version}-windows-x64.zip"
+    channel = "-preview" if args.preview else ""
+    archive = args.out / f"NkShawa-Ripple-{version}{channel}-windows-x64.zip"
     runtime = args.runtime.resolve()
     entries = {"NkShawa-Ripple.exe": args.exe, "bridge.py": ROOT / "bridge.py",
                "scrobble.py": ROOT / "scrobble.py",
@@ -75,6 +79,16 @@ def main():
                "docs/service-signin.md": ROOT / "docs/service-signin.md",
                "Guide.md": ROOT / "Guide.md", "docs/uk/Guide.md": ROOT / "docs/uk/Guide.md",
                "requirements.txt": ROOT / "requirements.txt"}
+    entries["LICENSE"] = ROOT / "LICENSE"
+    if args.ffmpeg_dir:
+        for name in ("ffmpeg.exe", "FFmpeg-license.txt"):
+            source = args.ffmpeg_dir / name
+            if not source.is_file():
+                raise SystemExit(f"Missing FFmpeg component: {name}")
+            entries[name] = source
+    if args.preview:
+        entries["Preview.cmd"] = ROOT / "scripts/Preview.cmd"
+        entries["PREVIEW-10.md"] = ROOT / "PREVIEW-10.md"
     # Keep relative language links usable when reading the extracted guides offline.
     for button in ("en", "en-active", "uk", "uk-active"):
         path = f"docs/buttons/{button}.svg"
@@ -92,7 +106,7 @@ def main():
     with archive.open("rb") as f:
         digest = hashlib.file_digest(f, "sha256").hexdigest()
     checksum = f"{digest}  {archive.name}\n"
-    (args.out / "SHA256SUMS.txt").write_text(checksum, encoding="ascii", newline="\n")
+    (args.out / ("SHA256SUMS-preview.txt" if args.preview else "SHA256SUMS.txt")).write_text(checksum, encoding="ascii", newline="\n")
     print(checksum, end="")
 
 

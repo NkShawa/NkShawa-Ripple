@@ -28,6 +28,37 @@ pub struct RemoteSnapshot {
     pub queue: Vec<RemoteQueueItem>,
 }
 
+impl RemoteSnapshot {
+    // A seek or a volume change must not rebuild 12 titles and artist names.
+    pub fn refresh_metadata<'a>(
+        &mut self,
+        title: &str,
+        artist: &str,
+        album: &str,
+        items: impl Iterator<Item = (&'a str, &'a str)>,
+    ) {
+        fn assign(field: &mut String, value: &str) {
+            if field != value {
+                value.clone_into(field);
+            }
+        }
+        assign(&mut self.title, title);
+        assign(&mut self.artist, artist);
+        assign(&mut self.album, album);
+        let mut retained = 0;
+        for (name, by) in items.take(12) {
+            if retained == self.queue.len() {
+                self.queue.push(RemoteQueueItem::default());
+            }
+            let slot = &mut self.queue[retained];
+            assign(&mut slot.title, name);
+            assign(&mut slot.artist, by);
+            retained += 1;
+        }
+        self.queue.truncate(retained);
+    }
+}
+
 pub struct Remote {
     live: Mutex<Option<Arc<AtomicBool>>>,
     snapshot: Arc<Mutex<RemoteSnapshot>>,
@@ -43,9 +74,9 @@ impl Default for Remote {
 }
 
 impl Remote {
-    pub fn update_snapshot(&self, next: RemoteSnapshot) {
+    pub fn update_snapshot(&self, update: impl FnOnce(&mut RemoteSnapshot)) {
         if let Ok(mut guard) = self.snapshot.lock() {
-            *guard = next;
+            update(&mut guard);
         }
     }
 
@@ -466,6 +497,26 @@ pub fn sp_phone(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn progress_does_not_reallocate_remote_metadata_and_reorders_stay_visible() {
+        let mut snapshot = RemoteSnapshot::default();
+        snapshot.refresh_metadata("title", "artist", "album", std::iter::repeat(("first","one")));
+        assert_eq!(snapshot.queue.len(), 12);
+        let old = snapshot.queue[0].title.as_ptr();
+        snapshot.position = 9.5;
+        snapshot.refresh_metadata("title", "artist", "album", [("first","one"),("two","second")].into_iter());
+        assert_eq!(snapshot.queue[0].title.as_ptr(), old);
+        assert_eq!(snapshot.queue.len(), 2);
+        snapshot.refresh_metadata("new", "who", "", [("two","second"),("first","one")].into_iter());
+        assert_eq!(snapshot.queue[0].artist, "second");
+        assert_eq!(snapshot.queue[1].title, "first");
+        assert_eq!(snapshot.title, "new");
+        assert_eq!(snapshot.position, 9.5);
+        snapshot.refresh_metadata("", "", "", std::iter::empty());
+        assert!(snapshot.queue.is_empty());
+    }
+
 
     #[test]
     fn remote_allowlist() {

@@ -1,0 +1,58 @@
+
+export struct ArtistProfile { counts:[string], channel:string, art-key:string, bio:string, listeners:string, fans:string, following:bool, hits:int, albums:int, singles:int, related:int }
+export struct AirEntry { stamp:string, title:string }
+export struct RadioStation { id:string, name:string, country:string, description:string, site:string, playable:bool, logo-key:string, logo:image }
+export global StationImages { callback request(string); }
+export struct LanguageOption { code:string, native-name:string, english:string, flag:image }
+export global Words {
+    in-out property <string> code:"en";
+    pure callback lookup(string,string)->string;
+    pure callback station-description(string,string)->string;
+    pure public function t(key:string)->string {return lookup(code,key);}
+}
+export struct RowMotion { offset:float, velocity:float, pace:float }
+export struct Shelf { category:int, title:string, first:int, count:int }
+export struct Transfer {name:string, key:string, state:string, info:string, progress:float, index:int, id:int}
+export struct ImportPreviewRow {
+    index: int,
+    title: string,
+    artist: string,
+    import-source: string,
+    playback-source: string,
+    version-tag: string,
+    confidence: int,
+    duplicate: bool,
+    missing: bool,
+    manual-fixed: bool,
+    included: bool,
+}
+export struct RoomQueueRow {
+    id: int,
+    title: string,
+    artist: string,
+    added-by: string,
+    votes: int,
+    voted: bool,
+    promoted: bool,
+}
+export struct RoomPeerRow {
+    peer-id: string,
+    name: string,
+    is-host: bool,
+    is-dj: bool,
+    is-controller: bool,
+    is-you: bool,
+    role-label: string,
+}
+export struct PinnedAlbumRow {
+    title: string,
+    artist: string,
+    year: string,
+    source: string,
+    note: string,
+}
+export struct Row {
+    service: string,
+    title: string, by: string, extra: string, duration: string, art: image, has-art: bool,
+    color-a: color, color-b: color, collection: bool, badge: string, number: int, chosen: bool
+}

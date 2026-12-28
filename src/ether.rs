@@ -13,7 +13,7 @@ pub(crate) struct Feed {
     seconds: u64,
 }
 
-fn local_time() -> String {
+pub(crate) fn local_time() -> String {
     #[cfg(windows)]
     {
         #[link(name = "kernel32")]

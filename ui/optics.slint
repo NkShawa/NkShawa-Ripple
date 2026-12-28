@@ -1,0 +1,89 @@
+import { Skin, Label, Hint, Glint, Glass, Glide } from "materials.slint";
+import { LiquidChoice } from "selectors.slint";
+import { Click } from "surfaces.slint";
+import { Btn } from "controls.slint";
+
+export struct Lens {slot:int,phase:float,anchor:float,optics:bool,w:float,h:float,radius:float,dx:float,dy:float,side:float,cx:float,cy:float,screen-w:float,screen-h:float}
+export struct Buds {a:float,b:float,c:float,d:float}
+// Two open contours meet along their un-stroked edge.
+// One damped value controls both the neck radius and the release gap.
+export component LensPair inherits Rectangle {
+    in property <length> seam;
+    in property <float> join;
+    in property <color> west;
+    in property <color> east;
+    slide:=Glide{goal:root.join;}
+    private property <float> bridge:clamp(slide.value,0,1);
+    private property <float> w:self.width/1px;
+    private property <float> h:self.height/1px;
+    private property <float> m:h/2;
+    private property <float> r:min(m*0.81, min(w - split,split)*0.22, 36 + Skin.corner/1px*0.74);
+    private property <float> d:min(min(w - split,split)*0.18,m*0.46);
+    private property <float> pinch:Skin.part(bridge,0.32,0.68);
+    private property <float> gap:d*0.31*(1 - Skin.ease(Skin.part(bridge,0,0.32)));
+    private property <float> neck:m*(Skin.design==6 ? 0.06 + Skin.rounding*0.003 : 0.125)*pinch;
+    private property <float> pull:d*0.78*pinch;
+    private property <float> a:split - gap;
+    private property <float> b:a - pull;
+    private property <float> split:seam/1px;
+    private property <float> ar:w - split - gap;
+    private property <float> br:ar - pull;
+    Path {
+        width:parent.width;height:parent.height;viewbox-width:root.w;viewbox-height:root.h;
+        fill:@linear-gradient(118deg,root.west.with-alpha(0.32 + 0.56*Skin.glass-alpha),
+             Skin.light ? #fffaf4da : #171c39ad 42%,Skin.light ? #fff5eec7 : #93718b70 64%,root.east.with-alpha(0.32 + 0.45*Skin.glass-alpha));
+        stroke-width:Skin.lite ? 1px : 1.75px + 0.55px*root.bridge;
+        stroke:@linear-gradient(125deg - root.bridge*6deg,#f9ffff,#b7dbffb0 19%,#aebeff47 41%,#fff4eeef 62%,#ffe4d480 81%,#ffca9af0);
+        MoveTo{x:root.a;y:root.m + root.neck;}
+        CubicTo{control-1-x:root.a - root.pull*0.86;control-1-y:root.m + root.neck + root.m*0.60*(1 - root.pinch);control-2-x:root.b;control-2-y:root.h - 2; x:root.b - root.r;y:root.h - 2;}
+        LineTo{x:root.r;y:root.h - 2;}
+        CubicTo{control-1-x:root.r*0.27;control-1-y:root.h - 2;control-2-x:2;control-2-y:root.h - root.r*0.28;x:2;y:root.h - root.r;}
+        LineTo{x:2;y:root.r;}
+        CubicTo{control-1-x:2;control-1-y:root.r*0.28;control-2-x:root.r*0.27;control-2-y:2;x:root.r;y:2;}
+        LineTo{x:root.b - root.r;y:2;}
+        CubicTo{control-1-x:root.b;control-1-y:2;control-2-x:root.a - root.pull*0.86;control-2-y:root.m - root.neck - root.m*0.60*(1 - root.pinch);x:root.a;y:root.m - root.neck;}
+        MoveTo{x:root.w - (root.ar);y:root.m + root.neck;}
+        CubicTo{control-1-x:root.w - (root.ar - root.pull*0.86);control-1-y:root.m + root.neck + root.m*0.60*(1 - root.pinch);control-2-x:root.w - (root.br);control-2-y:root.h - 2; x:root.w - (root.br - root.r);y:root.h - 2;}
+        LineTo{x:root.w - (root.r);y:root.h - 2;}
+        CubicTo{control-1-x:root.w - (root.r*0.27);control-1-y:root.h - 2;control-2-x:root.w - (2);control-2-y:root.h - root.r*0.28;x:root.w - (2);y:root.h - root.r;}
+        LineTo{x:root.w - (2);y:root.r;}
+        CubicTo{control-1-x:root.w - (2);control-1-y:root.r*0.28;control-2-x:root.w - (root.r*0.27);control-2-y:2;x:root.w - (root.r);y:2;}
+        LineTo{x:root.w - (root.br - root.r);y:2;}
+        CubicTo{control-1-x:root.w - (root.br);control-1-y:2;control-2-x:root.w - (root.ar - root.pull*0.86);control-2-y:root.m - root.neck - root.m*0.60*(1 - root.pinch);x:root.w - (root.ar);y:root.m - root.neck;}
+    }
+
+}
+export component MaterialPicker inherits Rectangle {
+    in property <bool> uk;
+    callback choose(int);
+    callback power(int);
+    private property <bool> apart;
+    height:258px;
+    Label{x:4px;y:0;height:28px;width:parent.width - 175px;font-weight:740;font-size:19px;text:root.uk ? "Стиль інтерфейсу" : "Interface style";}
+    Hint{x:parent.width - 175px;y:0;height:28px;width:170px;horizontal-alignment:right;text:Skin.lite ? (root.uk ? "Легкі ефекти" : "Light effects") : (root.uk ? "Повні ефекти" : "Full effects");}
+    Rectangle{y:34px;width:parent.width;height:76px;border-radius:25px;clip:true;
+        background:Skin.design==5 ? #000 : Skin.design==4 ? #1a1c28 : @linear-gradient(118deg,#396db0,#241837 55%,#af604d);
+        if Skin.liquid-pair:LensPair{x:6px;y:5px;width:parent.width - 12px;height:66px;seam:self.width*0.63;join:root.apart ? 0 : 1;west:#82bfff;east:#ffac91;}
+        if !Skin.liquid-pair:Rectangle{x:7px;y:6px;width:parent.width - 14px;height:64px;
+            for j in 2:Rectangle{
+                x:j==0 ? 0px : parent.width*0.63 + 4px;width:parent.width*(j==0 ? 0.63 : 0.37) - 4px;
+                border-radius:Skin.design==4 ? 10px : Skin.design==3 ? 32px : min(Skin.corner,27px);
+                background:Skin.design==3 ? (j==0 ? #8da7fb94 : #ffafa06a) : Skin.design==4 || Skin.design==5 ? #202333 : Skin.film;
+                border-width:Skin.glass ? 1px : 0px;border-color:Skin.line;
+                if Skin.glass:Glint{radius:parent.border-radius;light:root.apart ? 0.72 : 0.22;}
+            }
+        }
+        Rectangle{x:31px;width:40px;height:40px;border-radius:14px;background:@linear-gradient(130deg,#ffbd89,#ad95ff);
+            Image{width:20px;height:20px;source:@image-url("../assets/play.svg");colorize:#221830;}}
+        Label{x:82px;width:parent.width*0.6 - 92px;font-weight:730;color:Skin.light && Skin.liquid-pair ? #151526 : #fff;text:["Ripple Classic","Fluid Glass","Liquid","Fluid","Minimal","OLED","Custom","Aurora"][Skin.design];}
+        Image{x:parent.width*0.79;width:24px;height:24px;source:@image-url("../assets/queue.svg");colorize:Skin.light && Skin.liquid-pair ? #151526 : white;}
+        Click{clicked=>{root.apart=!root.apart;}}
+    }
+    for title[i] in ["Ripple Classic","Fluid Glass","Liquid","Fluid","Minimal","OLED","Custom","Aurora"]:Btn{
+        x:Math.mod(i,4)*(parent.width + 6px)/4;y:117px + floor(i/4)*42px;
+        width:(parent.width - 18px)/4;height:37px;active:Skin.design==i;caption:title;hit=>{root.apart=false;root.choose(i);}
+    }
+    Hint{x:4px;y:197px;height:23px;text:root.uk ? "Продуктивність" : "Performance";}
+    LiquidChoice{x:0;y:222px;height:36px;width:parent.width;names:["Auto","Potato","Eco","Balanced","Ultra"];index:Skin.quality;choose(i)=>{root.power(i);}}
+}
+export struct LensScene {w:float,h:float,x:float,y:float,width:float,height:float,r:float,left:float,top:float,span:float,tall:float,corner:float,phase:float,power:float,pulse:float,hx:float,hy:float,hw:float,hh:float,seam:float,scroll:float,link:float,tabs:float,tabs-y:float,tabs-height:float,pull:float,lift:float,queue:float}

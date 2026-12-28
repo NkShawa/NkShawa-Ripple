@@ -1,0 +1,158 @@
+import { RadioStation, StationImages, Words, Row } from "models.slint";
+import { Skin, Label, Hint, Optic, Glint, Glide } from "materials.slint";
+import { Click } from "surfaces.slint";
+import { Btn, Picture } from "controls.slint";
+
+export component Track inherits Rectangle {
+    out property <bool> pointed-at:clicker.has-hover;
+    in property <bool> locating;
+    private property <bool> quick:root.item.badge=="quick" || root.item.badge=="quick-file";
+    in property <bool> on-artist;
+    in property <string> audience;
+    in property <Row> item;
+    in property <bool> editing;in property <float> tools:editing ? 1 : 0;
+    private property <float> rest:1 - Skin.part(tools,0,0.43);
+    in property <bool> queue;
+    in property <bool> allow-add;
+    in property <bool> can-move-up;
+    in property <bool> can-move-down;
+    private property <bool> inline-add:allow-add && !queue && !quick && !item.collection && self.width>=350px && !on-artist;
+    in property <bool> hide-art;
+    in property <string> day;
+    in property <bool> dense;
+    callback pick();callback op(string);
+    private property <bool> bright:!queue && item.chosen;
+    private property <float> push:Skin.motion && clicker.pressed ? 1 : 0;
+    animate push{duration:clicker.pressed ? Skin.fast*0.54 : Skin.flow*0.8;easing:cubic-bezier(0.2,1.15,0.28,1);}
+
+    transform-scale-x:1 - push*0.013;
+    transform-scale-y:1 - push*0.042 + heat*0.013;
+    private property <float> heat:clicker.has-hover ? 1 : 0;
+    animate heat{duration:Skin.fast;easing:cubic-bezier(0.19,0.86,0.28,1);}
+    if Skin.glass && heat>0:Glint{light:clamp(clicker.mouse-x/max(1px,parent.width),0,1);opacity:0.68*root.heat;}
+    if Skin.refract && heat>0:Rectangle{clip:true;border-radius:parent.border-radius;Optic{strength:root.heat*0.72;}}
+    background:bright ? (Skin.optical ? @linear-gradient(123deg,#ddecff,#e5dafa 58%,#ffddc4) : #fffdf9) : clicker.has-hover ? Skin.over : Skin.film;
+    border-radius:self.height/2; border-color:Skin.glass ? @linear-gradient(145deg,#fffbee64,Skin.line 38%,#ffffff1f 72%,#ddcaff65) : Skin.line;border-width:1px;
+    if Skin.glass && bright:Rectangle{
+        border-radius:parent.border-radius;
+        background:@linear-gradient(120deg,#ffcca776,#fffaff00 42%,#b7a0ff50 89%,#a3ddff66);
+    }
+    if Skin.glass && heat>0:Rectangle{opacity:root.heat;
+        border-radius:parent.border-radius;
+        background:@linear-gradient(118deg,#fff5da17,#ffffff03 55%,#dccaff1f);
+    }
+    animate background {duration:Skin.fast;}
+    Picture {transform-scale:1 + root.heat*0.045 - root.push*0.12;visible:!root.hide-art;item:root.item;x:7px;y:7px;width:parent.height - 14px;height:self.width;border-radius:self.width*0.43;}
+    if (root.item.service=="Spotify" || root.item.service=="Apple Music") && !root.hide-art:Rectangle{
+        width:20px;height:20px;border-radius:10px;background:#161323;x:parent.height - 22px;y:parent.height - 22px;
+        Image{width:16px;height:16px;source:root.item.service=="Spotify" ? @image-url("../assets/source-spotify.svg") : @image-url("../assets/source-apple.svg");}
+    }
+    Rectangle {
+        background:transparent;
+        x:parent.height + 9px;width:max(50px,parent.width - self.x - (root.on-artist && parent.width>600px ? parent.width*0.54 : 107px + root.tools*41px + (root.inline-add ? 40px : 0px)));height:parent.height;
+        Label{x:0;width:parent.width;height:parent.height*0.53;y:2px;vertical-alignment:bottom;text:root.item.title;color:root.bright ? #201b27 : Skin.ink;font-size:root.dense ? 16px : 18px;font-weight:640;}
+        Hint{x:0;width:parent.width;y:parent.height*0.53 + 4px;height:parent.height*0.40;vertical-alignment:TextVerticalAlignment.top;text:(root.day=="" ? "" : root.day+"  ·  ")+(root.item.badge=="link" ? Words.t("Catalog  ·  ") : "") + (root.item.service=="" ? "" : (root.width<420px && root.item.service=="YouTube Music" ? "YT" : root.item.service)+"  ·  ") + root.item.by;color:root.bright ? #625a66 : Skin.sub;font-size:root.dense ? 13px : 14px;}
+    }
+    if root.on-artist && root.width>600px:Hint{
+        x:parent.width*0.49;width:parent.width*0.21;text:root.audience;color:root.bright ? #554d68 : Skin.sub;}
+    if root.on-artist && root.width>600px:Hint{
+        x:parent.width*0.72;width:parent.width*0.28 - 104px;text:root.item.extra;color:root.bright ? #554d68 : Skin.sub;}
+    callback context-at(length,length);
+    clicker:=Click {clicked=>{root.pick();}pointer-event(e)=>{if e.kind==PointerEventKind.down && e.button==PointerEventButton.right && !root.editing {root.context-at(self.absolute-position.x + self.mouse-x,self.absolute-position.y + self.mouse-y);}}}
+    if inline-add:Btn{
+        x:parent.width - 89px;width:38px;height:38px;plain:true;active:root.bright;
+        glyph:@image-url("../assets/plus.svg");hint:Words.t("Add to queue");hit=>{root.op("add");}
+    }
+    if rest>0: Hint {opacity:root.rest;x:parent.width - (root.inline-add ? 143px : 103px) - root.tools*20px;width:49px;height:parent.height;text:root.item.duration;horizontal-alignment:right;color:root.bright ? #585060 : Skin.sub;}
+    if !editing && root.quick:Btn{x:parent.width - 49px;y:(parent.height - self.height)/2;height:38px;width:38px;
+        active:root.locating;disabled:root.locating;glyph:root.locating ? @image-url("../assets/refresh.svg") : root.item.badge=="quick-file" ? @image-url("../assets/play.svg") : @image-url("../assets/arrow.svg");
+        hint:root.item.badge=="quick-file" ? Words.t("Play") : Words.t("Load best match");hit=>{root.op("catalog-pick");}}
+    if rest>0 && !root.quick: Btn {disabled:root.editing;opacity:root.rest;transform-scale:0.64 + root.rest*0.36;x:parent.width - 49px;y:(parent.height - self.height)/2;height:38px;width:38px;plain:true;active:root.bright;glyph:@image-url("../assets/more.svg");size:17px;hint:Words.t("More");hit=>{root.context-at(self.absolute-position.x + self.width/2,self.absolute-position.y + self.height/2);}}
+    if tools>0.22: HorizontalLayout {opacity:Skin.part(root.tools,0.22,0.65);transform-origin:{x:self.width,y:self.height/2};transform-scale-x:0.52 + 0.48*root.tools;
+        x:parent.width - 137px;width:123px;height:parent.height;alignment:center;spacing:1px;
+        for ic[i] in [@image-url("../assets/up.svg"),@image-url("../assets/down.svg"),@image-url("../assets/cross.svg")]: Btn{background:self.over ? (root.bright ? #23162b16 : Skin.over) : transparent;disabled:!root.editing || root.tools<0.6 || (i==0 && !root.can-move-up) || (i==1 && !root.can-move-down);transform-scale:0.6 + 0.4*Skin.settle(Skin.part(root.tools,0.19 + (2 - i)*0.09,0.61));width:40px;height:parent.height;glyph:ic;plain:true;active:root.bright;hint:i==0 ? Words.t("Move up") : i==1 ? Words.t("Move down") : Words.t("Remove");hit=>{root.op(i==0 ? "up" : i==1 ? "down" : "remove");}}
+    }
+}
+export component Option inherits Rectangle {
+    in property <string> label;
+    in property <string> note;
+    in property <bool> checked;
+    in property <bool> action;
+    callback hit();
+    height:62px;border-radius:24px;
+    in property <float> reveal:1;
+    // Keep a stable slot in the column. Paint only when the ripple reaches this row.
+    Rectangle{
+        visible:root.reveal>0;
+        border-radius:24px;border-width:1px;border-color:Skin.line;
+        transform-origin:{x:self.width,y:self.height/2};
+        transform-scale-x:1 - 0.18*(1 - reveal)*(1 - reveal);
+        transform-scale-y:1 - 0.6*(1 - reveal)*(1 - reveal) + sin(180deg*reveal)*0.085;
+        opacity:reveal;
+        if Skin.glass:Glint{radius:24px;light:1 - root.reveal*0.5;opacity:0.55;}
+        background:t.has-hover ? Skin.over : Skin.film;
+        animate background{duration:Skin.fast;}
+        Label {x:20px;width:parent.width - 100px;text:root.label;y:root.note=="" ? 0px : 7px;height:root.note=="" ? parent.height : 25px;}
+        if note!="":Hint{x:20px;width:parent.width - 100px;y:32px;height:23px;font-size:13px;text:root.note;}
+        if action:Image {width:18px;height:18px;x:parent.width - 43px;y:22px;source:@image-url("../assets/right.svg");colorize:Skin.ink;}
+        if !action: Rectangle {
+            x:parent.width - 69px;y:17px;width:48px;height:28px;border-radius:18px;
+            border-width:1px;border-color:Skin.line;
+            background:root.checked ? (Skin.colored ? Skin.chosen : #9273ed) : #89849280;
+            animate background{duration:Skin.fast;}
+            Rectangle{
+                switch-slide:=Glide{goal:root.checked ? 1 : 0;forward:Skin.flow*0.78;}
+                private property <float> slide:clamp(switch-slide.value,0,1);
+                private property <float> stretch:sin(clamp(slide,0,1)*180deg);
+                height:21px - stretch*2px;width:21px + stretch*8px;border-radius:11px;
+                background:Skin.glass ? @linear-gradient(145deg,#fff,#fff8f1 45%,#ebe4ff) : #fff;
+                x:4px + 19px*slide - stretch*4px;y:(parent.height - self.height)/2;
+            }
+        }
+        t:=Click{clicked=>{root.hit();}}
+    }
+}
+export component StationBadge inherits Rectangle {
+    in property <RadioStation> entry;
+    in property <bool> in-view:true;
+    in property <bool> country-fallback:false;
+    private property <string> requested:in-view && entry.logo.width==0 ? entry.logo-key : "";
+    init => {if (requested!="") {StationImages.request(requested);}}
+    changed requested => {if (requested!="") {StationImages.request(requested);}}
+    private property <float> reveal:entry.logo.width>0 ? 1 : 0;
+    animate reveal {duration:Skin.fast;easing:ease-out;}
+    border-radius:self.width*0.31;clip:true;
+    background:@linear-gradient(130deg,#ffd8ad,#d6b8ff 77%,#a6e8ef);
+    if reveal<1:Rectangle{
+        opacity:1 - root.reveal;
+        if root.country-fallback:Label{
+            color:#292139;horizontal-alignment:center;font-size:14px;font-weight:770;
+            text:root.entry.country!="" ? root.entry.country : "FM";
+        }
+        if !root.country-fallback:Image{width:parent.width*0.54;height:self.width;source:@image-url("../assets/broadcast.svg");colorize:#281d37;}
+    }
+    if entry.logo.width>0:Rectangle{
+        opacity:root.reveal; background:@linear-gradient(145deg,#f9f5ff,#ddd5ec);
+        Image{width:parent.width;height:parent.height;source:root.entry.logo;image-fit:contain;
+            transform-scale:0.87 + 0.13*root.reveal;}
+    }
+    Rectangle{border-radius:root.border-radius;border-width:1px;border-color:#ffffff38;}
+}
+
+export component StationMatch inherits Rectangle {
+    in property <bool> in-view:true;
+    in property <RadioStation> entry;
+    callback open-directory();
+    border-radius:22px; border-width:1px; border-color:Skin.line;
+    background:tap.has-hover ? Skin.over : Skin.film;
+    animate background {duration:Skin.fast;}
+    transform-scale: tap.pressed ? 0.98 : 1;
+    animate transform-scale {duration:Skin.fast;}
+    StationBadge{x:12px;width:46px;height:46px;entry:root.entry;in-view:root.in-view;}
+    Label{x:71px;y:13px;height:23px;width:parent.width - 110px;font-size:16px;font-weight:690;text:root.entry.name;}
+    Hint{x:71px;y:38px;height:20px;width:parent.width - 110px;font-size:13px;
+        text:Words.station-description(Words.code,root.entry.description);}
+    Image{x:parent.width - 33px;width:17px;height:17px;source:@image-url("../assets/right.svg");colorize:Skin.ink;}
+    tap:=Click{accessible-role:button;accessible-label:root.entry.name;clicked=>{root.open-directory();}}
+}
+

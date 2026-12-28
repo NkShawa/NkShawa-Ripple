@@ -147,7 +147,7 @@ impl Deck {
             self.sink.play()
         }
     }
-    pub fn rate(&self,speed:f32){self.speed.store(speed.clamp(0.75,1.5).to_bits(),Relaxed);}
+    pub fn rate(&self,speed:f32){self.speed.store(speed.clamp(0.5,2.0).to_bits(),Relaxed);}
     pub fn seek(&self, t: f32) {
         self.position.store((t.max(0.)*1000.) as u32,Relaxed);
         self.seek.store((t.max(0.) * 1000.) as u32, Relaxed)
@@ -229,8 +229,23 @@ impl Deck {
                     return;
                 }
                 if queued < (if fx.is_some() { 3 } else { 12 }) && !eof {
-                    let speed=f32::from_bits(d.speed.load(Relaxed));
-                    let mut v=tempo.read(ch as usize,hz as usize,speed,|n|dec.samples(n));
+                    let fx_snap = fx.as_ref().map(|c| c.lock().unwrap().clone());
+                    let base_speed = f32::from_bits(d.speed.load(Relaxed));
+                    let (speed, pitch) = if let Some(ref st) = fx_snap {
+                        if st.bypass {
+                            (base_speed, 0.0)
+                        } else {
+                            let s = if st.speed_override > 0.01 {
+                                st.speed_override.clamp(0.5, 2.0)
+                            } else {
+                                base_speed
+                            };
+                            (s, st.pitch_semitones)
+                        }
+                    } else {
+                        (base_speed, 0.0)
+                    };
+                    let mut v = tempo.read_pro(ch as usize, hz as usize, speed, pitch, |n| dec.samples(n));
                     let factor=f32::from_bits(d.factor.load(Relaxed));
                     if factor!=1.{for x in &mut v{*x=(*x*factor).clamp(-1.,1.);}}
                     if v.is_empty() {
@@ -246,10 +261,12 @@ impl Deck {
                         d.started.store(true, Relaxed);
                         let _ = tx.send(Report::Ready(seq, duration));
                     }
-                    if let (Some(f), Some(ctrl)) = (&mut filter, &fx) {
-                        let state = *ctrl.lock().unwrap();
-                        f.apply(&mut v, hz as f32, state);
-
+                    if let (Some(f), Some(ctrl), Some(ref st)) = (&mut filter, &fx, &fx_snap) {
+                        f.apply_pro(&mut v, hz as f32, st);
+                        if let Ok(mut guard) = ctrl.try_lock() {
+                            guard.spectrum = f.last_spectrum;
+                            guard.limiter_gr_db = f.last_limiter_gr_db;
+                        }
                     }
                     d.progress.fetch_add(v.len() as u32, Relaxed);
                     // Measure on the decoding thread, publish when the mixer consumes

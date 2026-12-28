@@ -1,0 +1,212 @@
+import { Words, Row } from "models.slint";
+import { Tooltip, DockStyle, Skin, Label, Glint, Glass, Glide } from "materials.slint";
+import { Entry } from "selectors.slint";
+import { Click } from "surfaces.slint";
+
+export component Btn inherits Rectangle {
+    out property <bool> over:tap.has-hover;
+    private property <float> force:!Skin.motion || disabled ? 0 : tap.pressed ? -1 : tap.has-hover ? (Skin.optical ? 0.54 : 1) : 0;
+    animate force{duration:tap.pressed ? Skin.fast*0.5 : Skin.flow*0.78;easing:cubic-bezier(0.24,1.38,0.36,1);}
+    transform-origin:{x:self.width/2 + bias*self.width*0.32,y:self.height/2};
+    private property <float> bias:tap.has-hover ? clamp(tap.mouse-x/max(1px,self.width) - 0.5,-0.5,0.5) : 0;
+    animate bias{duration:Skin.fast;}
+    if Skin.design==7 && Skin.motion && root.over && !root.disabled:Rectangle{
+        border-radius:parent.border-radius;clip:true;
+        Rectangle{width:parent.width*1.65;height:parent.height*1.75;
+            x:tap.mouse-x - self.width/2;y:tap.mouse-y - self.height/2;
+            background:@radial-gradient(circle,#aecbff4d,transparent 66%);}
+    }
+    transform-scale-x:1 + force*(self.width>80px ? 0.024 : 0.057);
+    transform-scale-y:1 + force*0.065;
+    private property <float> gleam:over && !disabled ? 1 : 0;
+    animate gleam{duration:Skin.fast;easing:ease-out;}
+    if Skin.glass && root.gleam>0:Glint{
+        opacity:root.gleam;
+        light:clamp(tap.mouse-x/max(1px,parent.width),0,1);
+    }
+    in property <image> glyph;
+    in property <string> caption;
+    in property <length> size:20px;
+    in property <bool> active;
+    in property <bool> plain;
+    in property <bool> disabled;
+    in property <bool> strong;
+    in property <bool> colored;
+    in property <bool> full-color;
+    in property <string> hint:caption;
+    callback hit();
+    accessible-role:button; accessible-label:hint; accessible-action-default => { if (!disabled) { root.hit(); } }
+    width:44px;height:44px;
+    if Skin.key-art.width>0 && Skin.glass && !Skin.optical && !root.plain && !root.active && root.width>=150px && root.height>=44px:Rectangle{
+        border-radius:root.height/2;clip:true;
+        Image{x:0;y:0;width:parent.width;height:parent.height;source:Skin.key-art;image-fit:cover;opacity:0.09;}
+        Rectangle{background:Skin.light ? #fff9 : #09061c60;}
+    }
+    if root.frosted && root.active:Rectangle{
+        border-radius:self.height/2;border-width:1px;border-color:DockStyle.edge;
+        background:@linear-gradient(141deg,#ffffff52,root.pigment.with-alpha(0.31) 47%,#ffffff0a);
+        if Skin.glass:Glint{radius:parent.border-radius;light:0.35 + root.bias*0.55;opacity:0.68;}
+    }
+    if Skin.optical && !root.plain && (root.active || root.gleam>0):Rectangle{
+        border-radius:self.height/2;
+        border-width:1px;
+        border-color:@linear-gradient(135deg,#ffffffc0,#ffffff18 42%,#b7d1ff33 77%,#fff6d9ae);
+        opacity:Skin.glint-power*(0.64 + 0.36*root.gleam);
+    }
+    background:frosted && active ? (Skin.light ? #f4f7ffd9 : #141e36c8) : active ? (Skin.crystal ? @linear-gradient(141deg,#b9e0ff,#c3c5ff 55%,#ffdac8) : Skin.glass ? @linear-gradient(122deg,#ffdcbb,#e9ccf4 45%,#c4bafe) : #fffdf9) : tap.has-hover ? Skin.over : plain ? transparent : Skin.film;
+    border-radius:self.height/2; border-width:plain ? 0px : 1px;border-color:Skin.glass ? @linear-gradient(146deg,#fff3de93,#ffffff12 54%,#cebbfa68) : Skin.line;
+    opacity:disabled ? 0.35 : 1;
+    animate background {duration:Skin.fast;}
+    in property <bool> frosted;
+    in property <color> pigment;
+    private property <color> fg:frosted && active ? Skin.ink : active ? #191622 : colored ? Skin.accent : Skin.ink;
+    private property <bool> graphic: glyph.width > 0;
+    HorizontalLayout {
+        alignment:center; spacing:8px;
+        if root.graphic: Image {width:root.size;height:root.height;source:root.glyph;image-fit:contain;colorize:root.full-color ? transparent : root.fg;}
+        if root.caption!="": Text {text:root.caption;max-width:max(20px,root.width - (root.graphic ? 44px : 14px));overflow:elide;vertical-alignment:center;color:root.fg;font-size:15px;font-weight:root.strong ? 680 : 560;}
+    }
+    private property <bool> revealed;
+    changed over=>{if !self.over {self.revealed=false;if Tooltip.cx==self.absolute-position.x + self.width/2 && Tooltip.cy==self.absolute-position.y {Tooltip.label="";}}}
+    Timer{interval:520ms;running:root.over && !root.revealed && root.hint!="";triggered=>{
+        root.revealed=true;Tooltip.cx=root.absolute-position.x + root.width/2;Tooltip.cy=root.absolute-position.y;Tooltip.label=root.hint;
+    }}
+    tap:=Click {enabled:!root.disabled;clicked=>{root.revealed=true;Tooltip.label="";root.hit();}}
+}
+export component WaveInput inherits Glass {
+    in property <string> heading;
+    in-out property <string> value;
+    callback apply();
+    height:48px;border-radius:16px;
+    Label{x:13px;y:3px;width:parent.width - 26px;height:17px;font-size:11px;color:Skin.sub;text:root.heading;}
+    inp:=Entry{x:13px;y:18px;height:26px;width:parent.width - 26px;font-size:15px;color:Skin.ink;single-line:true;text<=>root.value;accepted=>{root.apply();}}
+    forward-focus:inp;
+}
+export component FilterField inherits Glass {
+    in property <string> label;
+    in-out property <string> value;
+    callback submit();
+    callback cancel();
+    height:56px;border-radius:18px;
+    border-color:edit.has-focus ? Skin.accent : Skin.line;
+    Label{x:16px;width:140px;text:root.label;font-size:14px;font-weight:650;}
+    edit:=Entry{x:160px;width:parent.width - 206px;single-line:true;vertical-alignment:center;color:Skin.ink;
+        text <=> root.value;accepted=>{root.submit();}local-escape:true;escape-pressed=>{root.cancel();}}
+    if root.value!="":Btn{x:parent.width - 42px;plain:true;width:34px;height:34px;size:14px;glyph:@image-url("../assets/cross.svg");hit=>{root.value="";edit.focus();}}
+    forward-focus:edit;
+}
+
+export component RatingButton inherits Btn {
+    in property <bool> cloud;
+    in property <bool> pending;
+    in property <bool> checked;
+    active:checked;
+    disabled:pending;
+    hint:cloud ? (pending ? Words.t("Updating like…") : checked ? Words.t("Unlike on YouTube Music") : Words.t("Like on YouTube Music")) : Words.t("NkShawa favorites");
+    glyph:pending ? @image-url("../assets/ring.svg") : !cloud ? @image-url("../assets/heart.svg") : checked ? @image-url("../assets/thumb-on.svg") : @image-url("../assets/thumb.svg");
+    if pending:Image{
+        source:@image-url("../assets/ring.svg");width:22px;height:22px;
+        opacity:Skin.motion ? 0.8 + sin(animation-tick()/1600ms*360deg)*0.18 : 1;
+    }
+    if checked && Skin.glass:Glint{radius:parent.height/2;light:0.33;}
+}
+export component Picture inherits Rectangle {
+    in property <Row> item;
+    border-radius:self.width*0.22;clip:true;
+    background:item.has-art ? transparent : @linear-gradient(136deg,item.color-a,item.color-b);
+    in property <float> zoom:1;
+    in property <length> pan-x;
+    in property <length> pan-y;
+    if item.has-art: Image {transform-scale:root.zoom;source:root.item.art;x:root.pan-x;y:root.pan-y;width:parent.width;height:parent.height;image-fit:cover;}
+    if !item.has-art: Image {width:parent.width*0.43;height:parent.height*0.43;source:@image-url("../assets/note.svg");colorize:#ffffffbc;}
+}
+export component Range inherits Rectangle {
+    in property <float> value;
+    callback update(float);
+    height:35px;
+    private property <float> grip:t.pressed ? 1 : t.has-hover ? 0.55 : 0;
+    animate grip{duration:Skin.motion ? (t.pressed ? 150ms : 205ms) : 0ms;easing:cubic-bezier(0.22,1.22,0.28,1);}
+    // A fixed logical travel distance keeps the knob, fill and tooltip on the
+    // same axis. Enlarging the knob on hover never changes the selected value.
+    private property <bool> aurora:Skin.design==7;
+    private property <length> inset:min(self.width/2,aurora ? 7px : 6px);
+    private property <length> travel:max(0px,self.width - 2*inset);
+    private property <float> fraction:clamp((t.mouse-x - inset)/max(1px,travel),0,1);
+    private property <float> shown:clamp(t.pressed ? fraction : value,0,1);
+    private property <length> knob-x:inset + travel*shown;
+    private property <length> tip-x:inset + travel*(t.pressed ? fraction : held);
+    track:=Rectangle {
+        y:(parent.height - self.height)/2;
+        height:(root.aurora ? 6px : 5px) + root.grip*4px;
+        x:root.inset - self.height/2;
+        width:root.travel + self.height;
+        border-radius:self.height/2;
+        background:Skin.light ? #382d573b : #ffffff3b;
+        Rectangle {
+            x:0;
+            width:root.knob-x - track.x + track.height/2;
+            border-radius:parent.height/2;
+            background:root.aurora
+                ? (Skin.light ? @linear-gradient(90deg,#3979da,#785ac9 58%,#be5476) : @linear-gradient(90deg,#95ccff,#d5c2ff 56%,#ffd2b2))
+                : Skin.ink;
+        }
+    }
+    knob:=Rectangle {
+        width:2*root.inset + root.grip*5px;height:self.width;
+        x:root.knob-x - self.width/2;
+        y:(parent.height - self.height)/2;
+        border-radius:self.width/2;
+        background:root.aurora ? @linear-gradient(155deg,#ffffff,#f6f3ff 62%,#ded5ff) : Skin.ink;
+        border-width:root.aurora ? 1px : 0px;
+        border-color:Skin.light ? #70559999 : #ffffffdf;
+    }
+    in property <bool> bubble;
+    in property <float> unit-base;
+    in property <float> unit-span:100;
+    in property <string> unit-suffix:"%";
+    in property <float> seconds;
+    private property <float> held;
+    changed fraction=>{if t.pressed{held=fraction;}}
+    bubble-clock:=Glide{spring:Skin.optical && !Skin.lite;goal:root.bubble && t.pressed && (!root.scrub || root.seconds>0) ? 1 : 0;forward:Skin.fast*1.35;back:Skin.fast*1.2;}
+    if Skin.optical && bubble-clock.value>0.01:Rectangle{
+        private property <float> phase:clamp(bubble-clock.value,0,1);
+        width:10px + 8px*(1 - phase);height:22px*phase;
+        x:root.tip-x - self.width/2;
+        y:root.height/2 - self.height;
+        opacity:phase;
+        Path{width:parent.width;height:parent.height;viewbox-width:12;viewbox-height:22;
+            fill:@linear-gradient(90deg,#ccdaffda,#8187dcad,#fff9f1eb);
+            MoveTo{x:0;y:0;} CubicTo{control-1-x:6;control-1-y:6;control-2-x:5;control-2-y:16;x:0;y:22;}
+            LineTo{x:12;y:22;} CubicTo{control-1-x:7;control-1-y:16;control-2-x:6;control-2-y:6;x:12;y:0;}Close{}
+        }
+    }
+    if bubble-clock.value>0.001:bubble-body:=Rectangle{
+        private property <float> phase:clamp(bubble-clock.value,0,1);
+        private property <float> at:t.pressed ? root.fraction : root.held;
+        private property <int> stamp:floor(at*root.seconds);
+        private property <int> secs:Math.mod(stamp,60);
+        width:root.scrub ? 75px : 62px;height:30px;
+        x:clamp(root.tip-x - self.width/2,-24px,root.width - self.width + 24px);
+        y:root.height/2 - self.height/2 - 35px*phase;
+        transform-origin:{x:self.width/2,y:self.height};transform-scale:0.46 + phase*0.54;
+        opacity:phase;border-radius:15px;border-width:1px;border-color:DockStyle.edge;
+        background:Skin.light ? @linear-gradient(130deg,#f6faff,#d7e4fb) : @linear-gradient(130deg,#314462,#10192f);
+        Label{horizontal-alignment:center;font-weight:680;font-size:14px;
+            text:root.scrub ? floor(bubble-body.stamp/60)+":"+(bubble-body.secs<10 ? "0" : "")+bubble-body.secs : round(root.unit-base + bubble-body.at*root.unit-span)+root.unit-suffix;}
+    }
+    in property <bool> scrub;
+    callback preview(float);
+    private property <float> last:-1;
+    Timer{interval:105ms;running:t.pressed && root.scrub;triggered=>{
+        if root.last!=root.fraction {root.last=root.fraction;root.update(root.fraction);}
+    }}
+    t:=Click {
+        moved=>{if self.pressed && !root.scrub {root.preview(root.fraction);}}
+        pointer-event(ev)=>{
+            if ev.kind==PointerEventKind.down && ev.button==PointerEventButton.left {
+                root.held=root.fraction;if root.scrub {root.last=root.fraction;root.update(root.fraction);}else{root.preview(root.fraction);}
+            }
+            if ev.kind==PointerEventKind.up && ev.button==PointerEventButton.left {root.held=root.fraction;root.update(root.fraction);}
+        }
+    }
+}

@@ -1,0 +1,45 @@
+.nkshawa-lyric-card {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 7px 10px;
+    margin: 0 8px 6px;
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--background-secondary-alt, #1e1f22) 86%, transparent);
+    border: 1px solid color-mix(in srgb, var(--text-normal, #f2f3f5) 10%, transparent);
+    box-shadow: inset 0 1px 0 color-mix(in srgb, #ffffff 8%, transparent);
+    user-select: text;
+    pointer-events: auto;
+    transition: opacity 160ms ease, transform 160ms ease;
+}
+
+.nkshawa-lyric-line {
+    font-size: 12.5px;
+    line-height: 1.3;
+    font-weight: 600;
+    color: var(--text-normal, #f2f3f5);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.nkshawa-lyric-meta {
+    font-size: 11px;
+    line-height: 1.25;
+    color: var(--text-muted, #949ba4);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.nkshawa-lyric-profile {
+    margin: 6px 0 2px;
+    flex: 1 1 100%;
+    min-width: 0;
+    max-width: min(100%, 270px);
+    border: 0;
+    border-radius: 16px;
+    padding: 9px 13px;
+    background: linear-gradient(125deg, #a67feb38, #7385d121 56%, #f5ae8133), var(--background-secondary-alt, #201935);
+    box-shadow: inset 0 1px 0 #fff3, inset 0 -1px 0 #a783ef29;
+}

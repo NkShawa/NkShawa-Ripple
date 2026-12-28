@@ -63,7 +63,13 @@ impl Player {
     }
 
     pub(super) fn verify_account(&mut self, w: &App) {
-        if self.net.is_none() || !w.get_logged_in() {
+        if self.net.is_none() {
+            self.recovery.worker.reset();
+            self.hot_reload_workers(w, true);
+            if self.net.is_none() { self.recovery.worker.failed(Instant::now()); }
+            return;
+        }
+        if !w.get_logged_in() {
             self.note(w, "Немає з’єднання з акаунтом YouTube Music.");
             return;
         }
@@ -162,7 +168,8 @@ impl Player {
         }
         if v["refresh"] == true && !err && self.ratings.synced {
             self.note(w, "Вхід підтверджено. Лайки оновлено.");
-            self.send(w, json!({"op":"library","seq":2,"refresh":true}));
+            self.library_pending = true;
+            self.send(w, json!({"op":"library","seq":2,"refresh":true,"revision":self.account_rev}));
         }
         if let Some(ch) = change {
             if err || v["verified"] != true || self.ratings.liked.contains(id) != ch.wanted {
@@ -175,6 +182,7 @@ impl Player {
                     },
                 );
             } else {
+                if ch.wanted && !w.get_private_session() && self.current().id==id {self.events.like();}
                 let label = if ch.wanted {
                     "Додано до вподобаних у YouTube Music"
                 } else {

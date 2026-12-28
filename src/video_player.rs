@@ -11,8 +11,11 @@ use std::{
     io::Read,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::{Arc, Mutex},
-    time::Instant,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
+    time::{Duration, Instant},
 };
 
 pub const FRAME_WIDTH: u32 = 854;
@@ -149,6 +152,37 @@ pub fn build_ffmpeg_args(
     ]
 }
 
+/// Build the FFmpeg argument list for decoding synchronized stereo f32le PCM audio.
+pub fn build_ffmpeg_audio_args(path: &Path, start_secs: f32, rate: f32) -> Vec<String> {
+    let clamped_start = start_secs.max(0.0);
+    let clamped_rate = rate.clamp(0.5, 2.0);
+    vec![
+        "-nostdin".into(),
+        "-v".into(),
+        "error".into(),
+        "-protocol_whitelist".into(),
+        "file,pipe".into(),
+        "-ss".into(),
+        format!("{clamped_start:.3}"),
+        "-i".into(),
+        path.to_string_lossy().to_string(),
+        "-map".into(),
+        "0:a:0?".into(),
+        "-vn".into(),
+        "-sn".into(),
+        "-dn".into(),
+        "-af".into(),
+        format!("atempo={clamped_rate:.4}"),
+        "-ac".into(),
+        "2".into(),
+        "-ar".into(),
+        "48000".into(),
+        "-f".into(),
+        "f32le".into(),
+        "pipe:1".into(),
+    ]
+}
+
 /// Probe local video duration via `ffprobe` (optional; returns 0.0 if ffprobe is absent).
 pub fn probe_duration_secs(path: &Path) -> f32 {
     let bin = if cfg!(windows) { "ffprobe.exe" } else { "ffprobe" };
@@ -189,7 +223,12 @@ pub struct LocalVideoPlayer {
     started_at: Option<Instant>,
     playing: bool,
     rate: f32,
+    volume: f32,
     child: Option<Child>,
+    audio_child: Option<Child>,
+    audio_stream: Option<rodio::OutputStream>,
+    audio_sink: Option<Arc<rodio::Sink>>,
+    audio_dead: Option<Arc<AtomicBool>>,
     latest: Arc<Mutex<Option<Vec<u8>>>>,
     last_error: Option<String>,
 }
@@ -202,12 +241,32 @@ impl Drop for LocalVideoPlayer {
 
 impl LocalVideoPlayer {
     pub fn new() -> Self {
-        let mut s=Self::default();
-        s.rate=1.;
+        let mut s = Self::default();
+        s.rate = 1.0;
+        s.volume = 0.65;
         s
     }
 
+    pub fn set_volume(&mut self, v: f32) {
+        let clamped = v.clamp(0.0, 1.0);
+        self.volume = clamped;
+        if let Some(sink) = &self.audio_sink {
+            sink.set_volume(clamped);
+        }
+    }
+
     fn kill_decoder(&mut self) {
+        if let Some(flag) = self.audio_dead.take() {
+            flag.store(true, Ordering::Relaxed);
+        }
+        if let Some(sink) = self.audio_sink.take() {
+            sink.stop();
+        }
+        if let Some(mut ac) = self.audio_child.take() {
+            let _ = ac.kill();
+            let _ = ac.wait();
+        }
+        self.audio_stream = None;
         if let Some(mut c) = self.child.take() {
             let _ = c.kill();
             let _ = c.wait();
@@ -231,7 +290,7 @@ impl LocalVideoPlayer {
             FRAME_HEIGHT,
             FRAME_FPS,
         );
-        let mut child = Command::new(bin)
+        let mut child = Command::new(&bin)
             .creation_flags(0x08000000)
             .args(&args)
             .stdout(Stdio::piped())
@@ -250,6 +309,65 @@ impl LocalVideoPlayer {
                 *g = Some(buf);
             }
         });
+
+        // Synchronized local PCM audio decode via rodio (optional if video has no audio track or no device).
+        if let Some(stream) = crate::output::open("") {
+            let audio_args = build_ffmpeg_audio_args(&path, self.position_base, self.rate);
+            if let Ok(mut achild) = Command::new(&bin)
+                .creation_flags(0x08000000)
+                .args(&audio_args)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+            {
+                if let Some(mut apipe) = achild.stdout.take() {
+                    let sink = Arc::new(rodio::Sink::connect_new(stream.mixer()));
+                    sink.set_volume(self.volume);
+                    let dead = Arc::new(AtomicBool::new(false));
+                    let sink_reader = sink.clone();
+                    let dead_reader = dead.clone();
+                    std::thread::spawn(move || {
+                        let mut raw = vec![0u8; 4800 * 4]; // 50 ms of 48kHz stereo f32le
+                        while !dead_reader.load(Ordering::Relaxed) {
+                            if sink_reader.len() >= 8 {
+                                std::thread::sleep(Duration::from_millis(16));
+                                continue;
+                            }
+                            let mut filled = 0usize;
+                            while filled < raw.len() {
+                                match apipe.read(&mut raw[filled..]) {
+                                    Ok(0) | Err(_) => break,
+                                    Ok(n) => filled += n,
+                                }
+                            }
+                            let aligned = filled - (filled % 8);
+                            if aligned == 0 {
+                                break;
+                            }
+                            let samples: Vec<f32> = raw[..aligned]
+                                .chunks_exact(4)
+                                .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+                                .collect();
+                            if !dead_reader.load(Ordering::Relaxed) {
+                                sink_reader.append(rodio::buffer::SamplesBuffer::new(2, 48000, samples));
+                            }
+                            if filled < raw.len() {
+                                break;
+                            }
+                        }
+                    });
+                    self.audio_sink = Some(sink);
+                    self.audio_dead = Some(dead);
+                    self.audio_child = Some(achild);
+                    self.audio_stream = Some(stream);
+                } else {
+                    let _ = achild.kill();
+                    let _ = achild.wait();
+                }
+            }
+        }
+
         self.child = Some(child);
         self.started_at = Some(Instant::now());
         self.playing = true;
@@ -448,6 +566,17 @@ mod tests {
         assert!(joined.contains("setpts=0.6667*PTS"));
         assert!(joined.contains("scale=854:480"));
         assert!(joined.contains("-pix_fmt rgba"));
+    }
+
+    #[test]
+    fn builds_synced_audio_ffmpeg_args_with_atempo() {
+        let args = build_ffmpeg_audio_args(Path::new("clip.mp4"), 7.25, 1.25);
+        let joined = args.join(" ");
+        assert!(joined.contains("-protocol_whitelist file,pipe"));
+        assert!(joined.contains("-ss 7.250"));
+        assert!(joined.contains("-map 0:a:0?"));
+        assert!(joined.contains("atempo=1.2500"));
+        assert!(joined.contains("-ac 2 -ar 48000 -f f32le pipe:1"));
     }
 
     #[test]

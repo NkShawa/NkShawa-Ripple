@@ -42,7 +42,7 @@ pub(super) fn normal() -> i32 {
 }
 fn lookup(req: &Value, flag: &AtomicBool) -> Option<Value> {
     let home = bridge::home();
-    let mut child = Command::new(home.join(crate::platform::PYTHON))
+    let mut child = crate::profiles::worker(home.join(crate::platform::PYTHON))
         .creation_flags(0x08000000)
         .args([
             "-I",
@@ -100,7 +100,7 @@ fn spawn(
         }
     });
 }
-fn cache_file(id: &str) -> std::path::PathBuf {
+pub(super) fn cache_file(id: &str) -> std::path::PathBuf {
     bridge::base()
         .join("LyricsCache")
         .join(studio::key(id))
@@ -167,6 +167,7 @@ impl Player {
         self.flow.ended = false;
     }
     pub(super) fn completed(&mut self, w: &App) {
+        if !w.get_private_session(){self.events.finish();self.wave_feedback(w,1);}
         self.flow.ended = true;
         if !w.get_private_session() {
             if let Some(t) = &self.cfg.current {
@@ -225,22 +226,30 @@ impl Player {
         w.set_sync_busy(false);
         // Never replace the user's own timing, even on a forced refresh.
         let mut plain = None;
-        for path in [
-            Some(studio::dir().join(studio::key(&t.id))),
-            self.path(&t).map(|f| Path::new(&f).with_extension("lrc")),
-        ]
-        .into_iter()
-        .flatten()
-        {
+        let source=w.get_verse_source();
+        for (kind,path) in [
+            (1,Some(studio::dir().join(studio::key(&t.id)))),
+            (2,self.path(&t).map(|f| Path::new(&f).with_extension("lrc"))),
+            (2,self.path(&t).map(|f| Path::new(&f).with_extension("ttml"))),
+        ]{
+            if source!=0 && source!=kind {continue}
+            let Some(path)=path else{continue};
+            let xml=path.extension().is_some_and(|x|x=="ttml");
             if let Ok(text) = fs::read_to_string(path) {
+                let text=if xml{let Some(value)=crate::verse2::convert(&text) else{continue};value}else{text};
                 if studio::has_cues(&text) {
-                    self.studio.display_text(w, &t, &text, self.duration, "LRC");
+                    self.studio.display_text(w, &t, &text, self.duration, if xml{"TTML"}else if kind==1{"Studio"}else{"LRC"});
                     return;
                 }
                 if !text.trim().is_empty() {
                     plain.get_or_insert(text);
                 }
             }
+        }
+        if source==1||source==2{
+            if let Some(text)=plain{self.studio.display_text(w,&t,&text,self.duration,"LRC");}
+            else{w.set_verse_source(0);self.note(w,"Текст у цьому джерелі відсутній");self.load_lyrics(w,false);}
+            return
         }
         if !refresh {
             if let Ok(data) = fs::read(cache_file(&t.id)) {
@@ -254,6 +263,7 @@ impl Player {
                 }
             }
         }
+        if source==3 {w.set_verse_source(0);self.note(w,"Кеш порожній");self.load_lyrics(w,false);return}
         let video = self.linked(&t).map(|v| v.id).unwrap_or_default();
         if !refresh {
             w.set_lyric_credit("".into());

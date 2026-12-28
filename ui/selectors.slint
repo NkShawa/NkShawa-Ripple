@@ -1,0 +1,181 @@
+import { Words } from "models.slint";
+import { Skin, Label, Glint, Glide } from "materials.slint";
+
+export struct RecapRow { title:string,value:string,fraction:float }
+export component TidalLoops inherits Rectangle {
+    in property <float> pose;
+    in property <color> shine;
+    for k in (Skin.lite ? 11 : 26):Rectangle{
+        private property <float> t:k/(Skin.lite ? 10 : 25);
+        x:parent.width*(0.22 + 0.56*self.t) - self.width/2;
+        y:parent.height*(0.54 - 0.11*sin(self.t*300deg + root.pose*65deg)) - self.height/2;
+        width:parent.width*(0.24 + 0.12*sin(self.t*180deg + root.pose*32deg));
+        height:parent.height*(0.71 + 0.14*cos(self.t*240deg + root.pose*24deg));
+        border-radius:min(self.width,self.height)/2;
+        transform-rotation:32deg + self.t*102deg + root.pose*17deg;
+        border-width:2px;
+        border-color:@linear-gradient(127deg,root.shine,#ffd3edac 33%,#c0a6ff8a 65%,#9884ff26);
+        background:@linear-gradient(142deg,root.shine.with-alpha(0.036),transparent 40%,#efc0ff0b);
+    }
+}
+export component LiquidChoice inherits Rectangle {
+    in property <[string]> names;
+    in property <int> index;
+    in property <bool> smoked;
+    in property <bool> prism;
+    callback choose(int);
+    private property <length> cell:(self.width - 8px)/max(1,names.length);
+    in property <int> blocked:-1;
+    in property <bool> locked;
+    private property <int> over:-1;
+    private property <int> last:0;
+    private property <int> target:prism && over>=0 ? over : index>=0 ? index : last;
+    selector:=Glide{spring:Skin.optical && !Skin.lite;goal:root.target;forward:min(216ms,Skin.flow*0.85);}
+    private property <float> front:selector.value + selector.strain*0.15;
+    private property <float> tail:selector.value - selector.strain*0.15;
+    private property <float> lane:clamp((front + tail)/2,0,max(0,names.length - 1));
+    out property <float> lane-pos:root.lane;
+    private property <float> show:index>=0 || over>=0 ? 1 : 0;
+    animate show{duration:Skin.flow*0.35;}
+    opacity:locked ? 0.52 : 1;
+
+    private property <float> stretch:Skin.motion ? min(1,abs(front - tail)*2.35) : 0;
+    private property <float> slip:clamp(selector.strain,-1,1);
+    out property <float> stretch-amt:root.stretch;
+    height:42px;border-radius:self.height/2;
+    border-width:1px;border-color:Skin.glass ? @linear-gradient(155deg,#ffffff92,#ffffff15 46%,#ddc3fc60) : Skin.line;
+    background:smoked ? #161020cc : Skin.film;
+    Rectangle{
+        opacity:root.show;
+        x:clamp(4px + root.lane*root.cell - (self.width - root.cell)/2,4px,parent.width - self.width - 4px);
+        y:(parent.height - self.height)/2;
+        private property <length> extension:Skin.optical && !Skin.lite ? min(58px,root.cell*0.4,abs(selector.strain)*root.cell*0.52) : min(42px,root.cell*0.29)*root.stretch;
+        width:root.cell + extension;height:parent.height - 8px - (Skin.optical && !Skin.lite ? min(9px,extension*0.22) : min(5px,extension*0.15));
+        border-radius:self.height/2;
+        background:root.prism ? @linear-gradient(157deg,#bee0ff,#869bff 26%,#796fe6 57%,#ffcfa9) : Skin.optical ? @linear-gradient(114deg,#b0d2ffdf,#e3d7ffeb 57%,#ffdbb6dc) : Skin.glass ? @linear-gradient(122deg,#ffe5c9, #f7d7f1 37%,#d6c6ff 74%,#babdfc) : #fffafa;
+        if Skin.glass:Rectangle{x:8px;y:1px;width:parent.width - 16px;height:parent.height*0.43;border-radius:self.height/2;background:@linear-gradient(180deg,#ffffff70,transparent);}
+        border-color:#ffffffac;border-width:1px;
+        if Skin.glass:Rectangle{
+            x:4px;y:parent.height - 3px;height:2px;width:parent.width - 8px;
+            background:@linear-gradient(90deg,transparent,Skin.accent.with-alpha(0.68),transparent);
+        }
+
+        if Skin.glass:Glint{light:clamp(0.5 + (root.tail - root.front)*0.65,0,1);opacity:0.92;}
+    }
+    for label[i] in root.names:Rectangle{
+        private property <float> aside:clamp(1 - abs(abs(root.lane - i) - 1),0,1)*root.stretch;
+        x:4px + root.cell*i;width:root.cell;height:parent.height;
+        opacity:root.blocked==i ? 0.43 : 1;
+        private property <float> selected:root.show*clamp(1 - abs(root.lane - i)*1.5,0,1);
+        Label{x:(i<root.lane ? -3px : 3px)*parent.aside;width:parent.width;height:parent.height;horizontal-alignment:center;font-size:root.prism ? clamp(root.cell*0.072,16px,22px) : 14px;
+            font-weight:root.index==i ? 750 : 560;text:label;
+            color:root.prism && parent.selected>0.33 ? #fff : parent.selected>0.33 ? #241b34 : root.smoked ? #fffdf9 : Skin.ink;
+            transform-scale:Skin.motion && choose-hit.pressed ? 0.91 : choose-hit.has-hover && Skin.motion ? 1.045 : 1;
+            animate transform-scale{duration:Skin.fast;easing:ease-out;}}
+        choose-hit:=TouchArea{enabled:!root.locked && root.blocked!=i;mouse-cursor:pointer;
+            changed has-hover=>{
+                if self.has-hover {root.over=i;root.last=i;}else if root.over==i {root.over=-1;}
+            }
+            accessible-role:button;accessible-label:label;
+            clicked=>{root.choose(i);}accessible-action-default=>{if self.enabled {root.choose(i);}}}
+    }
+}
+
+// Default Escape goes back to the owning window. A search field can consume
+// Escape locally (e.g. dismiss suggestions without navigating away).
+export global FieldKeys {
+    in-out property <int> dismiss;
+    in-out property <int> find;
+}
+export component Entry inherits TextInput {
+    in property <bool> local-escape;
+    callback quick-key();
+    in property <bool> command-entry;
+    callback escape-pressed();
+    key-pressed(e)=>{
+        // An input has keyboard focus instead of the window's FocusScope.
+        // Let the same close action handle Back while editing an overlay.
+        if e.text==Key.Escape || (e.modifiers.alt && !e.modifiers.control && (e.text==Key.LeftArrow || e.text==Key.RightArrow)) {
+            if root.local-escape {root.escape-pressed();}else{FieldKeys.dismiss+=1;}
+            return accept;
+        }
+        if root.command-entry && e.modifiers.control && !e.modifiers.alt && (e.text=="f" || e.text=="F" || e.text=="а" || e.text=="А") {
+            FieldKeys.find+=1;
+            return accept;
+        }
+        if e.modifiers.control && !e.modifiers.alt {
+            if root.command-entry && (e.text=="k" || e.text=="K" || e.text=="л" || e.text=="Л") {root.quick-key();return accept;}
+            if e.text=="ф" || e.text=="Ф" {self.select-all();return accept;}
+            if e.text=="м" || e.text=="М" || e.text=="v" || e.text=="V" {self.paste();return accept;}
+            if e.text=="с" || e.text=="С" || e.text=="c" || e.text=="C" {if self.input-type!=InputType.password {self.copy();}return accept;}
+            if e.text=="ч" || e.text=="Ч" || e.text=="x" || e.text=="X" {if self.input-type!=InputType.password {self.cut();}return accept;}
+            if e.text=="я" || e.text=="Я" {if e.modifiers.shift {self.redo();}else{self.undo();}return accept;}
+            if e.text=="н" || e.text=="Н" {self.redo();return accept;}
+        }
+        return reject;
+    }
+    ContextMenuArea {
+        Menu {
+            MenuItem {title:Words.t("Select all");activated=>{root.select-all();}}
+            if root.input-type!=InputType.password:MenuItem {title:Words.t("Copy");activated=>{root.copy();}}
+            if root.input-type!=InputType.password:MenuItem {title:Words.t("Cut");activated=>{root.cut();}}
+            MenuItem {title:Words.t("Paste");activated=>{root.paste();}}
+            MenuItem {title:Words.t("Undo");activated=>{root.undo();}}
+        }
+    }
+}
+
+export component SmoothScroll inherits Flickable {
+    in property <int> scroll-id;
+    in property <length> restore;
+    in property <bool> blocked;
+    changed blocked=>{if self.blocked {running=false; speed=0px;}}
+    // One Flickable is reused across library, search and album grids.
+    changed scroll-id=>{
+        running=false;speed=0px;
+        self.content-y=-clamp(restore,0px,max(0px,self.content-height - self.height));
+    }
+    out property <float> momentum:running ? clamp(-derivative(t)/235px,-1,1) : 0;
+    private property <length> target;
+    private property <length> start;
+    private property <length> speed;
+    private property <duration> wheel-at: -1s;
+    private property <bool> running;
+    private property <float> t:running && Skin.motion ? clamp((animation-tick() - wheel-at)/(Skin.soft-motion ? 210ms : 155ms),0,1) : 1;
+    // Start with the previous segment's velocity. End at the target with zero velocity.
+    pure function position(u:float)->length {
+        return target + ((start - target)*(1 + 4*u) + speed*u)*(1 - u)*(1 - u)*(1 - u)*(1 - u);
+    }
+    pure function derivative(u:float)->length {
+        return (20*u*(target - start) + speed*(1 - 5*u))*(1 - u)*(1 - u)*(1 - u);
+    }
+    changed t=>{
+        if running && t>0 {
+            self.content-y=clamp(position(t),min(0px,self.height - self.content-height),0px);
+            if t>=1 {running=false;}
+        }
+    }
+    changed content-height=>{
+        if self.content-y<min(0px,self.height - self.content-height) {
+            running=false;self.content-y=min(0px,self.height - self.content-height);
+        }
+    }
+    TouchArea {
+        x:0;y:0;width:root.width;height:root.content-height;
+        scroll-event(e)=>{
+            if root.blocked {return accept;}
+            if e.delta-y==0px || abs(e.delta-x)>abs(e.delta-y) || root.content-height<=root.height || !Skin.motion{return reject;}
+            if root.running {
+                root.content-y=clamp(root.position(root.t),root.height - root.content-height,0px);
+                root.speed=root.derivative(root.t);
+            } else {root.speed=0px;}
+            root.start=root.content-y;
+            root.target=clamp((root.running && ((root.target - root.start)/1px)*e.delta-y>0px ? root.target : root.start) + e.delta-y,root.height - root.content-height,0px);
+            root.speed=clamp(root.speed,min(0px,4*(root.target - root.start)),max(0px,4*(root.target - root.start)));
+            root.wheel-at=animation-tick();
+            root.running=root.start!=root.target;
+            return accept;
+        }
+        pointer-event(ev)=>{if ev.kind==PointerEventKind.down{root.running=false;}}
+    }
+}

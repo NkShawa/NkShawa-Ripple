@@ -288,7 +288,9 @@ pub mod runtime {
                         desktop::READY.store(false, Ordering::Release);
                     }
                     DesktopEvent::Hotkey(act) => {
-                        let _ = commands.send(act);
+                        if commands.send(act).is_ok() {
+                            let _ = weak.upgrade_in_event_loop(|w| w.invoke_wake_player());
+                        }
                     }
                     DesktopEvent::MediaCommand(val) => {
                         let _ = post.send(val);

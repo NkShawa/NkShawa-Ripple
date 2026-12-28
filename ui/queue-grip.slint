@@ -1,0 +1,72 @@
+import { Skin, Glint } from "materials.slint";
+import { Row } from "models.slint";
+import { Track } from "media-rows.slint";
+
+// Capture the pointer outside the recycled row pool. At the viewport edges the
+// original row may be unloaded long before the mouse button is released.
+export component QueueGrip inherits Rectangle {
+    in property <[Row]> items;
+    in property <length> stride;
+    in property <length> offset;
+    in property <length> extent;
+    in property <bool> dense;
+    in property <bool> available;
+    in-out property <int> source: -1;
+    callback scroll-to(length);
+    callback reorder(int, int);
+
+    clip: true;
+    private property <bool> active: available && source >= 0 && source < items.length;
+    changed available => { if !self.available { source = -1; } }
+    private property <length> anchor;
+    private property <length> top: clamp(handle.mouse-y - anchor, 0px, max(0px, root.height - stride + 10px));
+    out property <int> target: active ? clamp(round((top - offset) / max(stride,1px)), 0, items.length - 1) : -1;
+    private property <length> speed: handle.mouse-y < 32px ? min(11px, (32px - handle.mouse-y)*0.32)
+        : handle.mouse-y > root.height - 32px ? max(-11px,(root.height - 32px - handle.mouse-y)*0.32) : 0px;
+    private property <length> next-offset: clamp(offset + speed, min(0px,root.height - extent), 0px);
+
+    Timer {
+        running: root.active && handle.pressed && abs(root.offset - root.next-offset) > 0.01px;
+        interval: 16ms;
+        triggered => { root.scroll-to(root.next-offset); }
+    }
+    if active: Rectangle {
+        x: 2px; y: root.top;
+        width: parent.width - 4px;
+        height: root.stride - 10px;
+        border-radius: self.height/2;
+        background: @linear-gradient(118deg,Skin.accent.with-alpha(0.45),Skin.over 60%,Skin.accent.with-alpha(0.30));
+        border-width: 1px;
+        border-color: @linear-gradient(145deg,#ffffffa0,#ffffff18 55%,Skin.accent);
+        Track {
+            x: 0; y: 0; width: parent.width - 38px; height: parent.height;
+            item: root.items[root.source]; queue: true; editing: true; dense: root.dense;
+        }
+        if Skin.glass: Glint { light: 0.91; opacity: 0.63; }
+        Image {
+            x: parent.width - 32px; width: 20px; height: 20px;
+            source: @image-url("../assets/grip.svg"); colorize: Skin.accent;
+        }
+    }
+    handle := TouchArea {
+        enabled: root.available;
+        width: 38px; height: parent.height; x: parent.width - self.width; y: 0;
+        mouse-cursor: root.active ? MouseCursor.grabbing : MouseCursor.grab;
+        private property <int> hovered: floor((self.mouse-y - root.offset)/max(1px,root.stride));
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                root.anchor = self.mouse-y - root.offset - self.hovered*root.stride;
+                if self.hovered >= 0 && self.hovered < root.items.length && root.anchor < root.stride - 10px {
+                    root.source = self.hovered;
+                }
+            }
+            if e.kind == PointerEventKind.up && e.button == PointerEventButton.left {
+                if root.active && root.source != root.target && self.mouse-x >= -root.width && self.mouse-x <= self.width + 40px {
+                    root.reorder(root.source,root.target);
+                }
+                root.source = -1;
+            }
+            if e.kind == PointerEventKind.cancel { root.source = -1; }
+        }
+    }
+}

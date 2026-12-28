@@ -555,7 +555,11 @@ pub fn action(p: &mut Player, w: &App, k: &str, i: usize) -> bool {
             theme(w);
         }
         "cinema" => {
-            w.set_cinema(!w.get_cinema());
+            if w.get_bg_mode()==3 {
+                p.customization_action(w,"bg-mode",0);
+            } else {
+                w.set_cinema(!w.get_cinema());
+            }
             w.set_tool_status("".into());
             if w.get_cinema() {
                 dirs();
@@ -598,7 +602,7 @@ pub fn action(p: &mut Player, w: &App, k: &str, i: usize) -> bool {
             std::thread::spawn(move || {
                 let home = bridge::home();
                 let run = || -> std::io::Result<Value> {
-                    let mut child = Command::new(home.join(crate::platform::PYTHON))
+                    let mut child = crate::profiles::worker(home.join(crate::platform::PYTHON))
                         .creation_flags(0x08000000)
                         .args(["-I", "-B", "-X", "utf8"])
                         .arg(home.join("studio_tools.py"))

@@ -181,7 +181,7 @@ pub fn attach(w: &App) -> Rc<Timer> {
         for (i, row) in s[1..].iter_mut().enumerate() {
             row.target(
                 open,
-                (if open { 0.049 } else { 0.033 }) * (if open { i } else { 3 - i }) as f32,
+                (if open { 0.026 } else { 0.022 }) * (if open { i } else { 3 - i }) as f32,
                 snap || w.get_page() != 0,
             );
         }
@@ -191,7 +191,7 @@ pub fn attach(w: &App) -> Rc<Timer> {
         }
         let (wt, win, states) = (weak_timer.clone(), weak.clone(), springs.clone());
         let last = std::cell::Cell::new(Instant::now());
-        timer.start(TimerMode::Repeated, Duration::from_millis(12), move || {
+        timer.start(TimerMode::Repeated, Duration::from_millis(crate::display::period_ms(&w)), move || {
             let Some(w) = win.upgrade() else { return };
             let dt = last
                 .replace(Instant::now())
@@ -200,6 +200,7 @@ pub fn attach(w: &App) -> Rc<Timer> {
                 .min(0.05);
             let mut s = states.borrow_mut();
             for (i, row) in s.iter_mut().enumerate() {
+                let dt=dt*w.get_anim_speed().clamp(0.5,1.8);
                 row.step(if w.get_soft_motion() { dt / 1.22 } else { dt }, i == 0);
             }
             apply(&w, &s);

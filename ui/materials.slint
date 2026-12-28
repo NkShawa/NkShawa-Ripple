@@ -1,0 +1,171 @@
+
+export global Tooltip {
+    in-out property <string> label;
+    in-out property <length> cx;
+    in-out property <length> cy;
+}
+// Dock material and motion tokens. Blur is bounded by the user's setting.
+export global DockStyle {
+    out property <length> blur:28px;
+    out property <float> refraction:0.12 + 0.14*Skin.glint-power;
+    out property <color> rim:#ffffff.with-alpha(clamp(0.32 + 0.46*Skin.glint-power,0.18,0.88));
+    out property <color> shade:#ffffff0c;
+    out property <duration> rise:Skin.flow*0.91;
+    out property <duration> fall:Skin.flow*0.76;
+    out property <float> tint:(Skin.light ? 0.17 : 0.28)*(0.65 + 0.5*Skin.glint-power);
+    out property <brush> edge:@linear-gradient(146deg,rim,#ffffff48 19%,shade 47%,#ffffff08 73%,#ffffff38);
+}
+export global Skin {
+    in-out property <image> key-art;
+    in-out property <image> bar-map;
+    in-out property <image> rail-map;
+    in-out property <image> sheet-map;
+    out property <bool> optical:glass && (design==1 || design==2 || design==6 || design==7);
+    out property <bool> refract:optical && !lite && sheet-map.width>0 && glint-power>0;
+    // Position and velocity both settle at the ends. The last 30% dissipates a small overshoot.
+    pure public function settle(t:float)->float {
+        return 1 - (1 - t)*(1 - t)*(1 - t)*(1 + 3*t - 9.6*t*t);
+    }
+    pure public function ease(t:float)->float {return t*t*(3 - 2*t);}
+    pure public function part(t:float,delay:float,span:float)->float {return clamp((t - delay)/span,0,1);}
+    in-out property <bool> light;
+    in-out property <int> design;
+    in-out property <int> quality;
+    in-out property <bool> frame-pressure;
+    in-out property <bool> motion-enabled:true;
+    out property <bool> motion:motion-enabled && quality!=1;
+    out property <bool> plain:design==4 || design==5;
+    out property <bool> liquid-pair:(design==1 || design==6 || design==7) && glass && quality!=1;
+    out property <length> blur-cap:quality==4 ? 44px : quality==3 ? 14px : 22px;
+    in-out property <bool> eco;
+    in-out property <bool> throttled;
+    out property <bool> lite: eco || plain || quality==1 || quality==2 || (quality==0 && (throttled || frame-pressure));
+    in-out property <bool> glass-enabled:true;
+    out property <bool> glass:glass-enabled && !plain && quality!=1;
+    in-out property <bool> frost;
+    in-out property <bool> soft-motion;
+    in-out property <float> glass-alpha: 0.78;
+    in-out property <float> glint-power: 0.76;
+    in-out property <float> ui-scale: 1.0;
+    in-out property <float> anim-speed: 1.0;
+    in-out property <string> font-name: "";
+    in-out property <int> rounding: 30;
+    out property <length> corner: design==4 ? 12px : design==3 ? 40px : clamp(rounding, 8, 40) * 1px;
+    in-out property <bool> has-surface-tint;
+    in-out property <color> surface-tint: #1c1836;
+    in-out property <bool> has-text-tint;
+    in-out property <color> text-tint: #fffefa;
+    in-out property <bool> has-border-tint;
+    in-out property <color> border-tint: #c9b4ff;
+    in-out property <bool> has-dock-tint;
+    in-out property <color> dock-tint: #161e34;
+    out property <color> ink: has-text-tint ? text-tint : (light ? #241e2d : #fffefa);
+    out property <color> sub: has-text-tint ? text-tint.with-alpha(0.76) : (light ? #564454 : #e3dfe7);
+    out property <color> line: has-border-tint ? border-tint.with-alpha(clamp(0.24 + glass-alpha*0.42,0.16,0.88)) : (light ? #ffffff.with-alpha(clamp(0.45 + glass-alpha*0.42,0.25,0.92)) : #ebe5ff.with-alpha(clamp(0.14 + glass-alpha*0.20,0.10,0.42)));
+    out property <bool> crystal:design==7 && glass;
+    out property <color> film: crystal && !has-surface-tint ? (light ? #f1f6ff9e : #24345072) : plain ? (light ? #dedfeb : #20212c) : design==3 ? (light ? #fff9f5b8 : #beb6ff31) : design==2 ? (light ? #ffffff6e : #cedfff1c) : has-surface-tint ? surface-tint.with-alpha(clamp(0.18 + glass-alpha*0.46,0.12,0.82)) : (frost ? (light ? #fffaf5.with-alpha(clamp(0.45 + glass-alpha*0.42,0.25,0.90)) : #d7e0ff.with-alpha(clamp(0.08 + glass-alpha*0.16,0.05,0.34))) : (light ? #fffaf5.with-alpha(clamp(0.30 + glass-alpha*0.38,0.18,0.82)) : #d7e0ff.with-alpha(clamp(0.05 + glass-alpha*0.11,0.03,0.24))));
+    out property <color> over: crystal && !has-surface-tint ? (light ? #ffffffdc : #7994d365) : has-surface-tint ? surface-tint.brighter(18%).with-alpha(clamp(0.28 + glass-alpha*0.48,0.18,0.88)) : (light ? #ffffff.with-alpha(clamp(0.65 + glass-alpha*0.30,0.45,0.96)) : #e4ebff.with-alpha(clamp(0.12 + glass-alpha*0.17,0.08,0.38)));
+    out property <color> base: crystal ? (light ? #edf4ff : #0b1428) : light ? #f9f2eb : #111320;
+    in-out property <color> chosen:#c9b4ff;
+    in-out property <bool> colored;
+    out property <color> accent: colored ? (light ? chosen.darker(58%) : chosen.brighter(16%)) : crystal ? (light ? #40469e : #bcdcff) : light ? #934123 : #ffc192;
+    out property <duration> fast: motion ? (soft-motion ? 192ms : 155ms) / clamp(anim-speed, 0.5, 1.8) : 0ms;
+    out property <duration> flow: motion ? (soft-motion ? 485ms : 365ms) / clamp(anim-speed, 0.5, 1.8) : 0ms;
+}
+export component Label inherits Text {
+    color:Skin.ink; font-family:Skin.font-name; font-size:16px * Skin.ui-scale; font-weight:550;
+    overflow:elide;vertical-alignment:center;
+}
+export component Hint inherits Label { font-size:14px * Skin.ui-scale; color:Skin.sub; font-weight:450; }
+// Only the rim is textured. Text and cover pixels remain at native resolution.
+export component Optic inherits Image {
+    in property <float> strength:1;
+    width:100%;height:100%;
+    image-fit:fill;
+    source:self.width>self.height*3 ? Skin.bar-map : self.height>self.width*2 ? Skin.rail-map : Skin.sheet-map;
+    opacity:Skin.glint-power*strength*(Skin.light ? 0.56 : 0.95);
+}
+export component Glint inherits Rectangle {
+    in property <length> radius:self.height/2;
+    in property <float> light:0.5;
+    border-radius:radius;
+    border-width:1px;
+    border-color:@linear-gradient(146deg,#ffffff.with-alpha(0.68*Skin.glint-power),#ffffff14 35%,#eddcff2c 68%,#ffffff.with-alpha(0.46*Skin.glint-power));
+    background:@linear-gradient(162deg,#ffffff.with-alpha(0.16*Skin.glint-power),transparent 44%,#92c6ff0b 80%,#d1b6ff.with-alpha(0.14*Skin.glint-power));
+    clip:true;
+    Rectangle{x:clamp(parent.width*root.light - self.width/2,0px,parent.width - self.width);y:0px;width:min(parent.width*0.65,160px);height:2px;
+        opacity:Skin.glint-power;
+        background:@linear-gradient(90deg,transparent,#ffffffcc,transparent);}
+}
+// A moving reflection uses the same progress as its surface. No idle timer.
+export component Reflection inherits Rectangle {
+    in property <float> phase;
+    in property <length> radius:self.height/2;
+    border-radius:radius;clip:true;
+    opacity:clamp(sin(phase*180deg),0,1)*(0.45 + 0.55*Skin.glint-power);
+    border-width:1.3px;
+    border-color:@linear-gradient(132deg,#b6fff8cc,#ffffff16 40%,#edc3ff70 72%,#fff4cfc4);
+    Rectangle{
+        width:parent.width*0.78;height:parent.height;
+        x:-self.width + (parent.width + self.width)*root.phase;
+        background:@linear-gradient(100deg,transparent 21%,#a3edff05 37%,#fff9ed45 49%,#d2baff1c 58%,transparent 75%);
+    }
+}
+export component Glass inherits Rectangle {
+    border-width:1px;border-color:Skin.glass ? @linear-gradient(142deg,#ffffff.with-alpha(clamp(0.42 + 0.44*Skin.glint-power,0.22,0.92)),Skin.line 36%,#ffffff1c 68%,#d4c2ff.with-alpha(clamp(0.32 + 0.40*Skin.glint-power,0.16,0.82))) : Skin.line;border-radius:self.height / 2;
+    background:Skin.film;
+    if Skin.refract && root.width>180px && root.height>55px:Rectangle{
+        clip:true;border-radius:parent.border-radius;Optic{strength:0.48;}
+    }
+    if Skin.glass && Skin.glint-power>0.01:Glint{radius:parent.border-radius;opacity:0.26 + 0.54*Skin.glint-power;}
+    // Fluid AI: м'який кольоровий перелив усередині великих панелей
+    if Skin.glass && !Skin.lite && root.width>220px && root.height>110px:Rectangle{
+        clip:true;border-radius:parent.border-radius;opacity:Skin.glint-power*0.85;
+        Rectangle{width:parent.width*0.75;height:parent.height*1.5;x:-self.width*0.28;y:-self.height*0.42;
+            background:@radial-gradient(circle,#8fc8ff28,transparent 68%);}
+        Rectangle{width:parent.width*0.65;height:parent.height*1.4;x:parent.width - self.width*0.62;y:parent.height - self.height*0.52;
+            background:@radial-gradient(circle,#ffb89a24,transparent 68%);}
+    }
+    // Liquid Glass: чиста внутрішня фаска без візуального шуму
+    if Skin.glass && !Skin.lite && root.width>180px && root.height>55px:Rectangle{
+        x:1.5px;y:1.5px;width:parent.width - 3px;height:parent.height - 3px;
+        border-radius:max(0px,root.border-radius - 1.5px);border-width:1.5px;opacity:Skin.glint-power*0.82;
+        border-color:@linear-gradient(152deg,#ffffff5c,#ffffff08 36%,transparent 68%,#cde0ff38);
+    }
+}
+// A single moving highlight connects each choice. Travels without moving hit targets.
+// Finite damped glide. On interruption sample both position and velocity.
+// No tick subscription remains after the last frame.
+export component Glide inherits Rectangle {
+    width:0px;height:0px;
+    in property <float> goal;
+    in property <duration> forward:Skin.flow;
+    in property <duration> back:forward;
+    private property <float> origin;
+    private property <float> dest;
+    private property <float> impulse;
+    private property <duration> since:-1s;
+    private property <duration> span:1ms;
+    private property <bool> moving;
+    private property <float> t:moving && Skin.motion ? clamp((animation-tick() - since)/span,0,1) : 1;
+    private property <float> r:1 - t;
+    // A damped response with a finite envelope. Preserve analytic velocity
+    // when the user changes the destination before the spring settles.
+    in property <bool> spring:false;
+    private property <float> delta:origin - dest;
+    private property <float> wave:delta*cos(t*315deg) + (4*delta + impulse)/5.497787*sin(t*315deg);
+    private property <float> slope:(4*delta + impulse)*cos(t*315deg) - 5.497787*delta*sin(t*315deg);
+    private property <float> speed:r*r*r*(spring ? r*slope - 4*wave : 20*t*(dest - origin) + impulse*(1 - 5*t));
+    out property <float> value:dest + (spring ? wave : delta*(1 + 4*t) + impulse*t)*r*r*r*r;
+    out property <float> strain:clamp(speed*0.38,-1,1);
+    init=>{dest=goal;origin=goal;}
+    changed t=>{if t>=1 {moving=false;}}
+    changed goal=>{
+        let pos=value;
+        let distance=goal - pos;
+        let next-span=max(1ms,(distance>0 ? forward : back)*clamp(0.56 + abs(distance)*0.44,0.56,1.25));
+        let launch=clamp(speed*(next-span/span),-3,3);
+        impulse=launch;origin=pos;dest=goal;span=next-span;since=animation-tick();
+        moving=Skin.motion && (abs(distance)>0.001 || abs(launch)>0.001);
+    }
+}

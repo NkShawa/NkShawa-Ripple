@@ -1,0 +1,34 @@
+import { Words } from "models.slint";
+import { Btn, Range, RatingButton } from "controls.slint";
+
+// Presentation only. The window owns routing and the player owns playback state.
+export component PlaybackActions inherits HorizontalLayout {
+    in property <bool> compact;
+    in property <bool> wide;
+    in property <bool> live;
+    in property <bool> shuffle;
+    in property <bool> repeat;
+    in property <bool> repeat-all;
+    in property <bool> showing-lyrics;
+    in property <bool> showing-queue;
+    in property <bool> has-track;
+    in property <bool> cloud-track;
+    in property <bool> liked;
+    in property <bool> rating-busy;
+    in property <int> queue-size;
+    in property <float> volume;
+    in property <color> fill-light;
+    callback act(string,int);
+    callback gain(float);
+    private property <length> hit-width:compact && !live ? 35px : 42px;
+    alignment:end;
+    spacing:wide ? 3px : compact ? 0px : 5px;
+    if root.wide:Btn{width:root.hit-width;plain:true;active:root.shuffle;disabled:!root.shuffle && root.queue-size<2;glyph:@image-url("../assets/shuffle.svg");hint:Words.t("Shuffle");hit=>{root.act("shuffle",0);}}
+    if !root.live && root.has-track:RatingButton{frosted:true;pigment:root.fill-light;width:root.hit-width;height:42px;cloud:root.cloud-track;checked:root.liked;pending:root.rating-busy;plain:true;hit=>{root.act("like",0);}}
+    if !root.live:Btn {width:root.hit-width;plain:true;frosted:true;pigment:root.fill-light;active:root.repeat || root.repeat-all;glyph:root.repeat ? @image-url("../assets/repeat-one.svg") : @image-url("../assets/repeat.svg");hint:root.repeat ? Words.t("Repeat song") : root.repeat-all ? Words.t("Repeat queue") : Words.t("Repeat");hit=>{root.act("repeat",0);}}
+    if !root.live:Btn {width:root.hit-width;plain:true;frosted:true;pigment:root.fill-light;active:root.showing-lyrics;glyph:@image-url("../assets/lyrics.svg");hint:Words.t("Lyrics");hit=>{root.act("lyrics",0);}}
+    Btn {width:root.hit-width;plain:true;active:root.showing-queue && !root.live;glyph:root.live ? @image-url("../assets/broadcast.svg") : @image-url("../assets/queue.svg");hint:root.live ? Words.t("Radio") : Words.t("Queue");hit=>{if root.live{root.act("stations",0);}else{root.act("queue",0);}}}
+    Btn {width:root.hit-width;plain:true;glyph:root.volume>0 ? @image-url("../assets/volume.svg") : @image-url("../assets/mute.svg");hint:Words.t("Sound");hit=>{root.act("mute",0);}}
+    Range{bubble:true;width:root.compact && !root.live ? 62px : 87px;height:46px;value:root.volume;preview(v)=>{root.gain(v);}update(v)=>{root.gain(v);}}
+    Btn {width:root.hit-width;plain:true;glyph:@image-url("../assets/mini.svg");hint:Words.t("Mini player");hit=>{root.act("mini",0);}}
+}

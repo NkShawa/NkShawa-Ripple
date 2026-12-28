@@ -1,7 +1,7 @@
 [Setup]
 AppId=NkShawa.Ripple
 AppName=NkShawa Ripple
-AppVersion=9.2.0
+AppVersion=1.0.0
 AppPublisher=NkShawa
 AppPublisherURL=https://github.com/NkShawa/NkShawa-Ripple
 DefaultDirName={localappdata}\Programs\NkShawa Ripple
@@ -10,6 +10,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 DisableProgramGroupPage=yes
 WizardStyle=modern
+ShowLanguageDialog=no
 SetupIconFile=..\assets\icon.ico
 UninstallDisplayIcon={app}\NkShawa-Ripple.exe
 OutputDir=..\out

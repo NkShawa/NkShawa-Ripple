@@ -50,6 +50,7 @@ impl Player {
         }
         self.device = Some(stream);
         self.cfg.output_name = names[i].clone();
+        self.auto_apply_studio_preset(w);
         w.set_output_name(names[i].as_str().into());
         if play && w.get_live_station().id.is_empty() {
             self.play(w);

@@ -22,7 +22,7 @@ extern "system" {
     pub(crate) fn GetMessageW(lp_msg: *mut Msg, hwnd: *mut c_void, min: u32, max: u32) -> i32;
 }
 
-pub fn listen(tx: std::sync::mpsc::Sender<String>) {
+pub fn listen(tx: std::sync::mpsc::Sender<String>, wake: impl Fn() + Send + 'static) {
     std::thread::spawn(move || {
         const MOD_ALT: u32 = 0x0001;
         const MOD_CONTROL: u32 = 0x0002;
@@ -54,8 +54,8 @@ pub fn listen(tx: std::sync::mpsc::Sender<String>) {
                     "prev",
                     "vol-up",
                     "vol-down",
-                    "lyrics",
-                    "queue",
+                    "hud-toggle",
+                    "hud-lock",
                     "mini",
                 ]
                 .get(msg.w_param)
@@ -63,6 +63,7 @@ pub fn listen(tx: std::sync::mpsc::Sender<String>) {
                     if tx.send((*op).to_owned()).is_err() {
                         break;
                     }
+                    wake();
                 }
             }
         }

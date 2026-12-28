@@ -1,0 +1,68 @@
+name: Windows x64
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, release/1.0.0]
+    tags: ['v1.0.0']
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: windows-x64-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: windows-x64-${{ hashFiles('Cargo.lock') }}-
+      - name: Run Rust unit and integration tests
+        run: cargo test --locked
+      - name: Compile Rust and Slint release
+        run: cargo build --release --locked
+      - uses: actions/cache/save@v5
+        if: always() && !cancelled()
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: windows-x64-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+      - name: Package ZIP, build Inno Setup installer and smoke-test
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://github.com/NkShawa/NkShawa-Ripple/releases/download/v9.0.0/NkShawa-Ripple-9.0.0-windows-x64.zip -OutFile base-runtime.zip
+          if ((Get-FileHash base-runtime.zip).Hash -ne '45ead87e50807425ec6bc09b6a7f7ee28a5454d750f7a9ea4d59074e9dd47c37') { throw 'Wrong runtime input' }
+          Expand-Archive base-runtime.zip base-runtime
+          python scripts/package.py --exe target/release/NkShawa.exe --runtime base-runtime/NkShawa-Ripple/runtime --out dist
+          if ($LASTEXITCODE) { throw 'package.py failed' }
+          $zip = Get-ChildItem dist/NkShawa-Ripple-*-windows-x64.zip | Select-Object -First 1
+          Expand-Archive $zip.FullName payload
+          & iscc.exe scripts/setup.iss
+          if ($LASTEXITCODE) { throw 'Inno Setup failed' }
+          $dest = Join-Path $env:RUNNER_TEMP 'Smoke Install'
+          $argsList = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="' + $dest + '"'
+          $p = Start-Process ./out/NkShawa-Setup.exe -WindowStyle Hidden -ArgumentList $argsList -Wait -PassThru
+          if ($p.ExitCode) { throw 'Install failed' }
+          $src = (Resolve-Path payload/NkShawa-Ripple).Path
+          Get-ChildItem $src -Recurse -File | ForEach-Object {
+            $file = Join-Path $dest ([IO.Path]::GetRelativePath($src, $_.FullName))
+            if ((Get-FileHash -LiteralPath $file).Hash -ne (Get-FileHash -LiteralPath $_.FullName).Hash) { throw "Mismatch $file" }
+          }
+          & "$dest/runtime/python.exe" -I -B -c 'import requests, ytmusicapi, mutagen'
+          if ($LASTEXITCODE) { throw 'Python failed' }
+          $p = Start-Process "$dest/unins000.exe" -WindowStyle Hidden -ArgumentList '/VERYSILENT /NORESTART' -Wait -PassThru
+          if ($p.ExitCode -or (Test-Path "$dest/NkShawa-Ripple.exe")) { throw 'Uninstall failed' }
+          Get-FileHash out/NkShawa-Setup.exe
+      - uses: actions/upload-artifact@v6
+        with:
+          name: windows-x64
+          path: |
+            dist/NkShawa-Ripple-*-windows-x64.zip
+            dist/SHA256SUMS.txt
+            out/NkShawa-Setup.exe
+          retention-days: 5

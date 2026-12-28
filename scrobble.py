@@ -1,21 +1,32 @@
-"""Optional listening metadata delivery. No catalog requests, media URLs or account cookies."""
+"""Optional listening metadata delivery (ListenBrainz + Last.fm). No catalog requests, media URLs or account cookies."""
+import hashlib
 import os
 import re
 import threading
 import time
+import webbrowser
 from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import urlencode
 
 import requests
 
+LAST = 'https://ws.audioscrobbler.com/2.0/'
 BRAINZ = 'https://api.listenbrainz.org/1/'
-HEADERS = {'User-Agent': 'NkShawa-Ripple/8.1 (https://github.com/NkShawa/NkShawa-Ripple)'}
-SERVICES = ('lb',)
+HEADERS = {'User-Agent': 'NkShawa-Ripple/9.3 (https://github.com/NkShawa/NkShawa-Ripple)'}
+SERVICES = ('fm', 'lb')
 AUTOMATIC = {'now', 'listen', 'retry', 'private', 'public', 'status'}
 
 
 class ServiceError(Exception):
     def __init__(self, code):
         self.code = code
+
+
+def open_url(url):
+    if os.name == 'nt':
+        os.startfile(url)
+    else:
+        webbrowser.open(url)
 
 
 def request(method, url, **kwargs):
@@ -34,9 +45,28 @@ def request(method, url, **kwargs):
             raise ServiceError('offline')
         if not isinstance(value, dict):
             raise ServiceError('offline')
+        if url == LAST and 'error' in value:
+            code = str(value['error'])
+            if code in ('11', '16', '29'):
+                raise ServiceError('offline')
+            if code in ('9', '10', '26'):
+                raise ServiceError('auth')
+            if code == '14':
+                raise ServiceError('approve')
+            raise ServiceError('invalid')
         if not 200 <= response.status_code < 300:
             raise ServiceError('invalid')
         return value
+
+
+def lastfm(account, method, **params):
+    body = dict(method=method, api_key=account['key'], **params)
+    if account.get('session'):
+        body['sk'] = account['session']
+    signed = ''.join(k + str(body[k]) for k in sorted(body)) + account['secret']
+    body['api_sig'] = hashlib.md5(signed.encode('utf-8'), usedforsecurity=False).hexdigest()
+    body['format'] = 'json'
+    return request('POST', LAST, data=body)
 
 
 def brainz(token, payload=None):
@@ -59,6 +89,19 @@ def clean_track(raw):
 
 
 def deliver(provider, account, item, now):
+    if provider == 'fm':
+        data = dict(artist=item['artist'], track=item['title'], duration=item['duration'])
+        if item['album']:
+            data['album'] = item['album']
+        if now:
+            lastfm(account, 'track.updateNowPlaying', **data)
+        else:
+            data['timestamp'] = item['started']
+            response = lastfm(account, 'track.scrobble', **{k + '[0]': v for k, v in data.items()})
+            result = response.get('scrobbles', {}).get('@attr', {})
+            if str(result.get('accepted')) != '1':
+                raise ServiceError('rejected')
+        return
     if provider != 'lb':
         raise ServiceError('invalid')
     meta = {'artist_name': item['artist'], 'track_name': item['title'],
@@ -82,6 +125,7 @@ class Scrobbler:
         self.private = threading.Event()
         self.unlinking = {name: threading.Event() for name in SERVICES}
         self.state = None
+        self.link = None
         self.version = 1
         self.retry_at = {}
 
@@ -91,7 +135,7 @@ class Scrobbler:
             self.private.set()
         elif action in ('now', 'listen') and self.private.is_set():
             return
-        if action == 'lb-off':
+        if action in ('fm-off', 'lb-off'):
             self.unlinking[action[:2]].set()
         self.worker.submit(self.run, req)
 
@@ -122,11 +166,22 @@ class Scrobbler:
         status = ''
         try:
             if self.state is None:
-                self.state = self.storage() or {'queue': [], 'enabled': False}
-                # Retire old provider entries in memory, without deleting the user's profile.
-                self.state = {k:v for k,v in self.state.items() if k in ('lb','queue','enabled')}
-                self.state['queue'] = [r for r in self.state.get('queue', []) if r.get('to') == 'lb']
-                self.state['enabled'] = bool(self.state.get('enabled') and self.state.get('lb'))
+                raw = self.storage() or {'queue': [], 'enabled': False}
+                clean = {'queue': [], 'enabled': bool(raw.get('enabled'))}
+                if isinstance(raw.get('lb'), dict) and raw['lb'].get('token') and raw['lb'].get('name'):
+                    clean['lb'] = raw['lb']
+                if (isinstance(raw.get('fm'), dict)
+                        and raw['fm'].get('key')
+                        and raw['fm'].get('secret')
+                        and raw['fm'].get('session')
+                        and raw['fm'].get('name')):
+                    clean['fm'] = raw['fm']
+                clean['queue'] = [
+                    r for r in raw.get('queue', [])
+                    if isinstance(r, dict) and r.get('to') in SERVICES and r.get('to') in clean
+                ]
+                clean['enabled'] = bool(clean['enabled'] and any(s in clean for s in SERVICES))
+                self.state = clean
             status = self.handle(action, req) or ''
         except ServiceError as exc:
             status = {'offline': 'Service unavailable', 'approve': 'Approve access in the browser first',
@@ -136,10 +191,17 @@ class Scrobbler:
         except Exception:
             status = 'Could not open or save the connection'
         state = self.state or {}
-        self.emit(op='scrobble', generation=self.version,
-                  lb=state.get('lb', {}).get('name', ''),
-                  enabled=bool(state.get('enabled')), pending=len(state.get('queue', [])),
-                  done=action not in AUTOMATIC, status=status)
+        self.emit(
+            op='scrobble',
+            generation=self.version,
+            lb=state.get('lb', {}).get('name', ''),
+            fm=state.get('fm', {}).get('name', ''),
+            linking=bool(self.link),
+            enabled=bool(state.get('enabled')),
+            pending=len(state.get('queue', [])),
+            done=action not in AUTOMATIC,
+            status=status,
+        )
 
     def handle(self, action, req):
         if action == 'private':
@@ -148,13 +210,40 @@ class Scrobbler:
         if action == 'public':
             self.private.clear()
             return
-        if action == 'lb-settings':
-            if os.name == 'nt':
-                os.startfile('https://listenbrainz.org/settings/')
-            else:
-                import webbrowser
-                webbrowser.open('https://listenbrainz.org/settings/')
+        if action in ('lb-settings', 'fm-create'):
+            open_url('https://www.last.fm/api/account/create' if action == 'fm-create'
+                     else 'https://listenbrainz.org/settings/')
             return
+        if action == 'fm-connect':
+            key, secret = req.get('key', ''), req.get('secret', '')
+            if not all(re.fullmatch(r'[a-fA-F0-9]{32}', x) for x in (key, secret)):
+                return 'Check your credentials'
+            account = dict(key=key, secret=secret)
+            token = lastfm(account, 'auth.getToken').get('token')
+            if not isinstance(token, str) or not re.fullmatch(r'[a-zA-Z0-9_-]{8,256}', token):
+                return 'Check your credentials'
+            self.link = (account, token, time.monotonic())
+            try:
+                open_url('https://www.last.fm/api/auth/?' + urlencode(dict(api_key=key, token=token)))
+            except OSError:
+                self.link = None
+                raise
+            return 'Approve access in the browser first'
+        if action == 'cancel':
+            self.link = None
+            return 'Connection cancelled'
+        if action == 'confirm':
+            if not self.link or time.monotonic() - self.link[2] >= 3600:
+                self.link = None
+                return 'Request expired. Connect again.'
+            account, token, _ = self.link
+            result = lastfm(account, 'auth.getSession', token=token).get('session', {})
+            if not result.get('key') or not result.get('name'):
+                return 'Approve access in the browser first'
+            self.update('fm', dict(account, session=result['key'], name=result['name']))
+            self.unlinking['fm'].clear()
+            self.link = None
+            return 'Connected · starts with the next song'
         if action == 'lb-connect':
             token = req.get('secret', '')
             if not re.fullmatch(r'[a-zA-Z0-9_-]{16,160}', token):
@@ -165,7 +254,7 @@ class Scrobbler:
             self.update('lb', dict(token=token, name=res['user_name']))
             self.unlinking['lb'].clear()
             return 'Connected · starts with the next song'
-        if action == 'lb-off':
+        if action in ('fm-off', 'lb-off'):
             self.update(action[:2], None)
             self.unlinking[action[:2]].clear()
             return 'Disconnected'
@@ -182,7 +271,6 @@ class Scrobbler:
         if not item:
             return
         if action == 'now':
-            # No stale Now Playing updates after reconnecting.
             if time.time() - item['started'] < 45:
                 for name in SERVICES:
                     if (name in self.state and not self.private.is_set() and not self.unlinking[name].is_set()

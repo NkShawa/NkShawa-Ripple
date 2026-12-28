@@ -118,12 +118,24 @@ pub fn action(p: &mut Player, w: &App, k: &str, i: usize) -> bool {
         };
         req["key"] = json!(row.key.as_str());
     }
+    submit(p,w,req);
+    true
+}
+
+// The worker validates its provider envelope even for local-only jobs.
+// hub-audio itself only reads the supplied library paths.
+pub(super) fn copy_audio(p:&mut Player,w:&App,files:&[String])->bool {
+    submit(p,w,json!({"cmd":"hub-audio","service":service(w.get_provider() as usize),"id":2,"files":files}))
+}
+
+fn submit(p:&mut Player,w:&App,req:Value)->bool {
     let tx = p.hub.pipe.get_or_insert_with(|| start(p.post.clone()));
     if tx.send(req).is_err() {
         p.hub.pipe = None;
         w.set_cloud_loading(false);
         w.set_signing_in(-1);
         w.set_tool_status(language::text(w, "Studio tool failed").into());
+        return false;
     }
     true
 }
@@ -132,7 +144,7 @@ fn start(post: Sender<Value>) -> Sender<Value> {
     std::thread::spawn(move || {
         let run = || -> std::io::Result<()> {
             let home = bridge::home();
-            let mut command = Command::new(home.join(crate::platform::PYTHON));
+            let mut command = crate::profiles::worker(home.join(crate::platform::PYTHON));
             command.env("NKSHAWA_APPLE_TOKEN_URL",issuer_url().unwrap_or_default());
             let mut child = command
                 .creation_flags(0x08000000)

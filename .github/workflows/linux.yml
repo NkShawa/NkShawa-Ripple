@@ -2,7 +2,8 @@ name: Linux x86_64
 on:
   workflow_dispatch:
   push:
-    branches: [linux-9.0.0, release/9.2.0]
+    branches: [main, release/1.0.0]
+    tags: ['v1.0.0']
 permissions:
   contents: read
 jobs:
@@ -50,6 +51,7 @@ jobs:
           name: linux-x86_64
           path: |
             out/NkShawa.AppImage
+            dist/*.tar.gz
             dist/*.sha256
             dist/linux-window.png
           retention-days: 5
