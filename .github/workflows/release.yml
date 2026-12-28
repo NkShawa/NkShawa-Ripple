@@ -1,0 +1,166 @@
+name: Release 1.0.0 (Windows & Linux)
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  linux:
+    name: Linux x86_64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    env:
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: '1'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '64'
+      CARGO_BUILD_JOBS: '3'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: System libraries
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y squashfs-tools python3-cffi-backend libasound2-dev libxkbcommon-dev libxkbcommon-x11-0 libxkbcommon-x11-dev libxcursor1 libxi6 libxrandr2 libwayland-dev libfontconfig1-dev libgl1-mesa-dri xvfb xauth xdotool python3-venv python3-cryptography libsecret-tools imagemagick python3-gi gir1.2-glib-2.0 dbus-daemon libglib2.0-bin
+          rustup update stable --no-self-update
+          rustup default stable
+      - uses: actions/cache/restore@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: linux-x64-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            linux-x64-${{ hashFiles('Cargo.lock') }}-
+            linux-x64-
+      - name: Compile Rust and Slint
+        run: cargo build --release --locked
+      - uses: actions/cache/save@v5
+        if: always() && !cancelled()
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: linux-x64-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+      - name: Package and test extracted files
+        run: |
+          bash scripts/linux/package.sh
+          python3 -B -m unittest discover -s tests -p test_release_check.py
+          bash scripts/linux/appimage.sh
+          bash scripts/linux/smoke.sh dist/*.tar.gz
+      - uses: actions/upload-artifact@v6
+        with:
+          name: linux-x86_64
+          path: |
+            out/NkShawa.AppImage
+            dist/*.tar.gz
+            dist/*.sha256
+            dist/linux-window.png
+          retention-days: 5
+
+  windows:
+    name: Windows x64
+    runs-on: windows-2025
+    timeout-minutes: 55
+    env:
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: '1'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '64'
+      CARGO_BUILD_JOBS: '2'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: windows-x64-rel-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            windows-x64-rel-${{ hashFiles('Cargo.lock') }}-
+            windows-x64-${{ hashFiles('Cargo.lock') }}-
+            windows-x64-
+      - name: Compile Rust and Slint release
+        run: cargo build --release --locked
+      - uses: actions/cache/save@v5
+        if: always() && !cancelled()
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: windows-x64-rel-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+      - name: Package ZIP, build Inno Setup installer and smoke-test
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://github.com/NkShawa/NkShawa-Ripple/releases/download/v9.0.0/NkShawa-Ripple-9.0.0-windows-x64.zip -OutFile base-runtime.zip
+          if ((Get-FileHash base-runtime.zip).Hash -ne '45ead87e50807425ec6bc09b6a7f7ee28a5454d750f7a9ea4d59074e9dd47c37') { throw 'Wrong runtime input' }
+          Expand-Archive base-runtime.zip base-runtime
+          python scripts/package.py --exe target/release/NkShawa.exe --runtime base-runtime/NkShawa-Ripple/runtime --out dist
+          if ($LASTEXITCODE) { throw 'package.py failed' }
+          $zip = Get-ChildItem dist/NkShawa-Ripple-*-windows-x64.zip | Select-Object -First 1
+          Expand-Archive $zip.FullName payload
+          & iscc.exe scripts/setup.iss
+          if ($LASTEXITCODE) { throw 'Inno Setup failed' }
+          $dest = Join-Path $env:RUNNER_TEMP 'Smoke Install'
+          $argsList = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="' + $dest + '"'
+          $p = Start-Process ./out/NkShawa-Setup.exe -WindowStyle Hidden -ArgumentList $argsList -Wait -PassThru
+          if ($p.ExitCode) { throw 'Install failed' }
+          $src = (Resolve-Path payload/NkShawa-Ripple).Path
+          Get-ChildItem $src -Recurse -File | ForEach-Object {
+            $file = Join-Path $dest ([IO.Path]::GetRelativePath($src, $_.FullName))
+            if ((Get-FileHash -LiteralPath $file).Hash -ne (Get-FileHash -LiteralPath $_.FullName).Hash) { throw "Mismatch $file" }
+          }
+          & "$dest/runtime/python.exe" -I -B -c 'import requests, ytmusicapi, mutagen'
+          if ($LASTEXITCODE) { throw 'Python failed' }
+          $p = Start-Process "$dest/unins000.exe" -WindowStyle Hidden -ArgumentList '/VERYSILENT /NORESTART' -Wait -PassThru
+          if ($p.ExitCode -or (Test-Path "$dest/NkShawa-Ripple.exe")) { throw 'Uninstall failed' }
+          Get-FileHash out/NkShawa-Setup.exe
+      - uses: actions/upload-artifact@v6
+        with:
+          name: windows-x64
+          path: |
+            dist/NkShawa-Ripple-*-windows-x64.zip
+            out/NkShawa-Setup.exe
+          retention-days: 5
+
+  publish:
+    name: Publish GitHub Release
+    needs: [linux, windows]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v6
+        with:
+          name: linux-x86_64
+          path: release-stage/linux
+      - uses: actions/download-artifact@v6
+        with:
+          name: windows-x64
+          path: release-stage/windows
+      - name: Assemble release assets and checksums
+        run: |
+          mkdir -p release-files
+          find release-stage/windows -type f -name 'NkShawa-Setup.exe' -exec cp {} release-files/ \;
+          find release-stage/windows -type f -name 'NkShawa-Ripple-*-windows-x64.zip' -exec cp {} release-files/ \;
+          find release-stage/linux -type f -name 'NkShawa.AppImage' -exec cp {} release-files/ \;
+          find release-stage/linux -type f -name 'NkShawa-Ripple-*-linux-x86_64.tar.gz' -exec cp {} release-files/ \;
+          ls -la release-files
+          (cd release-files && sha256sum NkShawa-Setup.exe NkShawa-Ripple-*-windows-x64.zip NkShawa.AppImage NkShawa-Ripple-*-linux-x86_64.tar.gz > SHA256SUMS.txt)
+          cat release-files/SHA256SUMS.txt
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          VER="${TAG#v}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-files/* --clobber
+            gh release edit "$TAG" --title "NkShawa Ripple $VER · Orbit" --notes-file RELEASE_NOTES.md --latest
+          else
+            gh release create "$TAG" release-files/* --title "NkShawa Ripple $VER · Orbit" --notes-file RELEASE_NOTES.md --latest
+          fi
