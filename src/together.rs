@@ -104,6 +104,7 @@ pub struct RoomCommand {
 struct Request {
     key: String,
     peer: String,
+    peer_secret: String,
     name: String,
     seq: u64,
     message: String,
@@ -910,6 +911,8 @@ struct Shared {
     host_name: String,
     local_peer: String,
     engine: RoomEngine,
+    chat: RoomChat,
+    peer_secrets: HashMap<String, String>,
 }
 
 pub struct Room {
@@ -917,7 +920,7 @@ pub struct Room {
     pub host: bool,
     data: Arc<Mutex<Shared>>,
     stop: Arc<AtomicBool>,
-    join_info: Option<(SocketAddrV4, String, String, String)>,
+    join_info: Option<(SocketAddrV4, String, String, String, String)>,
 }
 
 impl Drop for Room {
@@ -1049,21 +1052,23 @@ impl Room {
             d.frame.count = d.engine.active_peer_count().max(1);
         }
         let (data, stop) = (room.data.clone(), room.stop.clone());
+        let active_conns = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         thread::Builder::new().name("room-host".into()).spawn(move || {
-            let mut chat = RoomChat::default();
             while !stop.load(Ordering::Acquire) {
                 {
                     let mut d = data.lock().unwrap();
                     let msg = std::mem::take(&mut d.pending);
-                    chat.post(&local, d.seq, &name, &msg);
+                    let seq = d.seq;
+                    d.chat.post(&local, seq, &name, &msg);
                     d.engine.touch_peer(&local, &name, true);
-                    d.engine.prune_peers(&chat);
+                    let chat_snapshot = d.chat.clone();
+                    d.engine.prune_peers(&chat_snapshot);
                     d.frame.count = d.engine.active_peer_count().max(1);
                     if !msg.is_empty() {
-                        d.frame.lines = chat.lines();
+                        d.frame.lines = d.chat.lines();
                     }
                 }
-                let Ok((mut stream, peer)) = listener.accept() else {
+                let Ok((stream, peer)) = listener.accept() else {
                     thread::sleep(Duration::from_millis(25));
                     continue;
                 };
@@ -1072,60 +1077,96 @@ impl Room {
                 {
                     continue;
                 }
-                let Ok(req) = recv::<Request>(&mut stream, 4096) else {
-                    continue;
-                };
-                if req.key != key
-                    || !crate::profile_card::is_valid_profile_id(&req.peer)
-                    || req.peer == local
-                    || !allowed(&req.name, 48)
-                    || !allowed(&req.message, 160)
-                {
+                if active_conns.load(Ordering::Relaxed) >= 16 {
                     continue;
                 }
-                if req.leave {
-                    let ack = {
-                        let mut d = data.lock().unwrap();
-                        d.engine.disconnect_peer(&req.peer);
+                active_conns.fetch_add(1, Ordering::Relaxed);
+                let data_c = data.clone();
+                let stop_c = stop.clone();
+                let key_c = key.clone();
+                let local_c = local.clone();
+                let conns_c = active_conns.clone();
+                let _ = thread::Builder::new().name("room-conn".into()).spawn(move || {
+                    struct ConnGuard(Arc<std::sync::atomic::AtomicUsize>);
+                    impl Drop for ConnGuard {
+                        fn drop(&mut self) {
+                            self.0.fetch_sub(1, Ordering::Relaxed);
+                        }
+                    }
+                    let _guard = ConnGuard(conns_c);
+                    let mut stream = stream;
+                    let Ok(req) = recv::<Request>(&mut stream, 4096) else {
+                        return;
+                    };
+                    if req.key != key_c
+                        || !crate::profile_card::is_valid_profile_id(&req.peer)
+                        || !crate::profile_card::is_valid_profile_id(&req.peer_secret)
+                        || req.peer == local_c
+                        || !allowed(&req.name, 48)
+                        || !allowed(&req.message, 160)
+                    {
+                        return;
+                    }
+                    if req.leave {
+                        let ack = {
+                            let mut d = data_c.lock().unwrap();
+                            match d.peer_secrets.get(&req.peer) {
+                                Some(expected) if expected == &req.peer_secret => {}
+                                _ => return,
+                            }
+                            d.peer_secrets.remove(&req.peer);
+                            d.chat.remove_peer(&req.peer);
+                            d.engine.disconnect_peer(&req.peer);
+                            d.frame.count = d.engine.active_peer_count().max(1);
+                            let mut f = d.frame.clone();
+                            let active = f.count.max(1);
+                            d.engine.populate_frame(&mut f, &req.peer, false, active);
+                            f
+                        };
+                        if !stop_c.load(Ordering::Acquire) {
+                            let _ = send(&mut stream, &ack);
+                        }
+                        return;
+                    }
+                    let frame = {
+                        let mut d = data_c.lock().unwrap();
+                        if d.engine.is_departed(&req.peer) {
+                            return;
+                        }
+                        match d.peer_secrets.get(&req.peer) {
+                            Some(expected) if expected != &req.peer_secret => return,
+                            None => {
+                                d.peer_secrets
+                                    .insert(req.peer.clone(), req.peer_secret.clone());
+                            }
+                            Some(_) => {}
+                        }
+                        d.chat.post(&req.peer, req.seq, &req.name, &req.message);
+                        if !d.chat.contains(&req.peer) {
+                            return;
+                        }
+                        d.engine.touch_peer(&req.peer, &req.name, false);
+                        let chat_snapshot = d.chat.clone();
+                        d.engine.prune_peers(&chat_snapshot);
+                        let receipt = req.cmd.as_ref().map(|cmd| {
+                            d.engine.receive(&req.peer, &req.name, req.cmd_seq, cmd)
+                        });
+                        d.frame.lines = d.chat.lines();
                         d.frame.count = d.engine.active_peer_count().max(1);
                         let mut f = d.frame.clone();
+                        f.receipt = receipt;
                         let active = f.count.max(1);
                         d.engine.populate_frame(&mut f, &req.peer, false, active);
+                        if f.state.playing {
+                            f.state.pos +=
+                                d.source_at.map_or(0., |t| t.elapsed().as_secs_f32().min(1.));
+                        }
                         f
                     };
-                    if !stop.load(Ordering::Acquire) {
-                        let _ = send(&mut stream, &ack);
+                    if !stop_c.load(Ordering::Acquire) {
+                        let _ = send(&mut stream, &frame);
                     }
-                    continue;
-                }
-                if data.lock().unwrap().engine.is_departed(&req.peer) {
-                    continue;
-                }
-                chat.post(&req.peer, req.seq, &req.name, &req.message);
-                if !chat.contains(&req.peer) {
-                    continue;
-                }
-                let frame = {
-                    let mut d = data.lock().unwrap();
-                    d.engine.touch_peer(&req.peer, &req.name, false);
-                    d.engine.prune_peers(&chat);
-                    let receipt = req.cmd.as_ref().map(|cmd| {
-                        d.engine.receive(&req.peer, &req.name, req.cmd_seq, cmd)
-                    });
-                    d.frame.lines = chat.lines();
-                    d.frame.count = d.engine.active_peer_count().max(1);
-                    let mut f = d.frame.clone();
-                    f.receipt = receipt;
-                    let active = f.count.max(1);
-                    d.engine.populate_frame(&mut f, &req.peer, false, active);
-                    if f.state.playing {
-                        f.state.pos += d.source_at.map_or(0., |t| t.elapsed().as_secs_f32().min(1.));
-                    }
-                    f
-                };
-                if !stop.load(Ordering::Acquire) {
-                    let _ = send(&mut stream, &frame);
-                }
+                });
             }
         })?;
         Ok(room)
@@ -1134,8 +1175,15 @@ impl Room {
     pub fn join(invite: &str, name: String) -> io::Result<Self> {
         let (addr, key) = target(invite)?;
         let peer = crate::profile_card::generate_profile_id();
+        let peer_secret = crate::profile_card::generate_profile_id();
         let mut room = Self::empty(invite.trim().into(), false);
-        room.join_info = Some((addr, key.clone(), peer.clone(), name.clone()));
+        room.join_info = Some((
+            addr,
+            key.clone(),
+            peer.clone(),
+            peer_secret.clone(),
+            name.clone(),
+        ));
         let (data, stop) = (room.data.clone(), room.stop.clone());
         thread::Builder::new()
             .name("room-client".into())
@@ -1163,6 +1211,7 @@ impl Room {
                             &Request {
                                 key: key.clone(),
                                 peer: peer.clone(),
+                                peer_secret: peer_secret.clone(),
                                 name: name.clone(),
                                 seq,
                                 message,
@@ -1265,7 +1314,7 @@ impl Room {
     pub fn leave(&self) {
         self.stop.store(true, Ordering::Release);
         if !self.host {
-            if let Some((addr, key, peer, name)) = &self.join_info {
+            if let Some((addr, key, peer, peer_secret, name)) = &self.join_info {
                 if let Ok(mut s) =
                     TcpStream::connect_timeout(&(*addr).into(), Duration::from_millis(150))
                 {
@@ -1276,6 +1325,7 @@ impl Room {
                         &Request {
                             key: key.clone(),
                             peer: peer.clone(),
+                            peer_secret: peer_secret.clone(),
                             name: name.clone(),
                             seq: 0,
                             message: String::new(),
@@ -2318,6 +2368,7 @@ mod tests {
         addr: SocketAddrV4,
         key: String,
         peer: String,
+        peer_secret: String,
         name: String,
         seq: u64,
         cmd_seq: u64,
@@ -2330,6 +2381,7 @@ mod tests {
                 addr,
                 key,
                 peer: crate::profile_card::generate_profile_id(),
+                peer_secret: crate::profile_card::generate_profile_id(),
                 name: name.to_string(),
                 seq: 0,
                 cmd_seq: 0,
@@ -2351,6 +2403,7 @@ mod tests {
                 &Request {
                     key: self.key.clone(),
                     peer: self.peer.clone(),
+                    peer_secret: self.peer_secret.clone(),
                     name: self.name.clone(),
                     seq: self.seq,
                     message: String::new(),
@@ -2374,6 +2427,7 @@ mod tests {
                 &Request {
                     key: self.key.clone(),
                     peer: self.peer.clone(),
+                    peer_secret: self.peer_secret.clone(),
                     name: self.name.clone(),
                     seq: self.seq,
                     message: String::new(),

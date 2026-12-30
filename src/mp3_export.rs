@@ -25,6 +25,11 @@ pub(super) struct Job {
 }
 
 impl Job {
+    pub(super) fn abort_pending_fetch(&self) {
+        let mut slot = self.pending_fetch.lock().unwrap_or_else(|e| e.into_inner());
+        *slot = None;
+    }
+
     pub(super) fn on_fetch_reply(&self, v: &Value) {
         let Some(req) = v["req"].as_u64() else {
             return;
@@ -84,6 +89,9 @@ struct OnlineMeta {
     artist: String,
     album: String,
     art: String,
+    url: String,
+    track_num: usize,
+    track_total: usize,
 }
 
 enum ExportSource {
@@ -275,15 +283,16 @@ impl Drop for Partial {
 }
 
 // Never replace an existing file, even when two library folders have the same names.
-fn publish(part: &Path, folder: &Path, name: &str) -> io::Result<()> {
+fn publish(part: &Path, folder: &Path, name: &str) -> io::Result<String> {
     for i in 1..=9999 {
-        let path = folder.join(if i == 1 {
+        let filename = if i == 1 {
             format!("{name}.mp3")
         } else {
             format!("{name} ({i}).mp3")
-        });
+        };
+        let path = folder.join(&filename);
         match fs::hard_link(part, &path) {
-            Ok(()) => return Ok(()),
+            Ok(()) => return Ok(filename),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(_) => {
                 // FAT/exFAT and cloud-backed folders may not support hard links.
@@ -298,11 +307,22 @@ fn publish(part: &Path, folder: &Path, name: &str) -> io::Result<()> {
                     let _ = fs::remove_file(path);
                     return Err(e);
                 }
-                return Ok(());
+                return Ok(filename);
             }
         }
     }
     Err(io::ErrorKind::AlreadyExists.into())
+}
+
+fn find_ffmpeg() -> PathBuf {
+    let exe_name = if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" };
+    let home = bridge::home();
+    for cand in [home.join(exe_name), home.join("runtime").join(exe_name)] {
+        if cand.is_file() {
+            return cand;
+        }
+    }
+    PathBuf::from(exe_name)
 }
 
 fn run_ffmpeg(
@@ -314,14 +334,7 @@ fn run_ffmpeg(
     copy_audio: bool,
     stop: &AtomicBool,
 ) -> io::Result<()> {
-    let exe = if cfg!(windows) {
-        bridge::home().join("ffmpeg.exe")
-    } else {
-        PathBuf::from("ffmpeg")
-    };
-    if cfg!(windows) && !exe.is_file() {
-        return Err(io::ErrorKind::Unsupported.into());
-    }
+    let exe = find_ffmpeg();
     let mut cmd = Command::new(exe);
     cmd.creation_flags(0x08000000).args([
         "-nostdin",
@@ -372,6 +385,14 @@ fn run_ffmpeg(
         if !m.album.trim().is_empty() {
             cmd.args(["-metadata", &format!("album={}", m.album.trim())]);
         }
+        if m.track_num > 0 {
+            let track_tag = if m.track_total > 1 {
+                format!("track={}/{}", m.track_num, m.track_total)
+            } else {
+                format!("track={}", m.track_num)
+            };
+            cmd.args(["-metadata", &track_tag]);
+        }
     }
     cmd.args(["-f", "mp3"]).arg(dest);
 
@@ -404,7 +425,7 @@ fn run_ffmpeg(
     Ok(())
 }
 
-fn export_file(file: &Path, folder: &Path, stop: &AtomicBool) -> io::Result<()> {
+fn export_file(file: &Path, folder: &Path, stop: &AtomicBool) -> io::Result<String> {
     let source = input_checked(file, false)?;
     let name = folder_component(&file.file_stem().unwrap_or_default().to_string_lossy());
     let format = demuxer(&source).ok_or(io::ErrorKind::InvalidInput)?;
@@ -436,7 +457,7 @@ fn export_online_file(
     folder: &Path,
     meta: &OnlineMeta,
     stop: &AtomicBool,
-) -> io::Result<()> {
+) -> io::Result<String> {
     let source = input_checked(file, true)?;
     let name = track_filename(meta);
     let is_mp3 = demuxer(&source) == Some("mp3");
@@ -449,7 +470,7 @@ fn export_online_file(
     let part = Partial(path);
 
     // Let FFmpeg auto-detect container format because yt-dlp streams can be m4a/webm/opus/mp3.
-    let res = run_ffmpeg(
+    let mut res = run_ffmpeg(
         &source,
         &part.0,
         None,
@@ -458,12 +479,22 @@ fn export_online_file(
         is_mp3,
         stop,
     );
-    let res = if res.is_err() && pic.is_some() && !stop.load(Ordering::Relaxed) {
+    if res.is_err() && is_mp3 && !stop.load(Ordering::Relaxed) {
+        // Some SoundCloud MP3 streams have quirky headers that fail `-c:a copy`; re-encode cleanly.
+        res = run_ffmpeg(
+            &source,
+            &part.0,
+            None,
+            Some(meta),
+            pic.as_deref(),
+            false,
+            stop,
+        );
+    }
+    if res.is_err() && pic.is_some() && !stop.load(Ordering::Relaxed) {
         // Retry without cover artwork in case the cached thumbnail is corrupt or unsupported.
-        run_ffmpeg(&source, &part.0, None, Some(meta), None, is_mp3, stop)
-    } else {
-        res
-    };
+        res = run_ffmpeg(&source, &part.0, None, Some(meta), None, false, stop);
+    }
     if let Err(e) = res {
         if is_mp3 && e.kind() == io::ErrorKind::Unsupported {
             // If FFmpeg is missing and the downloaded stream is already MP3, save raw MP3.
@@ -484,6 +515,7 @@ fn export_online_file(
 
 fn fetch_online_audio(
     vid: &str,
+    art_url: &str,
     req_id: u64,
     bridge_tx: Option<&Sender<Value>>,
     pending_fetch: &FetchSlot,
@@ -493,7 +525,10 @@ fn fetch_online_audio(
         return Ok(hit);
     }
     let Some(tx) = bridge_tx else {
-        return Err(io::ErrorKind::NotConnected.into());
+        return Err(io::Error::new(
+            io::ErrorKind::NotConnected,
+            "Background worker is offline",
+        ));
     };
     let (reply_tx, reply_rx) = channel();
     {
@@ -501,13 +536,15 @@ fn fetch_online_audio(
         *slot = Some((req_id, reply_tx));
     }
     if tx
-        .send(json!({"op": "export_fetch", "id": vid, "req": req_id}))
+        .send(json!({"op": "export_fetch", "id": vid, "req": req_id, "art_url": art_url}))
         .is_err()
     {
         let mut slot = pending_fetch.lock().unwrap_or_else(|e| e.into_inner());
         *slot = None;
         return Err(io::ErrorKind::BrokenPipe.into());
     }
+    let started = std::time::Instant::now();
+    const FETCH_TIMEOUT: Duration = Duration::from_secs(180);
     loop {
         if stop.load(Ordering::Relaxed) {
             let _ = tx.send(json!({"op": "export_cancel"}));
@@ -515,12 +552,20 @@ fn fetch_online_audio(
             *slot = None;
             return Err(io::ErrorKind::Interrupted.into());
         }
+        if started.elapsed() >= FETCH_TIMEOUT {
+            let _ = tx.send(json!({"op": "export_cancel"}));
+            let mut slot = pending_fetch.lock().unwrap_or_else(|e| e.into_inner());
+            if slot.as_ref().is_some_and(|(id, _)| *id == req_id) {
+                *slot = None;
+            }
+            return Err(io::ErrorKind::TimedOut.into());
+        }
         match reply_rx.recv_timeout(Duration::from_millis(60)) {
             Ok(Ok(path)) => return Ok(path),
             Ok(Err(msg)) if msg == "cancelled" => {
                 return Err(io::ErrorKind::Interrupted.into());
             }
-            Ok(Err(_)) => return Err(io::ErrorKind::Other.into()),
+            Ok(Err(msg)) => return Err(io::Error::new(io::ErrorKind::Other, msg)),
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
                 return Err(io::ErrorKind::BrokenPipe.into());
@@ -564,6 +609,7 @@ impl Player {
             );
             return;
         };
+        let group_title = group.map(str::to_owned);
         if let Some(title) = group {
             folder.push(folder_component(title));
         }
@@ -577,12 +623,20 @@ impl Player {
                     sources.push(ExportSource::Local(PathBuf::from(local)));
                 }
             } else if is_downloadable_track(t) && seen_online.insert(t.id.clone()) {
+                let track_num = sources.len() + 1;
                 sources.push(ExportSource::Online(OnlineMeta {
                     id: t.id.clone(),
                     title: t.title.clone(),
                     artist: t.artist.clone(),
-                    album: t.album.clone(),
+                    album: if !t.album.trim().is_empty() {
+                        t.album.clone()
+                    } else {
+                        group_title.clone().unwrap_or_default()
+                    },
                     art: t.art.clone(),
+                    url: t.url.clone(),
+                    track_num,
+                    track_total: total,
                 }));
             }
         }
@@ -667,12 +721,15 @@ impl Player {
             let mut saved = 0;
             let mut failed = 0;
             let mut missing_encoder = false;
+            let mut last_err = String::new();
+            let mut exported_entries: Vec<(String, String)> = Vec::new();
+            let mut folder_cover_written = false;
             let count = sources.len().max(1);
             for (index, item) in sources.into_iter().enumerate() {
                 if stop.load(Ordering::Relaxed) {
                     break;
                 }
-                let result = match item {
+                let (display_label, art_key, result) = match item {
                     ExportSource::Local(path) => {
                         let label = path
                             .file_stem()
@@ -687,7 +744,9 @@ impl Player {
                         let _ = weak.upgrade_in_event_loop(move |w| {
                             w.set_mp3_status(status.into());
                         });
-                        fs::create_dir_all(&folder).and_then(|_| export_file(&path, &folder, &stop))
+                        let res = fs::create_dir_all(&folder)
+                            .and_then(|_| export_file(&path, &folder, &stop));
+                        (label, String::new(), res)
                     }
                     ExportSource::Online(meta) => {
                         let label = track_filename(&meta);
@@ -700,8 +759,9 @@ impl Player {
                             w.set_mp3_status(dl_status.into());
                         });
                         let req_id = req_base + index as u64;
-                        match fetch_online_audio(
+                        let res = match fetch_online_audio(
                             &meta.id,
+                            &meta.url,
                             req_id,
                             bridge_tx.as_ref(),
                             &pending_fetch,
@@ -720,14 +780,30 @@ impl Player {
                                     .and_then(|_| export_online_file(&audio_path, &folder, &meta, &stop))
                             }
                             Err(e) => Err(e),
-                        }
+                        };
+                        (label, meta.art, res)
                     }
                 };
                 match result {
-                    Ok(()) => saved += 1,
+                    Ok(filename) => {
+                        saved += 1;
+                        exported_entries.push((display_label, filename));
+                        if group_title.is_some() && !folder_cover_written {
+                            if let Some(pic) = cover_path(&art_key) {
+                                let cover_dest = folder.join("cover.jpg");
+                                if !cover_dest.exists() && fs::copy(&pic, &cover_dest).is_ok() {
+                                    folder_cover_written = true;
+                                }
+                            }
+                        }
+                    }
                     Err(e) if e.kind() == io::ErrorKind::Interrupted => break,
                     Err(e) => {
                         missing_encoder |= e.kind() == io::ErrorKind::Unsupported;
+                        let msg = e.to_string();
+                        if !msg.is_empty() {
+                            last_err = msg;
+                        }
                         failed += 1;
                     }
                 }
@@ -736,7 +812,18 @@ impl Player {
                     w.set_mp3_status(format!("{} / {count}", index + 1).into());
                 });
             }
+            if let Some(title) = group_title.as_deref() {
+                if !exported_entries.is_empty() {
+                    let mut m3u = String::from("#EXTM3U\n");
+                    for (label, filename) in &exported_entries {
+                        m3u.push_str(&format!("#EXTINF:-1,{label}\n{filename}\n"));
+                    }
+                    let m3u_path = folder.join(format!("{}.m3u8", folder_component(title)));
+                    let _ = fs::write(m3u_path, m3u.as_bytes());
+                }
+            }
             let denom = total.max(saved + failed);
+            let short_err: String = last_err.chars().take(72).collect();
             let text = if missing_encoder {
                 if uk {
                     format!("Потрібен FFmpeg · Збережено {saved}/{denom}")
@@ -748,6 +835,12 @@ impl Player {
                     format!("Зупинено · Збережено {saved}/{denom}")
                 } else {
                     format!("Stopped · Saved {saved}/{denom}")
+                }
+            } else if failed > 0 && saved == 0 && !short_err.is_empty() {
+                if uk {
+                    format!("Помилка експорту: {short_err}")
+                } else {
+                    format!("Export failed: {short_err}")
                 }
             } else if failed > 0 {
                 if uk {
@@ -793,6 +886,9 @@ mod tests {
             artist: "Rick:Astley".into(),
             album: "".into(),
             art: "".into(),
+            url: "".into(),
+            track_num: 1,
+            track_total: 1,
         };
         assert_eq!(track_filename(&meta), "Rick_Astley - Never _ Gonna");
     }

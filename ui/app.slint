@@ -169,7 +169,7 @@ export component App inherits Window {
         : release-state==6 ? (dirty-text ? (uk ? "Спершу збережи текст" : "Save your lyrics first") : Words.t("Verified update ready"))
         : release-state==7 ? (uk ? "Встановлення…" : "Installing…")
         : release-state==8 ? (uk ? "Для автооновлень потрібен AppImage" : "Use AppImage for automatic updates")
-        : "NkShawa 10.0.0";
+        : "NkShawa 10.1.0";
     in-out property <int> release-state;
     in-out property <int> quality-slot:2;
     in-out property <string> output-name;
@@ -2019,7 +2019,7 @@ if box.kind>=8 && content.shelf>=0:rack:=Rectangle{
             names:[Words.t("Sort library"),Words.t("Smart playlist"),Words.t("Taste Match")];
             choose(i)=>{root.launch-lens(i==0 ? 1 : i==1 ? 2 : 7,self.absolute-position.x + self.width*(i + 0.5)/3,self.absolute-position.y + self.height/2);}
         }
-        if root.share-url!="":Btn{x:parent.width - (root.has-tracks ? 334px : 153px);y:12px;glyph:@image-url("../assets/arrow.svg");hint:Words.t("Copy playlist link");hit=>{root.launch-lens(1,self.absolute-position.x + self.width*0.5,self.absolute-position.y + self.height/2);}}
+        if root.share-url!="":Btn{x:parent.width - (root.has-tracks ? (root.page==5 && (root.context-kind=="album" || root.context-kind=="playlist" || root.personal) ? 390px : 334px) : 153px) - (root.cloud-list ? 106px : 0px);y:12px;glyph:@image-url("../assets/arrow.svg");hint:Words.t("Copy playlist link");hit=>{root.launch-lens(1,self.absolute-position.x + self.width*0.5,self.absolute-position.y + self.height/2);}}
         if root.page==3:LiquidChoice{
             x:0;y:79px;width:root.span;height:44px;
             property <[string]> keys:["library","saved","songs","likes","uploads","history"];
@@ -3405,7 +3405,7 @@ if box.kind>=8 && content.shelf>=0:rack:=Rectangle{
                 LiquidChoice{height:42px;names:["◐ 70%","◐ 85%","◐ 100%"];index:root.island-alpha;choose(i)=>{root.island-action("alpha",i);}}
                 Option{label:root.uk ? "Показувати при згортанні" : "Show when minimized";checked:root.island-auto;hit=>{root.island-action("auto",0);}}
                 Option{label:root.uk ? "Пропускати кліки наскрізь" : "Pass clicks through";checked:root.island-pass;hit=>{root.island-action("pass",0);}}
-                if root.windows-integration:FilterField{label:root.uk ? "Ховати в іграх · game.exe, … · Enter" : "Hide in games · game.exe, … · Enter";value<=>root.island-games;submit=>{root.island-action("games",0);}}
+                if root.windows-integration:FilterField{label:root.uk ? "Ховати в іграх" : "Hide in games";value<=>root.island-games;submit=>{root.island-action("games",0);}}
                 PageEditor {motion:root.motion;height:510px;uk:root.uk;ink:Skin.ink;accent:Skin.accent;
                     modes:root.page-modes;order:root.home-order;hidden:root.home-hidden;
                     mode(page,value)=>{root.act("layout-mode",page*3 + value);}
@@ -3675,10 +3675,11 @@ if box.kind>=8 && content.shelf>=0:rack:=Rectangle{
 
             // Manual fix editor bar when editing a row
             if root.uimp-edit-idx>=0:Glass{x:24px;y:214px;width:parent.width - 48px;height:52px;border-radius:18px;
-                Entry{x:12px;width:(parent.width - 150px)*0.34;height:parent.height;single-line:true;vertical-alignment:center;color:Skin.ink;text <=> root.uimp-fix-title;}
-                Entry{x:20px + (parent.width - 150px)*0.34;width:(parent.width - 150px)*0.30;height:parent.height;single-line:true;vertical-alignment:center;color:Skin.ink;text <=> root.uimp-fix-artist;}
-                Entry{x:28px + (parent.width - 150px)*0.64;width:(parent.width - 150px)*0.36;height:parent.height;single-line:true;vertical-alignment:center;color:Skin.ink;text <=> root.uimp-fix-id;accepted=>{root.act("uimp-save-fix",0);}}
-                Btn{x:parent.width - 108px;y:6px;width:100px;height:40px;active:true;caption:Words.t("Save");hit=>{root.act("uimp-save-fix",0);}}
+                Entry{x:12px;width:(parent.width - 196px)*0.34;height:parent.height;single-line:true;vertical-alignment:center;color:Skin.ink;text <=> root.uimp-fix-title;}
+                Entry{x:20px + (parent.width - 196px)*0.34;width:(parent.width - 196px)*0.30;height:parent.height;single-line:true;vertical-alignment:center;color:Skin.ink;text <=> root.uimp-fix-artist;}
+                Entry{x:28px + (parent.width - 196px)*0.64;width:(parent.width - 196px)*0.36;height:parent.height;single-line:true;vertical-alignment:center;color:Skin.ink;text <=> root.uimp-fix-id;accepted=>{root.act("uimp-save-fix",0);}}
+                Btn{x:parent.width - 154px;y:6px;width:100px;height:40px;active:true;caption:Words.t("Save");hit=>{root.act("uimp-save-fix",0);}}
+                Btn{x:parent.width - 48px;y:6px;width:40px;height:40px;glyph:@image-url("../assets/cross.svg");hint:Words.t("Cancel");hit=>{root.uimp-edit-idx=-1;}}
             }
 
             // Preview rows list
@@ -4022,12 +4023,12 @@ if box.kind>=8 && content.shelf>=0:rack:=Rectangle{
             LiquidChoice{x:26px;y:83px;width:558px;height:52px;
                 names:[Words.t("Songs"),Words.t("Artists"),Words.t("Albums"),Words.t("Playlists")];
                 index:root.kind-filter;choose(i)=>{root.kind-filter=i;name-input.focus();}}
-            name-input:=FilterField{x:26px;y:155px;width:558px;
+            name-input:=FilterField{x:26px;y:155px;width:558px;local-escape:true;
                 label:Words.t(root.kind-filter==1 ? "Artist" : root.kind-filter==2 ? "Album" : root.kind-filter==3 ? "Playlist" : "Song title");
                 value <=> root.name-filter;submit=>{root.run-advanced();}cancel=>{root.close-advanced();}}
-            if root.kind-filter==0 || root.kind-filter==2:FilterField{x:26px;y:221px;width:558px;label:Words.t("Artist");value <=> root.by-filter;
+            if root.kind-filter==0 || root.kind-filter==2:FilterField{x:26px;y:221px;width:558px;local-escape:true;label:Words.t("Artist");value <=> root.by-filter;
                 submit=>{root.run-advanced();}cancel=>{root.close-advanced();}}
-            if root.kind-filter==0:FilterField{x:26px;y:287px;width:558px;label:Words.t("Album");value <=> root.album-filter;
+            if root.kind-filter==0:FilterField{x:26px;y:287px;width:558px;local-escape:true;label:Words.t("Album");value <=> root.album-filter;
                 submit=>{root.run-advanced();}cancel=>{root.close-advanced();}}
             Btn{x:26px;y:parent.height - 70px;width:144px;caption:Words.t("Reset");hit=>{root.name-filter="";root.by-filter="";root.album-filter="";name-input.focus();}}
             Btn{x:388px;y:parent.height - 70px;width:196px;glyph:@image-url("../assets/search.svg");active:true;

@@ -24,14 +24,14 @@ const MAX_NAME_CHARS: usize = 24;
 const RATE_WINDOW: Duration = Duration::from_secs(5);
 const MAX_MSGS_PER_WINDOW: usize = 5;
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct PeerState {
     last_seen: Instant,
     last_seq: u64,
     recent_posts: VecDeque<Instant>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct RoomChat {
     peers: HashMap<String, PeerState>,
     lines: VecDeque<String>,
@@ -153,6 +153,12 @@ impl RoomChat {
 
     pub(crate) fn contains(&self, id: &str) -> bool {
         self.peers.contains_key(id)
+    }
+
+    pub(crate) fn remove_peer(&mut self, id: &str) {
+        if let Some(clean) = Self::clean_peer_id(id) {
+            self.peers.remove(clean);
+        }
     }
 
     pub fn count(&self) -> usize {

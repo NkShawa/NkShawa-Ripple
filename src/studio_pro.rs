@@ -224,6 +224,14 @@ impl StudioProBank {
         Ok(())
     }
 
+    pub fn delete_custom_preset(&mut self, name: &str) -> bool {
+        let removed = self.custom_presets.remove(name).is_some();
+        if removed && self.active_name == name {
+            self.active_name = "Flat".to_string();
+        }
+        removed
+    }
+
     pub fn bind_device_preset(&mut self, device_name: &str, preset_name: &str) -> Result<(), String> {
         let dev = clean_name(device_name, 80);
         let preset = clean_name(preset_name, 36);

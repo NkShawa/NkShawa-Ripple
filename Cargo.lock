@@ -2717,7 +2717,7 @@ dependencies = [
 
 [[package]]
 name = "nkshawa-native"
-version = "10.0.0"
+version = "10.1.0"
 dependencies = [
  "chrono",
  "discord-rich-presence",

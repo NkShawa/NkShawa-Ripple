@@ -84,6 +84,7 @@ export component WaveInput inherits Glass {
 }
 export component FilterField inherits Glass {
     in property <string> label;
+    in property <bool> local-escape: false;
     in-out property <string> value;
     callback submit();
     callback cancel();
@@ -91,7 +92,7 @@ export component FilterField inherits Glass {
     border-color:edit.has-focus ? Skin.accent : Skin.line;
     Label{x:16px;width:140px;text:root.label;font-size:14px;font-weight:650;}
     edit:=Entry{x:160px;width:parent.width - 206px;single-line:true;vertical-alignment:center;color:Skin.ink;
-        text <=> root.value;accepted=>{root.submit();}local-escape:true;escape-pressed=>{root.cancel();}}
+        text <=> root.value;accepted=>{root.submit();}local-escape:root.local-escape;escape-pressed=>{root.cancel();}}
     if root.value!="":Btn{x:parent.width - 42px;plain:true;width:34px;height:34px;size:14px;glyph:@image-url("../assets/cross.svg");hit=>{root.value="";edit.focus();}}
     forward-focus:edit;
 }

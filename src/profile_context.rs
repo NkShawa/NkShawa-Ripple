@@ -27,7 +27,16 @@ impl Player {
         let mut genre_scores: HashMap<String, (String, u32)> = HashMap::new();
 
         let add_score = |map: &mut HashMap<String, (String, u32)>, raw: &str, weight: u32| {
-            let clean = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+            let clean: String = raw
+                .chars()
+                .filter(|c| !c.is_control())
+                .collect::<String>()
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .chars()
+                .take(160)
+                .collect();
             if clean.is_empty() || clean.contains("://") || profile_card::has_local_path_hint(&clean) {
                 return;
             }

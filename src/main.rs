@@ -630,7 +630,7 @@ impl Player {
         }
         let base = bridge::base();
         for dir in [base.join("Offline"), base.join("AudioCache")] {
-            for ext in ["m4a", "mp3", "ogg", "aac", "wav"] {
+            for ext in ["m4a", "mp3", "ogg", "opus", "aac", "wav", "webm"] {
                 let p = dir.join(format!("{}.{ext}", t.id));
                 if p.metadata().is_ok_and(|m| m.is_file() && m.len() > 8192) {
                     return Some(p.to_string_lossy().into_owned());
@@ -1287,7 +1287,6 @@ impl Player {
         }) {
             return;
         }
-        self.completed(w);
         let prev = self.deck.take().unwrap();
         self.start_quiet = true;
         self.next(w, true);
@@ -1420,6 +1419,7 @@ impl Player {
             return;
         }
         let t = self.current();
+        self.advance = false;
         self.flow_playback_started();
         if let Some(path) = self.path(&t).or_else(|| self.cached_stream(&t)) {
             self.epoch += 1;
@@ -1430,7 +1430,18 @@ impl Player {
             self.prefetch_next(w);
             return;
         }
-        if t.kind == "song" && t.id.len() == 11 {
+        if t.kind == "song" && (t.id.len() == 11 || t.id.starts_with("sc_")) {
+            if self.net.is_none() {
+                self.note(
+                    w,
+                    if self.cfg.language == "uk" {
+                        "Модуль YouTube Music зупинився. Повторити можна в налаштуваннях."
+                    } else {
+                        "YouTube Music worker is offline. You can retry in settings."
+                    },
+                );
+                return;
+            }
             self.epoch += 1;
             self.play_at = Instant::now();
             w.set_buffering(true);
@@ -1840,7 +1851,9 @@ impl Player {
                     if w.get_repeat_all() && self.cfg.queue.last().is_some_and(|q|q.id==t.id && q.kind==t.kind){
                         self.cfg.take_upcoming(self.cfg.queue.len()-1);
                     }
-                    self.enqueue(self.current(), true);
+                    if let Some(cur) = self.cfg.current.clone().filter(Item::track) {
+                        self.enqueue(cur, true);
+                    }
                     self.shift_queue(w,0,true);
                     self.commit_queue(w);
                     let play = self.playable_track(&t);
@@ -2575,7 +2588,35 @@ impl Player {
         self.render_queue(w)
     }
 
+    fn open_track_artist(&mut self, w: &App, t: Item) {
+        w.set_picking(-1);
+        let id = self.linked(&t).unwrap_or_default().artist_id;
+        let (mode, target_id, name) = if id.is_empty() {
+            ("search", t.artist.clone(), t.artist)
+        } else {
+            ("artist", id, t.artist)
+        };
+        if !target_id.is_empty() {
+            self.change(
+                w,
+                View {
+                    page: 4,
+                    tab: w.get_tab(),
+                    kind: mode.into(),
+                    combined: mode == "search",
+                    catalog: Some(w.get_catalog()),
+                    id: target_id,
+                    name,
+                    ..Default::default()
+                },
+                true,
+                false,
+            );
+        }
+    }
+
     fn hot_reload_workers(&mut self, w: &App, notify: bool) {
+        self.export.abort_pending_fetch();
         let generation = self.net_gen.wrapping_add(1);
         match bridge::Bridge::start(self.post.clone(), generation) {
             Ok(next) => {
@@ -2879,6 +2920,7 @@ impl Player {
                     return;
                 }
                 self.net = None;
+                self.export.abort_pending_fetch();
                 w.set_account_ready(false);
                 self.library_pending = false;
                 self.recovery.library.reset();
@@ -2938,8 +2980,10 @@ impl Player {
                             .collect();
                         rows.retain(|t| t.kind == "song" && seen.insert(t.id.clone()));
                         if rows.iter().any(|t| self.playable_track(t)) {
+                            self.discard_undo(w);
                             self.cfg.extend_upcoming(rows);
                             self.render_queue(w);
+                            self.prefetch_next(w);
                             self.save();
                         } else {
                             self.queue_fluid
@@ -2949,8 +2993,9 @@ impl Player {
                     return;
                 }
                 if seq == self.radio {
+                    let adv = std::mem::take(&mut self.advance);
                     if err || rows.is_empty() {
-                        if self.advance {
+                        if adv {
                             let _ = self.queue_fluid.finish_queue_empty_wait(Instant::now());
                         }
                         self.note(w, "Радіо зараз недоступне.");
@@ -2960,18 +3005,19 @@ impl Player {
                     rows.retain(|t|t.kind=="song" && seen.insert(t.id.clone()));
                     let has = rows.iter().any(|t| self.playable_track(t));
                     let n = rows.len();
-                    if self.advance && !has {
+                    if adv && !has {
                         let _ = self.queue_fluid.finish_queue_empty_wait(Instant::now());
                         self.note(w, "У рекомендаціях немає доступних пісень.");
                         return;
                     }
-                    if self.advance {
+                    if adv {
                         let _ = self.queue_fluid.finish_queue_empty_wait(Instant::now());
                     }
+                    self.discard_undo(w);
                     self.cfg.extend_upcoming(rows);
                     self.commit_queue(w);
                     self.note(w, &format!("Додано в чергу · {n}"));
-                    if self.advance {
+                    if adv {
                         self.next(w, true)
                     }
                 }

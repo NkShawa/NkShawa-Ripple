@@ -383,7 +383,7 @@ pub fn bind(w: &crate::App, card: ProfileCard) {
                             w.set_friend_albums(album_rows(&friend_card.pinned_albums));
                             w.set_friend_taste_headline(cmp.headline.into());
                             w.set_friend_taste_detail(cmp.summary.into());
-                            w.set_friend_taste_pct(if cmp.comparable {
+                            w.set_friend_taste_pct(if cmp.comparable && cmp.score_pct > 0 {
                                 cmp.score_pct as i32
                             } else {
                                 -1

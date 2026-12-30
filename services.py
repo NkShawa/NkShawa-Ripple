@@ -376,18 +376,20 @@ def catalog_search(kind, term):
                 pic = e.get('thumbnail') or (thumbs[-1].get('url') if thumbs and isinstance(thumbs[-1], dict) else '')
                 if pic and '-large.' in pic:
                     pic = pic.replace('-large.', '-t500x500.')
-                add_sc_song(e.get('url') or e.get('webpage_url') or e.get('id'),
+                add_sc_song(e.get('webpage_url') or e.get('url') or e.get('id'),
                             e.get('title'), e.get('uploader') or e.get('channel'),
                             int(float(e.get('duration') or 0) * 1000), pic)
         try:
-            if len(sc_index) > 20000:
-                keys = list(sc_index.keys())[-15000:]
-                sc_index = {k: sc_index[k] for k in keys}
-            encoded_idx = json.dumps(sc_index, ensure_ascii=False)
-            for target_idx in (sc_idx_durable, sc_idx_path):
-                tmp_idx = target_idx.with_suffix('.tmp')
-                tmp_idx.write_text(encoded_idx, encoding='utf-8')
-                tmp_idx.replace(target_idx)
+            with lock:
+                if len(sc_index) > 20000:
+                    keys = list(sc_index.keys())[-15000:]
+                    sc_index = {k: sc_index[k] for k in keys}
+                encoded_idx = json.dumps(sc_index, ensure_ascii=False)
+                suffix = f'.{os.getpid()}.{threading.get_ident()}.tmp'
+                for target_idx in (sc_idx_durable, sc_idx_path):
+                    tmp_idx = target_idx.with_name(target_idx.name + suffix)
+                    tmp_idx.write_text(encoded_idx, encoding='utf-8')
+                    tmp_idx.replace(target_idx)
         except OSError:
             pass
     return list(rows.values())

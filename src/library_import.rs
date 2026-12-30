@@ -357,15 +357,28 @@ fn parse_csv(text: &str) -> Vec<ParsedEntry> {
         .into_iter()
         .map(|h| h.to_ascii_lowercase())
         .collect();
-    let col = |names: &[&str]| -> Option<usize> {
-        headers.iter().position(|h| names.iter().any(|n| h.contains(n)))
+    let col = |names: &[&str], exclude: &[&str]| -> Option<usize> {
+        for &n in names {
+            if let Some(pos) = headers.iter().position(|h| h == n) {
+                return Some(pos);
+            }
+        }
+        for &n in names {
+            if let Some(pos) = headers
+                .iter()
+                .position(|h| h.contains(n) && !exclude.iter().any(|ex| h.contains(ex)))
+            {
+                return Some(pos);
+            }
+        }
+        None
     };
 
-    let idx_title = col(&["track name", "title", "song", "name"]);
-    let idx_artist = col(&["artist name", "artist", "creator", "author"]);
-    let idx_album = col(&["album name", "album"]);
-    let idx_url = col(&["track uri", "url", "link", "href", "spotify uri"]);
-    let idx_dur = col(&["duration", "length", "ms"]);
+    let idx_title = col(&["track name", "title", "song", "name"], &["artist", "album", "playlist", "creator", "author"]);
+    let idx_artist = col(&["artist name", "artist", "creator", "author"], &[]);
+    let idx_album = col(&["album name", "album"], &[]);
+    let idx_url = col(&["track uri", "url", "link", "href", "spotify uri"], &[]);
+    let idx_dur = col(&["duration", "length", "ms"], &[]);
     let Some(t_col) = idx_title else {
         return Vec::new();
     };

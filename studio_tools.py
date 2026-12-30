@@ -58,11 +58,16 @@ def entries(path):
         else:
             data = json.load(f)
             if isinstance(data, dict):
-                data = data.get("playlists", [data])
+                data = data.get("playlists") or [data]
+            if not isinstance(data, list):
+                return
         for obj in data:
             if not isinstance(obj, dict):
                 continue
-            for row in obj.get("items", [obj]):
+            items = obj.get("items")
+            if not isinstance(items, list):
+                items = [obj]
+            for row in items:
                 if not isinstance(row, dict):
                     continue
                 row = row.get("track", row.get("item", row))
@@ -83,16 +88,17 @@ def match(yt, title, artist):
     for result in yt.search(f"{title} {artist}", filter="songs", limit=6):
         if norm(result.get("title") or "") != norm(title):
             continue
-        people = result.get("artists") or []
+        people = [p for p in (result.get("artists") or []) if isinstance(p, dict)]
         names = [p.get("name") or "" for p in people]
-        if norm(artist) not in [norm(x) for x in names + [", ".join(names)]]:
+        if not norm(artist) or norm(artist) not in [norm(x) for x in names + [", ".join(names)]]:
             continue
         vid = result.get("videoId")
         if not vid or len(vid) != 11:
             continue
-        url = (result.get("thumbnails") or [{}])[-1].get("url") or ""
+        thumbs = result.get("thumbnails") or [{}]
+        url = (thumbs[-1] if isinstance(thumbs[-1], dict) else {}).get("url") or ""
         return dict(id=vid, title=result["title"], artist=", ".join(names), kind="song",
-                    artist_id=people[0].get("id") or "", album=(result.get("album") or {}).get("name") or "",
+                    artist_id=(people[0].get("id") or "") if people else "", album=(result.get("album") or {}).get("name") or "",
                     duration=int(result.get("duration_seconds") or 0), url=url,
                     art=hashlib.sha256(url.encode()).hexdigest()[:36] if url else "")
 

@@ -167,17 +167,34 @@ impl SyncManager {
         let shared = self.shared.clone();
         let token = code.clone();
         let host_clone = host.clone();
+        let live_flag = live.clone();
+        let active_conns = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         std::thread::spawn(move || {
             let started = Instant::now();
-            while live.load(Ordering::Relaxed) && started.elapsed() < SESSION_TTL {
+            while live_flag.load(Ordering::Relaxed) && started.elapsed() < SESSION_TTL {
                 if let Ok((stream, std::net::SocketAddr::V4(addr))) = listener.accept() {
-                    if addr.ip().is_private() {
-                        handle_conn(stream, &host_clone, &token, &shared);
+                    if addr.ip().is_private() && active_conns.load(Ordering::Relaxed) < 4 {
+                        active_conns.fetch_add(1, Ordering::Relaxed);
+                        let host_c = host_clone.clone();
+                        let token_c = token.clone();
+                        let shared_c = shared.clone();
+                        let live_c = live_flag.clone();
+                        let conns_c = active_conns.clone();
+                        let _ = std::thread::spawn(move || {
+                            struct Guard(Arc<std::sync::atomic::AtomicUsize>);
+                            impl Drop for Guard {
+                                fn drop(&mut self) {
+                                    self.0.fetch_sub(1, Ordering::Relaxed);
+                                }
+                            }
+                            let _g = Guard(conns_c);
+                            handle_conn(stream, &host_c, &token_c, &shared_c, &live_c);
+                        });
                     }
                 }
                 std::thread::sleep(Duration::from_millis(60));
             }
-            live.store(false, Ordering::Relaxed);
+            live_flag.store(false, Ordering::Relaxed);
         });
 
         Ok(SyncSessionInfo {
@@ -225,6 +242,7 @@ fn handle_conn(
     host: &str,
     token: &str,
     shared: &Arc<Mutex<SharedSyncState>>,
+    live: &Arc<AtomicBool>,
 ) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
@@ -232,6 +250,7 @@ fn handle_conn(
     let mut chunk = [0u8; 4096];
     let mut header_end = None;
     let mut content_len = 0usize;
+    let mut method_path: Option<(String, String)> = None;
 
     while buf.len() < MAX_BODY_BYTES + 8192 {
         match stream.read(&mut chunk) {
@@ -239,20 +258,47 @@ fn handle_conn(
             Ok(n) => {
                 buf.extend_from_slice(&chunk[..n]);
                 if header_end.is_none() {
+                    if buf.len() > 8192 {
+                        return;
+                    }
                     if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
                         header_end = Some(pos + 4);
                         let head = String::from_utf8_lossy(&buf[..pos]);
-                        for line in head.lines() {
-                            if let Some((k, v)) = line.split_once(':') {
-                                if k.eq_ignore_ascii_case("content-length") {
-                                    content_len = v.trim().parse().unwrap_or(0);
-                                }
-                            }
+                        let mut lines = head.split("\r\n");
+                        let Some(req_line) = lines.next() else {
+                            return;
+                        };
+                        let mut parts = req_line.split_whitespace();
+                        let (Some(m), Some(p)) = (parts.next(), parts.next()) else {
+                            return;
+                        };
+                        let fields: Vec<_> = lines.filter_map(|l| l.split_once(':')).collect();
+                        let hdr = |key: &str| {
+                            fields
+                                .iter()
+                                .find(|(k, _)| k.eq_ignore_ascii_case(key))
+                                .map(|(_, v)| v.trim())
+                        };
+                        if hdr("host") != Some(host)
+                            || !hdr("x-nkshawa-sync")
+                                .is_some_and(|t| constant_time_eq(t, token))
+                        {
+                            let _ = write!(
+                                stream,
+                                "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                            );
+                            return;
                         }
+                        if let Some(cl) = hdr("content-length") {
+                            content_len = cl.parse().unwrap_or(0);
+                        }
+                        method_path = Some((m.to_string(), p.to_string()));
                     }
                 }
                 if let Some(he) = header_end {
-                    if content_len>MAX_BODY_BYTES{return}
+                    if content_len > MAX_BODY_BYTES {
+                        return;
+                    }
                     if buf.len() >= he + content_len {
                         break;
                     }
@@ -261,32 +307,14 @@ fn handle_conn(
         }
     }
 
-    let Some(he) = header_end else {
+    let (Some(he), Some((method, path))) = (header_end, method_path) else {
         return;
     };
-    let head = String::from_utf8_lossy(&buf[..he - 4]);
-    let mut lines = head.split("\r\n");
-    let Some(req_line) = lines.next() else {
-        return;
-    };
-    let mut parts = req_line.split_whitespace();
-    let (Some(method), Some(path)) = (parts.next(), parts.next()) else {
-        return;
-    };
-    let fields: Vec<_> = lines.filter_map(|l| l.split_once(':')).collect();
-    let hdr = |key: &str| {
-        fields
-            .iter()
-            .find(|(k, _)| k.eq_ignore_ascii_case(key))
-            .map(|(_, v)| v.trim())
-    };
-
-    if hdr("host") != Some(host) || !hdr("x-nkshawa-sync").is_some_and(|t| constant_time_eq(t, token)) {
-        let _ = write!(stream, "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    if !live.load(Ordering::Relaxed) {
         return;
     }
 
-    match (method, path) {
+    match (method.as_str(), path.as_str()) {
         ("GET", "/sync/export") => {
             let body = shared
                 .lock()
@@ -436,6 +464,7 @@ pub fn pull(pair:&str)->Result<crate::backup::BackupEnvelope,String>{
     let timeout=Duration::from_secs(5);
     let mut conn=TcpStream::connect_timeout(&addr.into(),timeout).map_err(|e|e.to_string())?;
     conn.set_read_timeout(Some(timeout)).map_err(|e|e.to_string())?;
+    conn.set_write_timeout(Some(timeout)).map_err(|e|e.to_string())?;
     write!(conn,"GET /sync/export HTTP/1.1\r\nHost: {addr}\r\nX-NkShawa-Sync: {code}\r\nConnection: close\r\n\r\n").map_err(|e|e.to_string())?;
     let mut msg=Vec::new();
     conn.take((MAX_BODY_BYTES+1024) as u64).read_to_end(&mut msg).map_err(|e|e.to_string())?;

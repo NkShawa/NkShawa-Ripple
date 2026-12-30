@@ -386,21 +386,24 @@ def main():
         if not target or (kind == "live" and version(number) <= version(effective_current(current, folder))):
             print("current")
             return
+        root = pathlib.Path(sys.executable).parent.parent
+        can_live = os.name == "nt" and not os.environ.get("APPIMAGE")
         if action == "live-check":
-            if kind == "live":
+            if kind == "live" and can_live:
                 print("live", number, target[2])
             elif os.name != "nt" and not os.environ.get("APPIMAGE"):
                 print("portable", number)
             else:
                 print("available", number, target[2])
             return
+        if not can_live:
+            raise PermissionError("live update is not supported on read-only Linux bundles")
         if kind != "live" or (expected, pin) != (number, target[2]):
             raise ValueError("release changed")
         path = folder / number / target[0]
         if not verified(path, target):
             with urllib.request.urlopen(target[1], timeout=40) as stream:
                 stage(path.parent, target, stream)
-        root = pathlib.Path(sys.executable).parent.parent
         apply_live_bundle(path, root, state_dir=folder.parent / "Live", tag=number)
         print("hot-applied", number)
         return

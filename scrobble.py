@@ -255,8 +255,10 @@ class Scrobbler:
             self.unlinking['lb'].clear()
             return 'Connected · starts with the next song'
         if action in ('fm-off', 'lb-off'):
-            self.update(action[:2], None)
-            self.unlinking[action[:2]].clear()
+            try:
+                self.update(action[:2], None)
+            finally:
+                self.unlinking[action[:2]].clear()
             return 'Disconnected'
         if action == 'toggle':
             self.update(None, None)
@@ -296,8 +298,10 @@ class Scrobbler:
             if name not in self.state or self.retry_at.get(name, 0) > time.monotonic():
                 continue
             for entry in [r for r in queue if r['to'] == name][:8]:
-                if self.private.is_set() or self.unlinking[name].is_set():
+                if self.private.is_set():
                     return
+                if self.unlinking[name].is_set():
+                    break
                 try:
                     deliver(name, self.state[name], entry['item'], False)
                 except (ServiceError, requests.RequestException) as exc:

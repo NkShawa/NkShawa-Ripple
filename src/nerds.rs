@@ -157,16 +157,25 @@ pub fn detect_codec_from_hint(path_or_ext: &str, is_local: bool) -> &'static str
 pub fn sanitize_diagnostic_text(raw: &str) -> String {
     let mut out = Vec::new();
     let mut redact_next = false;
+    let mut in_path = false;
     for token in raw.split_whitespace() {
         let lower = token.to_ascii_lowercase();
+        let trimmed_lower = lower.trim_matches(|c: char| matches!(c, '"' | '\'' | '(' | ')' | '[' | ']'));
+        if trimmed_lower == "bearer"
+            || trimmed_lower == "authorization:"
+            || trimmed_lower == "cookie:"
+            || trimmed_lower == "set-cookie:"
+            || trimmed_lower == "x-api-key:"
+        {
+            out.push("[redacted]".to_string());
+            redact_next = true;
+            in_path = false;
+            continue;
+        }
         if redact_next {
             out.push("[redacted]".to_string());
             redact_next = false;
-            continue;
-        }
-        if lower == "bearer" || lower == "authorization:" || lower == "cookie:" {
-            out.push("[redacted]".to_string());
-            redact_next = true;
+            in_path = false;
             continue;
         }
         if lower.starts_with("http://")
@@ -178,10 +187,19 @@ pub fn sanitize_diagnostic_text(raw: &str) -> String {
             || lower.contains("authorization=")
         {
             out.push("[url]".to_string());
+            in_path = false;
             continue;
         }
         if looks_like_path(token) {
             out.push("[path]".to_string());
+            in_path = (token.starts_with('"') && !token.ends_with('"'))
+                || (token.starts_with('\'') && !token.ends_with('\''));
+            continue;
+        }
+        if in_path {
+            if token.ends_with('"') || token.ends_with('\'') {
+                in_path = false;
+            }
             continue;
         }
         if looks_like_email(token) {
@@ -202,16 +220,19 @@ pub fn sanitize_diagnostic_text(raw: &str) -> String {
 }
 
 fn looks_like_path(s: &str) -> bool {
-    let b = s.as_bytes();
+    let core = s.trim_matches(|c: char| {
+        matches!(c, '"' | '\'' | '(' | ')' | '[' | ']' | '{' | '}' | '<' | '>' | ',' | ';')
+    });
+    let b = core.as_bytes();
     let win_drive = b.len() >= 3
         && b[0].is_ascii_alphabetic()
         && b[1] == b':'
         && (b[2] == b'\\' || b[2] == b'/');
-    let unc = s.starts_with("\\\\");
-    let unix_user = s.starts_with("/home/")
-        || s.starts_with("/Users/")
-        || s.starts_with("/root/")
-        || s.starts_with("/tmp/");
+    let unc = core.starts_with("\\\\");
+    let unix_user = core.starts_with("/home/")
+        || core.starts_with("/Users/")
+        || core.starts_with("/root/")
+        || core.starts_with("/tmp/");
     win_drive || unc || unix_user
 }
 
@@ -253,7 +274,7 @@ pub fn format_safe_report(snap: &NerdsSnapshot, uk: bool) -> String {
     };
     let raw = if uk {
         format!(
-            "NkShawa Ripple 10.0.0 · Stats for Nerds ({os}/{arch})\n\
+            "NkShawa Ripple 10.1.0 · Stats for Nerds ({os}/{arch})\n\
              Джерело треку: {}\n\
              Кодек: {}\n\
              Бітрейт: {}\n\
@@ -288,7 +309,7 @@ pub fn format_safe_report(snap: &NerdsSnapshot, uk: bool) -> String {
         )
     } else {
         format!(
-            "NkShawa Ripple 10.0.0 · Stats for Nerds ({os}/{arch})\n\
+            "NkShawa Ripple 10.1.0 · Stats for Nerds ({os}/{arch})\n\
              Track source: {}\n\
              Codec: {}\n\
              Bitrate: {}\n\

@@ -387,11 +387,23 @@ impl Player {
             "play" if src == "now" => self.act(w, "play", 0),
             "play" => self.open(w, i, w.get_target_x(), w.get_target_y()),
             "next" if src == "queue" => self.move_upcoming(w, i, 0),
-            "next" => self.act(w, "nextup", i),
-            "queue" => self.act(w, "add", i),
+            "next" => {
+                self.enqueue(t, true);
+                self.commit_queue(w);
+                self.note(w, "Пісня наступна в черзі");
+            }
+            "queue" => {
+                if t.track() {
+                    self.enqueue(t, false);
+                    self.commit_queue(w);
+                    self.note(w, "Додано в чергу");
+                } else {
+                    self.open(w, i, 0., 0.);
+                }
+            }
             "remove" if src == "queue" => self.act(w, "remove", i),
             "remove" if src == "row" && self.page.kind == "mylist" => self.act(w, "unlist", i),
-            "artist" => self.act(w, "song-artist", i),
+            "artist" => self.open_track_artist(w, t),
             "rate" => self.rate_track(w, t),
             "favorite" => self.toggle_favorite(w, t),
             _ => {}

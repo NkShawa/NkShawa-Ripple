@@ -58,37 +58,41 @@ impl Player {
         let (total, files) = plan(rows, |t| self.local_audio(t));
         let uk = w.global::<Words>().get_code() == "uk";
         let n = files.len();
-        if n == 0 {
-            let mut seen = HashSet::new();
-            let online: Vec<Value> = rows
-                .iter()
-                .filter(|t| mp3_export::is_downloadable_track(t) && seen.insert(t.id.clone()))
-                .take(100)
-                .map(|t| {
-                    json!({
-                        "id": t.id,
-                        "title": t.title,
-                        "artist": t.artist,
-                        "album": t.album,
-                        "artist_id": t.artist_id,
-                        "source": t.source,
-                        "duration": t.duration,
-                        "art": t.art,
-                        "url": t.url,
-                    })
+        let mut seen = HashSet::new();
+        let online: Vec<Value> = rows
+            .iter()
+            .filter(|t| {
+                self.local_audio(t).is_none()
+                    && mp3_export::is_downloadable_track(t)
+                    && seen.insert(t.id.clone())
+            })
+            .take(100)
+            .map(|t| {
+                json!({
+                    "id": t.id,
+                    "title": t.title,
+                    "artist": t.artist,
+                    "album": t.album,
+                    "artist_id": t.artist_id,
+                    "source": t.source,
+                    "duration": t.duration,
+                    "art": t.art,
+                    "url": t.url,
                 })
-                .collect();
-            if !online.is_empty() {
-                w.invoke_show_transfers();
-                w.set_tool_status(
-                    if uk {
-                        format!("Збереження офлайн · {} трек(ів)…", online.len())
-                    } else {
-                        format!("Saving offline · {} track(s)…", online.len())
-                    }
-                    .into(),
-                );
-                self.send(w, json!({"op": "pin_offline", "items": online}));
+            })
+            .collect();
+        if !online.is_empty() {
+            w.invoke_show_transfers();
+            w.set_tool_status(
+                if uk {
+                    format!("Збереження офлайн · {} трек(ів)…", online.len())
+                } else {
+                    format!("Saving offline · {} track(s)…", online.len())
+                }
+                .into(),
+            );
+            self.send(w, json!({"op": "pin_offline", "items": online}));
+            if n == 0 {
                 return;
             }
         }

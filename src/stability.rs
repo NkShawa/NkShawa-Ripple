@@ -19,7 +19,7 @@ use std::{
 
 pub const STATE_FILE: &str = "state.json";
 pub const LKG_FILE: &str = "state.lkg.json";
-pub const SESSION_LOCK: &str = "session.lock";
+pub const SESSION_LOCK: &str = "crash.lock";
 pub const SNAPSHOTS_DIR: &str = "Snapshots";
 pub const MANIFEST_FILE: &str = "manifest.json";
 
@@ -177,10 +177,20 @@ pub fn load_state_safe<T: DeserializeOwned>(base_dir: &Path) -> LoadOutcome<T> {
         return LoadOutcome::CorruptReset { quarantine_path };
     }
 
-    // `state.json` is absent: check if LKG exists (e.g., interrupted rename).
+    // `state.json` is absent: check LKG, then snapshots (e.g., interrupted rename or accidental deletion).
     if let Some((val, _)) = read_json_bounded::<T>(&lkg_path) {
         return LoadOutcome::RecoveredFromLkg {
             value: val,
+            quarantine_path: None,
+        };
+    }
+
+    if let Some((snapshot_id, val, raw)) = recover_state_from_snapshots::<T>(base_dir) {
+        let _ = atomic_write_bytes(&state_path, &raw);
+        let _ = atomic_write_bytes(&lkg_path, &raw);
+        return LoadOutcome::RecoveredFromSnapshot {
+            value: val,
+            snapshot_id,
             quarantine_path: None,
         };
     }
@@ -508,14 +518,17 @@ fn quarantine_file(base_dir: &Path, src: &Path) -> PathBuf {
 }
 
 fn atomic_write_bytes(dest: &Path, bytes: &[u8]) -> io::Result<()> {
+    static TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent)?;
     }
     let file_name = dest.file_name().and_then(|n| n.to_str()).unwrap_or("file");
+    let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let tmp = dest.with_file_name(format!(
-        "{file_name}.{}.{}.tmp",
+        "{file_name}.{}.{}.{}.tmp",
         std::process::id(),
-        now_unix_ms()
+        now_unix_ms(),
+        seq
     ));
     let write_res = (|| -> io::Result<()> {
         let mut f = File::create(&tmp)?;

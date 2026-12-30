@@ -29,8 +29,17 @@ QUALITY_FILE = BASE / "audio_quality.txt"
 AUTH_PROFILE = BASE / "AuthBrowser"
 MUSIC = Path.home() / "Music"
 offline_lock = threading.RLock()
-innertube_http = requests.Session()
-innertube_http.trust_env = False
+ytdlp_update_lock = threading.Lock()
+OFFLINE_ID_RE = re.compile(r'^(?:[A-Za-z0-9_-]{11}|sc_[A-Za-z0-9_-]{1,64})$')
+
+
+def get_innertube_http():
+    sess = getattr(local, 'innertube_http', None)
+    if sess is None:
+        sess = requests.Session()
+        sess.trust_env = False
+        local.innertube_http = sess
+    return sess
 
 db = sqlite3.connect(BASE / "catalog.sqlite3", check_same_thread=False, timeout=5)
 db.execute("create table if not exists pages (name text primary key, at integer, data text)")
@@ -52,6 +61,14 @@ UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like 
 
 
 def prune():
+    now = time.time()
+    for p in COV.iterdir():
+        if p.is_file() and p.name.endswith('.tmp'):
+            try:
+                if now - p.stat().st_mtime > 3600:
+                    p.unlink(missing_ok=True)
+            except OSError:
+                pass
     files = sorted(
         (p.stat().st_mtime, p.stat().st_size, p)
         for p in COV.iterdir()
@@ -687,7 +704,7 @@ def imported():
     # Include permanently pinned offline tracks first so they are always browsable without internet.
     idx = load_offline_index()
     for vid, meta in idx.items():
-        if not re.fullmatch(r'[\w-]{11}', str(vid)):
+        if not OFFLINE_ID_RE.fullmatch(str(vid)):
             continue
         if any((OFFLINE / f'{vid}.{ext}').is_file() for ext in ('m4a', 'mp3', 'ogg', 'aac', 'wav')):
             yield {
@@ -1105,9 +1122,18 @@ def write_netscape_cookies(cookie_str, path):
     return str(path)
 
 
+def find_ffmpeg():
+    exe = 'ffmpeg.exe' if os.name == 'nt' else 'ffmpeg'
+    here = Path(__file__).resolve().parent
+    for cand in (here / exe, here / 'runtime' / exe, BASE / exe):
+        if cand.is_file():
+            return str(cand)
+    return shutil.which('ffmpeg')
+
+
 def cached_audio(vid):
     for folder in (OFFLINE, CACHE):
-        for ext in ('m4a', 'mp3', 'ogg', 'aac', 'wav'):
+        for ext in ('m4a', 'mp3', 'ogg', 'opus', 'aac', 'wav', 'webm'):
             p = folder / f'{vid}.{ext}'
             if p.is_file() and p.stat().st_size > 8192:
                 if folder is CACHE:
@@ -1150,7 +1176,7 @@ def fast_innertube_resolve(vid, seq=None, cancel_event=None):
         'X-YouTube-Client-Version': '1.60.19',
         'User-Agent': payload['context']['client']['userAgent'],
     }
-    resp = innertube_http.post(
+    resp = get_innertube_http().post(
         'https://www.youtube.com/youtubei/v1/player?prettyPrint=false',
         json=payload,
         headers=headers,
@@ -1184,7 +1210,7 @@ def fast_innertube_resolve(vid, seq=None, cancel_event=None):
     tid = threading.get_ident()
     tmp = CACHE / f'.fast.{vid}.{tid}.tmp'
     try:
-        with innertube_http.get(
+        with get_innertube_http().get(
             stream_url,
             headers={'User-Agent': headers['User-Agent']},
             stream=True,
@@ -1276,6 +1302,7 @@ def resolve_audio(vid, seq=None, cancel_event=None):
                             if active_streams > 0:
                                 raise StreamCancelled()
 
+                ffmpeg_path = find_ffmpeg()
                 if vid.startswith('sc_'):
                     sc_url = ''
                     for sc_idx_path in (BASE / 'sc_index.json', CACHE / 'sc_index.json'):
@@ -1302,8 +1329,10 @@ def resolve_audio(vid, seq=None, cancel_event=None):
                         'http_headers': {'User-Agent': UA},
                         'progress_hooks': [hook],
                     }
+                    if ffmpeg_path:
+                        base_opts['ffmpeg_location'] = ffmpeg_path
                     attempts = [
-                        ('bestaudio[ext=mp3]/bestaudio[ext=m4a]/bestaudio[acodec!=opus]/bestaudio', {}),
+                        ('bestaudio[protocol^=http][ext=mp3]/bestaudio[protocol^=http][ext=m4a]/bestaudio[ext=mp3]/bestaudio[ext=m4a]/bestaudio[acodec!=opus]/bestaudio', {}),
                         ('bestaudio/best', {}),
                     ]
                 else:
@@ -1338,6 +1367,8 @@ def resolve_audio(vid, seq=None, cancel_event=None):
                     if deno_path:
                         base_opts['js_runtimes'] = {'deno': {'path': deno_path}}
                         base_opts['remote_components'] = ['ejs:github']
+                    if ffmpeg_path:
+                        base_opts['ffmpeg_location'] = ffmpeg_path
 
                     fmt_primary, fmt_fallback = select_audio_formats()
 
@@ -1358,12 +1389,18 @@ def resolve_audio(vid, seq=None, cancel_event=None):
                         with yt_dlp.YoutubeDL(opts) as ydl:
                             info = ydl.extract_info(url, download=True)
                             if not info:
-                                raise RuntimeError('Не вдалося отримати аудіопотік YouTube Music.')
-                            downloaded = Path(ydl.prepare_filename(info))
+                                raise RuntimeError('Не вдалося отримати аудіопотік.')
+                            req_dls = info.get('requested_downloads') or []
+                            fp = req_dls[0].get('filepath') if req_dls and isinstance(req_dls[0], dict) else None
+                            downloaded = Path(fp) if fp else Path(ydl.prepare_filename(info))
+                            if not downloaded.is_file():
+                                candidates = [p for p in CACHE.glob(f'.{vid}.{tid}.*') if p.is_file() and p.stat().st_size >= 4096]
+                                if candidates:
+                                    downloaded = candidates[0]
                         if not downloaded.is_file() or downloaded.stat().st_size < 4096:
                             raise RuntimeError('Отримано порожній аудіопотік.')
                         ext = downloaded.suffix.lstrip('.').lower() or 'm4a'
-                        if ext not in ('m4a', 'mp3', 'ogg', 'aac', 'wav'):
+                        if ext not in ('m4a', 'mp3', 'ogg', 'opus', 'aac', 'wav', 'webm'):
                             ext = 'm4a'
                         dest = CACHE / f'{vid}.{ext}'
                         downloaded.replace(dest)
@@ -1442,6 +1479,8 @@ def handle_prefetch(vid):
 def maybe_update_ytdlp(force=False):
     if yt_dlp is None:
         return
+    if not ytdlp_update_lock.acquire(blocking=False):
+        return
     stamp = BASE / 'ytdlp_check.txt'
     try:
         if not force and stamp.is_file() and time.time() - stamp.stat().st_mtime < 86400 * 7:
@@ -1452,19 +1491,49 @@ def maybe_update_ytdlp(force=False):
         meta = requests.get('https://pypi.org/pypi/yt-dlp/json', timeout=(4, 8)).json()
         latest = meta['info']['version']
         current = getattr(getattr(yt_dlp, 'version', None), '__version__', '')
-        stamp.write_text(latest, encoding='utf-8')
         if not latest or latest == current:
+            stamp.write_text(latest or current, encoding='utf-8')
             return
-        wheel_url = next((u['url'] for u in meta.get('urls', []) if u.get('packagetype') == 'bdist_wheel'), None)
-        if not wheel_url:
+        wheel_entry = next(
+            (u for u in meta.get('urls', []) if u.get('packagetype') == 'bdist_wheel'),
+            None,
+        )
+        if not wheel_entry:
+            return
+        wheel_url = wheel_entry.get('url') or ''
+        expected_sha = ((wheel_entry.get('digests') or {}).get('sha256') or '').lower()
+        parsed_wheel = urlsplit(wheel_url)
+        if (
+            parsed_wheel.scheme != 'https'
+            or parsed_wheel.hostname != 'files.pythonhosted.org'
+            or not re.fullmatch(r'[0-9a-f]{64}', expected_sha)
+        ):
             return
         import zipfile, io
-        resp = requests.get(wheel_url, timeout=(6, 30))
+        resp = requests.get(wheel_url, timeout=(6, 30), stream=True)
         resp.raise_for_status()
-        with zipfile.ZipFile(io.BytesIO(resp.content)) as zf:
-            zf.extractall(pkg_dir)
+        chunks = []
+        total = 0
+        for chunk in resp.iter_content(chunk_size=65536):
+            total += len(chunk)
+            if total > 25 * 1024 * 1024:
+                return
+            chunks.append(chunk)
+        raw = b''.join(chunks)
+        if hashlib.sha256(raw).hexdigest().lower() != expected_sha:
+            return
+        pkg_root = pkg_dir.resolve()
+        with zipfile.ZipFile(io.BytesIO(raw)) as zf:
+            for info in zf.infolist():
+                dest = (pkg_root / info.filename).resolve()
+                if pkg_root != dest and pkg_root not in dest.parents:
+                    return
+            zf.extractall(pkg_root)
+        stamp.write_text(latest, encoding='utf-8')
     except Exception:
         pass
+    finally:
+        ytdlp_update_lock.release()
 
 
 # --- SimpMusic-style Google Account Login (Browser Window + Cookie Paste + OAuth) ---
@@ -2412,8 +2481,16 @@ def skip_ranges(video, length):
     return merged if sum(b-a for a,b in merged)<length*0.85 else []
 
 
-def handle_export_fetch(vid, req_id, cancel_event):
+def handle_export_fetch(vid, req_id, cancel_event, art_url=''):
     try:
+        if art_url:
+            try:
+                if image_for(dict(thumbnails=[dict(url=art_url)])) == art_url:
+                    k = key_for(art_url)
+                    if not (COV / k).is_file():
+                        cover(art_url)
+            except Exception:
+                pass
         path, _ = resolve_audio(vid, seq=None, cancel_event=cancel_event)
         emit(op='export_fetch', req=req_id, id=vid, path=str(path))
     except StreamCancelled:
@@ -2448,21 +2525,24 @@ def pin_offline_worker(items):
                     tmp.replace(dest)
                 if dur and not it.get('duration'):
                     it = dict(it, duration=dur)
-            idx[vid] = {
-                'title': str(it.get('title') or vid)[:220],
-                'artist': str(it.get('artist') or '')[:180],
-                'album': str(it.get('album') or '')[:180],
-                'artist_id': str(it.get('artist_id') or ''),
-                'source': str(it.get('source') or ('SoundCloud' if vid.startswith('sc_') else 'YouTube Music')),
-                'duration': int(it.get('duration') or 0),
-                'art': str(it.get('art') or ''),
-                'url': str(it.get('url') or ''),
-                'replay_db': float(it.get('replay_db') or 0.0),
-                'saved_at': int(time.time()),
-            }
-            save_offline_index(idx)
+            with offline_lock:
+                idx = load_offline_index()
+                idx[vid] = {
+                    'title': str(it.get('title') or vid)[:220],
+                    'artist': str(it.get('artist') or '')[:180],
+                    'album': str(it.get('album') or '')[:180],
+                    'artist_id': str(it.get('artist_id') or ''),
+                    'source': str(it.get('source') or ('SoundCloud' if vid.startswith('sc_') else 'YouTube Music')),
+                    'duration': int(it.get('duration') or 0),
+                    'art': str(it.get('art') or ''),
+                    'url': str(it.get('url') or ''),
+                    'replay_db': float(it.get('replay_db') or 0.0),
+                    'saved_at': int(time.time()),
+                }
+                save_offline_index(idx)
+                pinned_count = len(idx)
             saved += 1
-            emit(op='offline_status', pinned=len(idx), done=pos, total=total,
+            emit(op='offline_status', pinned=pinned_count, done=pos, total=total,
                  msg=f'Збережено офлайн · {saved}/{total}')
         except Exception:
             emit(op='offline_status', pinned=len(idx), done=pos, total=total,
@@ -2487,13 +2567,21 @@ def perform(r):
             threading.Thread(target=pin_offline_worker, args=(r.get('items') or [],), daemon=True).start()
             return
         if k == 'unpin_offline':
-            idx = load_offline_index()
-            if v in idx:
-                idx.pop(v, None)
-                save_offline_index(idx)
-            for ext in ('m4a', 'mp3', 'ogg', 'aac', 'wav'):
-                (OFFLINE / f'{v}.{ext}').unlink(missing_ok=True)
-            return emit(op='offline_status', pinned=len(idx), msg='Прибрано з офлайн-сховища')
+            vid = str(v or '')
+            if not OFFLINE_ID_RE.fullmatch(vid):
+                return emit(op='offline_status', pinned=len(load_offline_index()), msg='Некоректний ID треку')
+            with offline_lock:
+                idx = load_offline_index()
+                if vid in idx:
+                    idx.pop(vid, None)
+                    save_offline_index(idx)
+                offline_root = OFFLINE.resolve()
+                for ext in ('m4a', 'mp3', 'ogg', 'opus', 'aac', 'wav', 'webm'):
+                    cand = (offline_root / f'{vid}.{ext}').resolve()
+                    if offline_root in cand.parents:
+                        cand.unlink(missing_ok=True)
+                pinned_count = len(idx)
+            return emit(op='offline_status', pinned=pinned_count, msg='Прибрано з офлайн-сховища')
         if k == 'segments':
             try:
                 ranges=skip_ranges(v,float(r.get('duration') or 0))
@@ -2705,7 +2793,13 @@ if __name__ == '__main__':
                 with export_cancel_lock:
                     export_cancel_event = threading.Event()
                     ev = export_cancel_event
-                exports.submit(handle_export_fetch, str(req.get('id') or ''), req.get('req', 0), ev)
+                exports.submit(
+                    handle_export_fetch,
+                    str(req.get('id') or ''),
+                    req.get('req', 0),
+                    ev,
+                    str(req.get('art_url') or ''),
+                )
             elif req['op'] == 'export_cancel':
                 with export_cancel_lock:
                     export_cancel_event.set()
