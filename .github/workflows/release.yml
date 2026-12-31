@@ -95,7 +95,12 @@ jobs:
           Invoke-WebRequest https://github.com/NkShawa/NkShawa-Ripple/releases/download/v9.0.0/NkShawa-Ripple-9.0.0-windows-x64.zip -OutFile base-runtime.zip
           if ((Get-FileHash base-runtime.zip).Hash -ne '45ead87e50807425ec6bc09b6a7f7ee28a5454d750f7a9ea4d59074e9dd47c37') { throw 'Wrong runtime input' }
           Expand-Archive base-runtime.zip base-runtime
-          python scripts/package.py --exe target/release/NkShawa.exe --runtime base-runtime/NkShawa-Ripple/runtime --out dist
+          Invoke-WebRequest https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip -OutFile ffmpeg.zip
+          Expand-Archive ffmpeg.zip ffmpeg-extract
+          New-Item -ItemType Directory -Force -Path ffmpeg-bundle | Out-Null
+          Copy-Item (Get-ChildItem ffmpeg-extract -Recurse -Filter ffmpeg.exe | Select-Object -First 1).FullName ffmpeg-bundle/ffmpeg.exe
+          Copy-Item (Get-ChildItem ffmpeg-extract -Recurse -Filter LICENSE.txt | Select-Object -First 1).FullName ffmpeg-bundle/FFmpeg-license.txt
+          python scripts/package.py --exe target/release/NkShawa.exe --runtime base-runtime/NkShawa-Ripple/runtime --ffmpeg-dir ffmpeg-bundle --out dist
           if ($LASTEXITCODE) { throw 'package.py failed' }
           $zip = Get-ChildItem dist/NkShawa-Ripple-*-windows-x64.zip | Select-Object -First 1
           Expand-Archive $zip.FullName payload

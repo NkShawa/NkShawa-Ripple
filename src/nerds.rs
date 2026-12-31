@@ -274,7 +274,7 @@ pub fn format_safe_report(snap: &NerdsSnapshot, uk: bool) -> String {
     };
     let raw = if uk {
         format!(
-            "NkShawa Ripple 10.1.0 · Stats for Nerds ({os}/{arch})\n\
+            "NkShawa Ripple 10.1.1 · Stats for Nerds ({os}/{arch})\n\
              Джерело треку: {}\n\
              Кодек: {}\n\
              Бітрейт: {}\n\
@@ -309,7 +309,7 @@ pub fn format_safe_report(snap: &NerdsSnapshot, uk: bool) -> String {
         )
     } else {
         format!(
-            "NkShawa Ripple 10.1.0 · Stats for Nerds ({os}/{arch})\n\
+            "NkShawa Ripple 10.1.1 · Stats for Nerds ({os}/{arch})\n\
              Track source: {}\n\
              Codec: {}\n\
              Bitrate: {}\n\

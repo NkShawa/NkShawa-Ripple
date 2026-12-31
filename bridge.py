@@ -1313,8 +1313,8 @@ def resolve_audio(vid, seq=None, cancel_event=None):
                                 sc_url = ''
                         if sc_url:
                             break
-                    if not sc_url:
-                        raise RuntimeError('Трек SoundCloud не знайдено в індексі. Повтори пошук.')
+                    if not sc_url or 'soundcloud%3Atracks%3A' in sc_url:
+                        raise RuntimeError('Трек SoundCloud застарів в індексі — повтори пошук у SoundCloud.')
                     url = sc_url
                     base_opts = {
                         'quiet': True,

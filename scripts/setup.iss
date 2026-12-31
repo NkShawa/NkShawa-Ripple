@@ -1,7 +1,7 @@
 [Setup]
 AppId=NkShawa.Ripple
 AppName=NkShawa Ripple
-AppVersion=10.0.0
+AppVersion=10.1.1
 AppPublisher=NkShawa
 AppPublisherURL=https://github.com/NkShawa/NkShawa-Ripple
 DefaultDirName={localappdata}\Programs\NkShawa Ripple
